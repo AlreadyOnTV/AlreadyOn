@@ -10,11 +10,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import android.os.Bundle
+import android.view.WindowManager
 import android.util.TypedValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,11 +61,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URI
@@ -74,6 +75,8 @@ import java.util.Locale
 
 /** Native phone shell; credentials exist only while the sign-in form is on screen. */
 class MainActivity : ComponentActivity() {
+    private val model: PhoneModel by viewModels()
+    private var playback: PhonePlaybackRuntime? = null
     private var pip by mutableStateOf(false)
     private var pipControls: PhonePipControls? = null
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -84,11 +87,28 @@ class MainActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (!BuildConfig.IS_TV) pipControls?.enterOnOlderAndroid()
     }
+    override fun onStart() {
+        super.onStart()
+        if (!BuildConfig.IS_TV) {
+            playback?.onVisible()
+            model.resumeWatching()
+            model.refreshGuide()
+        }
+    }
+    override fun onStop() {
+        super.onStop()
+        if (!BuildConfig.IS_TV && model.state.value.paused) model.suspendWatching()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android honors this window flag in the guide and PiP, and ignores it while the window is hidden.
+        if (!BuildConfig.IS_TV) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!BuildConfig.IS_TV) {
+            playback = PhonePlaybackRuntime(applicationContext, lifecycleScope, model,
+                isVisible = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }, inPip = { pip })
+        }
         enableEdgeToEdge()
         setContent {
-            val model: PhoneModel = viewModel()
             val state by model.state.collectAsStateWithLifecycle()
             val navigationDeadline by model.guideNavigationDeadline.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,19 +138,9 @@ class MainActivity : ComponentActivity() {
                         fullscreen = orientation == Configuration.ORIENTATION_LANDSCAPE
                     }
                 }
-                // Rotation/fullscreen/PiP change presentation only; lifecycle resume handles a released lease.
+                // Rotation, fullscreen and PiP change only the presentation.
                 LaunchedEffect(state.channel == null) { if (state.channel == null) fullscreen = false }
-                DisposableEffect(owner, model) {
-                    val observer = LifecycleEventObserver { _, event ->
-                        when (event) {
-                            Lifecycle.Event.ON_STOP -> model.suspendWatching()
-                            Lifecycle.Event.ON_START -> { model.resumeWatching(); model.refreshGuide() }
-                            else -> Unit
-                        }
-                    }
-                    owner.lifecycle.addObserver(observer)
-                    onDispose { owner.lifecycle.removeObserver(observer) }
-                }
+                val phonePlayers = playback?.players?.collectAsStateWithLifecycle()?.value.orEmpty()
                 val controls = remember(model) {
                     if (!BuildConfig.IS_TV && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
                         PhonePipControls(this@MainActivity, model) else null
@@ -163,8 +173,10 @@ class MainActivity : ComponentActivity() {
                         else -> model.changeProfile()
                     }
                 }
-                LaunchedEffect(state.profile?.id) {
-                    while (state.profile != null) { delay(GUIDE_REFRESH_INTERVAL_MS); model.refreshGuide() }
+                LaunchedEffect(owner, state.profile?.id) {
+                    if (state.profile != null) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) { delay(GUIDE_REFRESH_INTERVAL_MS); model.refreshGuide() }
+                    }
                 }
                 PhoneTheme {
                     val palette = phonePalette
@@ -205,7 +217,7 @@ class MainActivity : ComponentActivity() {
                                         // Keep the player at the same Compose call site; fullscreen changes bounds, not its identity.
                                         val playerModifier = if (expanded) Modifier.fillMaxWidth().weight(1f)
                                             else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                                        PhonePlayer(state, model, playerModifier, expanded, pictureInPicture = pip,
+                                        PhonePlayer(state, model, playerModifier, expanded, pictureInPicture = pip, phonePlayers = phonePlayers,
                                             onFullscreen = { fullscreen = !fullscreen })
                                     }
                                     if (!expanded) ChannelGuide(state, model, palette, Modifier.weight(1f), now = guideNow)
