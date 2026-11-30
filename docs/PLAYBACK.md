@@ -8,6 +8,8 @@ Tuning selects the current persisted airing. Delivery uses direct play, remux or
 
 WebUI saves manual volume adjustments per profile and browser, including zero. Guide loads and profile switches start muted. The mute button, `m` or fullscreen entry unmutes at the saved level. Clearing site data resets volume.
 
+The web player starts the channel overlay timer when the tuned channel's metadata arrives. Programme changes on the same channel do not restart the timer. Changing the profile or its preferred audio language clears the session's manual subtitle selection.
+
 Tablets use a large portrait player and compact landscape player. Fullscreen requires an explicit action and exits on portrait rotation. Phones use the large guide and native fullscreen or a viewport fallback. Exiting restores the guide. Orientation stays unlocked.
 
 Device brightness and accessibility settings control display and typography. Current clients ignore the legacy `fontLevel` and `brightnessLevel` API fields. See [channel navigation](CHANNEL_NAVIGATION.md).
