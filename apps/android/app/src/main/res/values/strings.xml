@@ -9,4 +9,6 @@
     <string name="invalid_server">Enter an HTTPS hostname and optional port, without a path, password, query or fragment.</string>
     <string name="loopback_server">Use your server’s network hostname. Localhost points to this phone.</string>
     <string name="saved_server">Server address saved. Sign-in and playback are coming next.</string>
+    <string name="playback_notification_channel">Playback</string>
+    <string name="playback_notification_text">Live playback is active</string>
 </resources>

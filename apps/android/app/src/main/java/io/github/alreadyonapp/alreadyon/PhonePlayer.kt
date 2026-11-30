@@ -23,7 +23,6 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
-import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,7 +36,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import kotlinx.coroutines.delay
 import androidx.activity.compose.BackHandler
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -51,106 +49,30 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.media3.common.C
 import androidx.media3.common.Timeline
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import java.io.IOException
 
-/** Foreground-only native player with isolated media transport and no management cookies. */
+/** Attaches the native player to the current video surface. */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Modifier,
-    paused: Boolean, volume: Float, pictureInPicture: Boolean, staged: Boolean, auto: Boolean, onPosition: (Double) -> Unit, onTap: () -> Unit) {
+    paused: Boolean, volume: Float, pictureInPicture: Boolean, staged: Boolean, auto: Boolean, phonePlayer: ExoPlayer?, onPosition: (Double) -> Unit, onTap: () -> Unit) {
     val context = LocalContext.current
     val inPip by rememberUpdatedState(pictureInPicture)
     val isStaged by rememberUpdatedState(staged)
     var rendered by remember(playback.revision) { mutableStateOf(false) }
     val dropped = remember(playback.revision) { intArrayOf(0) }
-    val player = remember(playback.revision) {
-        val authorized = playback.url.toHttpUrl()
-        val mediaPrefix = authorized.encodedPath.substringBeforeLast('/') + "/"
-        val token = authorized.queryParameter("token") ?: throw IOException("Media authorization is missing.")
-        // Check every manifest/segment request; never follow redirects or send credentials to another host.
-        val http = OkHttpClient.Builder().serverTls(authorized, playback.trustedCa).followRedirects(false).followSslRedirects(false)
-            .addInterceptor { chain ->
-                val original = chain.request()
-                val url = original.url
-                if (!sameOrigin(authorized, url) || !url.encodedPath.startsWith(mediaPrefix) ||
-                    url.username.isNotEmpty() || url.password.isNotEmpty()) throw IOException("Unexpected media route.")
-                val actualToken = url.queryParameter("token")
-                if (actualToken != null && actualToken != token) throw IOException("Unexpected media authorization.")
-                val scoped = if (actualToken == null) url.newBuilder().addQueryParameter("token", token).build() else url
-                chain.proceed(original.newBuilder().url(scoped).removeHeader("Cookie").removeHeader("Authorization").build())
-            }.build()
-        val sources = DefaultMediaSourceFactory(context).setDataSourceFactory(OkHttpDataSource.Factory(http))
-        val builder = ExoPlayer.Builder(context).setMediaSourceFactory(sources)
-        val useAutoBuffer = auto && playback.outputRungHeight > 0
-        if (useAutoBuffer || BuildConfig.IS_TV) builder.setLoadControl(DefaultLoadControl.Builder()
-            .setBufferDurationsMs(if (useAutoBuffer) 3000 else 5000,
-                if (useAutoBuffer) 5500 else 15000, 500, 1000)
-            .setTargetBufferBytes(16 * 1024 * 1024).build())
-        builder.build().apply {
-            val preparedAt = SystemClock.elapsedRealtime()
-            addAnalyticsListener(object : AnalyticsListener {
-                override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
-                    dropped[0] += droppedFrames
-                }
-            })
-            addListener(object : Player.Listener {
-                private var firstFrame = false
-                override fun onRenderedFirstFrame() {
-                    if (firstFrame) return
-                    firstFrame = true
-                    rendered = true
-                    if (isPlaying && !isStaged) model.playbackStarted(playback.revision)
-                    if (android.util.Log.isLoggable(PLAYBACK_LOG_TAG, android.util.Log.DEBUG)) android.util.Log.d(PLAYBACK_LOG_TAG, "First frame revision=${playback.revision} playerMs=${SystemClock.elapsedRealtime()-preparedAt} tuneMs=${SystemClock.elapsedRealtime()-playback.requestedAt}")
-                }
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (firstFrame && isPlaying && !isStaged) model.playbackStarted(playback.revision)
-                }
-                private var aligned = false
-                private var bufferingAt: Long? = null
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_BUFFERING) bufferingAt = SystemClock.elapsedRealtime()
-                    if (playbackState == Player.STATE_READY) bufferingAt?.let {
-                        if (android.util.Log.isLoggable(PLAYBACK_LOG_TAG, android.util.Log.DEBUG)) android.util.Log.d(PLAYBACK_LOG_TAG, "Buffer ready revision=${playback.revision} durationMs=${SystemClock.elapsedRealtime()-it}")
-                        bufferingAt = null
-                    }
-                    if (playbackState != Player.STATE_READY || aligned) return
-                    aligned = true
-                    // Map the server's muxer date onto the current sliding HLS window, not playlist zero.
-                    val window = Timeline.Window()
-                    if (!currentTimeline.isEmpty) {
-                        currentTimeline.getWindow(currentMediaItemIndex, window)
-                        val target = playback.hlsTargetMs
-                        if (target != null && window.windowStartTimeMs != C.TIME_UNSET) {
-                            var position = (target + SystemClock.elapsedRealtime() - playback.capturedAt - window.windowStartTimeMs).coerceAtLeast(0)
-                            if (duration != C.TIME_UNSET) position = position.coerceAtMost((duration - 500).coerceAtLeast(0))
-                            seekTo(position)
-                        }
-                    }
-                }
-                override fun onPlayerError(error: PlaybackException) { if (!isStaged) model.playerFailed(playback.revision, error, keepChannel = inPip) }
-            })
-            // HLS positions are relative to its sliding window; align by date after the first timeline is ready.
-            setMediaItem(MediaItem.fromUri(playback.url), if (playback.hlsTargetMs != null) C.TIME_UNSET else playback.startMs)
-            prepare()
-            playWhenReady = !paused
-            this.volume = volume
-        }
+    val player = phonePlayer ?: remember(playback.revision) {
+        createNativePlayer(context, playback, model, auto, paused, volume, dropped,
+            isStaged = { isStaged }, inPip = { inPip }, onRendered = { rendered = true })
     }
-    LaunchedEffect(player) {
+    if (phonePlayer == null) LaunchedEffect(player) {
         while (true) {
             delay(5000)
             if (!isStaged) {
@@ -159,7 +81,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
             dropped[0] = 0
         }
     }
-    LaunchedEffect(player, staged, rendered) {
+    if (phonePlayer == null) LaunchedEffect(player, staged, rendered) {
         if (!staged || !rendered) return@LaunchedEffect
         while (player.playbackState != Player.STATE_READY || player.totalBufferedDuration < 1800) delay(100)
         model.adaptivePrepared(playback.revision)
@@ -178,9 +100,9 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
             delay(200)
         }
     }
-    SideEffect { player.playWhenReady = !paused; player.volume = volume }
+    if (phonePlayer == null) SideEffect { player.playWhenReady = !paused; player.volume = volume }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(player, lifecycle) {
+    if (phonePlayer == null) DisposableEffect(player, lifecycle) {
         var released = false
         fun release() { if (!released) { player.release(); released = true } }
         val observer = LifecycleEventObserver { _, event ->
@@ -190,7 +112,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
         onDispose { lifecycle.removeObserver(observer); release() }
     }
     val hostView = LocalView.current
-    DisposableEffect(hostView) {
+    if (BuildConfig.IS_TV) DisposableEffect(hostView) {
         val previous = hostView.keepScreenOn
         hostView.keepScreenOn = true
         onDispose { hostView.keepScreenOn = previous }
@@ -205,7 +127,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
 
 /** Overlay controls occupy the video surface; fullscreen never reserves guide or toolbar space. */
 @Composable
-internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false,
+internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer> = emptyMap(),
     tv: Boolean = false, tvActive: Boolean = true, controlsSignal: Int = 0, onControlsVisibility: (Boolean) -> Unit = {},
     remoteActions: ReceiveChannel<PlayerRemoteAction>? = null, onMenuVisibility: (Boolean) -> Unit = {},
     onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
@@ -319,12 +241,16 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
         )
     } else Modifier
     Box(modifier.background(Color.Black).then(swipeModifier).then(if (tv && !fullscreen) Modifier.focusProperties { canFocus = false } else Modifier).then(if (tv) Modifier else Modifier.clickable { visible = !visible })) {
-        for (playback in listOfNotNull(state.playback, state.pendingPlayback)) key(playback.revision) {
-            val staged = playback.revision == state.pendingPlayback?.revision
-            val surface = if (staged) Modifier.fillMaxSize().zIndex(-1f).alpha(0f) else Modifier.fillMaxSize()
-            NativeVideo(playback, model, surface, state.paused || staged,
-                if (state.muted || staged) 0f else 1f, pictureInPicture, staged, state.quality == 0,
-                onPosition = { sourceTime = it }, onTap = { if (!tv || fullscreen) visible = !visible })
+        for (playback in listOfNotNull(state.playback, state.pendingPlayback)) {
+            val phonePlayer = phonePlayers[playback.revision]
+            if (!BuildConfig.IS_TV && phonePlayer == null) continue
+            key(playback.revision) {
+                val staged = playback.revision == state.pendingPlayback?.revision
+                val surface = if (staged) Modifier.fillMaxSize().zIndex(-1f).alpha(0f) else Modifier.fillMaxSize()
+                NativeVideo(playback, model, surface, state.paused || staged,
+                    if (state.muted || staged) 0f else 1f, pictureInPicture, staged, state.quality == 0, phonePlayer,
+                    onPosition = { sourceTime = it }, onTap = { if (!tv || fullscreen) visible = !visible })
+            }
         }
         if (state.playback == null) state.error?.let { Text(it, Modifier.align(Alignment.Center), color = Color.White) }
         if (!pictureInPicture && state.channel != null && !state.playbackReady && state.error == null) {

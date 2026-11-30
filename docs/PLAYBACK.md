@@ -12,6 +12,8 @@ The web player starts the channel overlay timer when the tuned channel's metadat
 
 Tablets use a large portrait player and compact landscape player. Fullscreen requires an explicit action and exits on portrait rotation. Phones use the large guide and native fullscreen or a viewport fallback. Exiting restores the guide. Orientation stays unlocked.
 
+On Android phones and tablets, the app keeps the display awake while visible, including in the guide and picture-in-picture. The power button can still turn off the display. Hidden playback continues with the current mute setting and allows the display to sleep normally. Pausing, exiting playback or dismissing the app task ends background playback.
+
 Device brightness and accessibility settings control display and typography. Current clients ignore the legacy `fontLevel` and `brightnessLevel` API fields. See [channel navigation](CHANNEL_NAVIGATION.md).
 
 ## Sessions
