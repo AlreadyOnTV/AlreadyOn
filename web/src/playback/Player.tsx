@@ -203,6 +203,7 @@ export function Player({
   } | null>(null);
   const muted = muteChoice?.profileId === currentUserId ? muteChoice.muted : true;
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Discard the old choice so returning to a profile starts muted.
     setMuteChoice({ profileId: currentUserId, muted: true });
   }, [currentUserId]);
   const setMuted = useCallback((value: boolean) => {
@@ -311,6 +312,7 @@ export function Player({
     // Start the five seconds when the new channel's metadata arrives, so tuning
     // latency does not consume its display time. Heartbeats/program changes on
     // the same channel do not restart it; a new tune cancels the previous timer.
+    // oxlint-disable-next-line react/set-state-in-effect -- Show the overlay when its dismissal timer starts.
     setChannelOverlay(overlayChannelId !== null);
     if (overlayChannelId === null) return;
     const timer = setTimeout(() => setChannelOverlay(false), CONTROLS_IDLE_MS);
@@ -345,6 +347,7 @@ export function Player({
     void api.current?.requality();
   };
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Clear the previous subtitle choice when reapplying the profile's audio selection.
     setSubtitleChoice(null);
     audioRef.current = { audioLanguage: currentUser.audioLanguage ?? "en" };
     void api.current?.requality();
@@ -420,6 +423,7 @@ export function Player({
   useEffect(() => {
     const track = activeTrack;
     if (!session || !track) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Clear loaded cues when playback has no subtitle track.
       setCues([]);
       return;
     }
@@ -437,6 +441,7 @@ export function Player({
 
   useEffect(() => {
     if (cues.length === 0) {
+      // oxlint-disable-next-line react/set-state-in-effect -- Remove the last rendered caption when cue polling stops.
       setCaption("");
       return;
     }
