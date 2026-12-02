@@ -1,4 +1,5 @@
 #!/bin/sh
+# Track runtime and persistent firewall rules separately so existing rules survive.
 set -eu
 
 dir=/etc/alreadyon
