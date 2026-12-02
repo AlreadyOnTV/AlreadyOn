@@ -6,6 +6,8 @@ Install the versions documented in [toolchain](TOOLCHAIN.md), Git, FFmpeg and FF
 
 Local Podman builds pull the published GHCR runtime/CI bases, verify recipe and parent compatibility, and pin immutable image IDs before compiling the checkout. Missing or incompatible bases use compatible local caches or local builds; authentication/network failures stop the build. Published bases follow CI recipe policy; local fallbacks expire after seven days. `make refresh-local-bases` explicitly rebuilds both bases. Nothing is published automatically.
 
+Native release artifacts use `make package-deb`, `make package-rpm` or `make package-native`. Validate them in disposable Ubuntu 26.04 LTS and Fedora 45 guests; do not install test packages over a maintainer workstation service. See [native packages](NATIVE_PACKAGES.md).
+
 ## Native preview
 
 Install web dependencies with `cd web && npm ci`, then return to the repository root and run `make preview`. Open <https://localhost:5173>. Backend changes require restarting the preview; Vite reloads browser changes.

@@ -240,7 +240,9 @@ def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_ba
     url = f'https://github.com/{repo}/releases/download/{tag}'
     downloads = ('# Download Now\n\n'
                  f'- [Phone / tablet APK]({url}/alreadyon-android.apk)\n'
-                 f'- [Google TV APK]({url}/alreadyon-tv.apk)\n\n')
+                 f'- [Google TV APK]({url}/alreadyon-tv.apk)\n'
+                 f'- [Ubuntu / Debian amd64 package]({url}/alreadyon_{tag}_amd64.deb)\n'
+                 f'- [Fedora / RPM x86-64 package]({url}/alreadyon-{tag}.x86_64.rpm)\n\n')
     # Keep downloads outside changelog markers so promotions generate links to
     # their own tag rather than inheriting a candidate’s asset URLs.
     return downloads + START + '\n' + changes + '\n' + END + '\n\n<!--\n' + metadata + '\n-->\n'

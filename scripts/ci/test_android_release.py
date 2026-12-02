@@ -65,6 +65,34 @@ class AndroidReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "TV APK checksum"):
                 release.verify_assets(directory, SHA)
 
+    def test_native_packages_bind_exact_source_tag_and_checksums(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.assets(directory)
+            deb = directory / "alreadyon_26.11.08-nightly_amd64.deb"
+            rpm = directory / "alreadyon-26.11.08-nightly.x86_64.rpm"
+            deb.write_bytes(b"synthetic DEB")
+            rpm.write_bytes(b"synthetic RPM")
+            manifest = {
+                "source_revision": SHA,
+                "version": "26.11.08-nightly",
+                "source_dirty": False,
+                "artifacts": {
+                    "deb": {"file": deb.name, "sha256": release.digest(deb)},
+                    "rpm": {"file": rpm.name, "sha256": release.digest(rpm)},
+                },
+            }
+            (directory / release.NATIVE_MANIFEST).write_text(json.dumps(manifest) + "\n")
+            native = release.native_assets(directory)
+            (directory / release.ASSETS[1]).write_text("".join(
+                f"{release.digest(directory / name)}  {name}\n"
+                for name in (*release.ASSETS[0:1], release.ASSETS[2], release.ASSETS[3], *native)))
+
+            release.verify_assets(directory, SHA)
+            rpm.write_bytes(b"tampered RPM")
+            with self.assertRaisesRegex(ValueError, "RPM package provenance"):
+                release.verify_assets(directory, SHA)
+
     def test_candidate_creation_rejects_retired_stages(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

@@ -24,4 +24,4 @@ CPU, memory, disk and network samples include timestamps and units. Distinguish 
 
 ## Runtime packaging
 
-The container keeps supported codecs, GPU libraries, certificates, time zones and license/build metadata while leaving build tools in CI. Server and local administration commands share one executable through filename aliases. Packaged-runtime tests must cover that command dispatch and temporary-account recovery as well as playback.
+The container keeps supported codecs, GPU libraries, certificates, time zones and license/build metadata while leaving build tools in CI. Debian and RPM packages use the same executable, web assets, migrations and aliases under a dedicated systemd identity. Packaged-runtime tests must cover command dispatch and temporary-account recovery as well as playback. See [native packages](../docs/NATIVE_PACKAGES.md) for build/install procedures and VM targets.
