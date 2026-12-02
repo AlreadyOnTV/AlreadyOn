@@ -58,7 +58,7 @@ def evaluate_policy(reports, policy, exceptions=(), today=None):
     today = today or datetime.now(timezone.utc).date()
     approved = set()
     for entry in exceptions:
-        if (entry.get('scope') not in {'source', 'image', 'ci-image'} or
+        if (entry.get('scope') not in {'source', 'image', 'ci-image', 'native-deb', 'native-rpm'} or
                 not all(isinstance(entry.get(k), str) and entry[k].strip() for k in
                         ('id', 'package', 'version', 'owner', 'rationale', 'tracking_issue', 'expires'))):
             raise ValueError('Incomplete scoped security exception')
@@ -95,6 +95,8 @@ def main():
     ci_image.add_argument('--ci-image-archive', type=Path)
     parser.add_argument('--android-runtime-locks', type=Path,
                         help='Directory containing only releaseRuntimeClasspath Gradle lockfiles')
+    parser.add_argument('--native-packages', type=Path,
+                        help='Directory containing one verified DEB, one RPM and native-release.json')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--trivy', default='trivy')
     parser.add_argument('--policy', choices=('release', 'report-only'), default='release')
@@ -214,6 +216,48 @@ def main():
                  '--output', str(output / 'android-runtime.json'), str(android_staging)],
                 'android-runtime')
             manifest['coverage'].append('phone/TV APKs: exact releaseRuntimeClasspath package locks; excludes build and test dependencies')
+        if args.native_packages:
+            manifest_path = args.native_packages / 'native-release.json'
+            package_manifest = json.loads(manifest_path.read_text())
+            packages = {
+                path.suffix.removeprefix('.'): path
+                for path in args.native_packages.iterdir()
+                if path.suffix in {'.deb', '.rpm'} and path.name.startswith('alreadyon')
+            }
+            if (set(packages) != {'deb', 'rpm'}
+                    or package_manifest.get('source_revision') != revision
+                    or package_manifest.get('source_dirty') is not False):
+                parser.error('Native packages must bind exactly this source and include both formats')
+            native_root = Path(temporary) / 'native-packages'
+            for package_format, package in packages.items():
+                expected = package_manifest.get('artifacts', {}).get(package_format)
+                if expected != {
+                    'file': package.name,
+                    'sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
+                }:
+                    parser.error(f'{package_format.upper()} package provenance mismatch')
+                target = native_root / package_format
+                target.mkdir(parents=True)
+                if package_format == 'deb':
+                    run(['dpkg-deb', '-x', str(package.resolve()), str(target)], 'native-deb-extract')
+                else:
+                    archive = native_root / 'package.cpio'
+                    with archive.open('wb') as output_file:
+                        converted = subprocess.run(
+                            ['rpm2cpio', str(package.resolve())], stdout=output_file,
+                            stderr=subprocess.PIPE, check=False)
+                    if converted.returncode:
+                        raise RuntimeError('RPM package conversion failed')
+                    with archive.open('rb') as archive_file, (output / 'native-rpm-extract.log').open('w') as log:
+                        extracted = subprocess.run(
+                            ['cpio', '-idmu', '--quiet'], cwd=target, stdin=archive_file,
+                            stdout=log, stderr=log, check=False)
+                    if extracted.returncode:
+                        raise RuntimeError('RPM package extraction failed')
+                run([*base, 'fs', '--scanners', 'vuln,secret', '--ignorefile', '', '--format', 'json',
+                     '--output', str(output / f'native-{package_format}.json'), str(target)],
+                    f'native-{package_format}')
+            manifest['coverage'].append('native DEB and RPM: exact unpacked payload binaries, assets and secrets')
         if args.ci_image or args.ci_image_archive:
             ci_args = ['--input', str(args.ci_image_archive.resolve())] if args.ci_image_archive else ['--image-src', 'remote', args.ci_image]
             if args.registry_user:
@@ -225,7 +269,7 @@ def main():
             run([*base, 'image', '--scanners', 'vuln,secret', '--list-all-pkgs', '--ignorefile', '', '--format', 'json',
                  '--output', str(output / 'ci-image.json'), *ci_args], 'ci-image', registry_input=bool(args.registry_user))
             manifest['coverage'].append('exact CI image: OS packages, compiler and npm tooling, secrets')
-        for kind in ('source', 'image', 'ci-image', 'android-runtime'):
+        for kind in ('source', 'image', 'ci-image', 'android-runtime', 'native-deb', 'native-rpm'):
             path = output / (kind + '.json')
             if not path.exists():
                 continue

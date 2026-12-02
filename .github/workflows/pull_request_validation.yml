@@ -124,10 +124,45 @@ jobs:
           path: ${{ runner.temp }}/android-candidate
           if-no-files-found: error
           retention-days: 1
+  native_packages:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    name: Build native server packages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Read shared Node version
+        id: node
+        run: echo "version=$(sed -n 's/^ARG NODE_VERSION=//p' deploy/Dockerfile)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install native package tools
+        run: sudo apt-get update && sudo apt-get install -y cpio ffmpeg rpm
+      - name: Build and inspect DEB and RPM payloads
+        run: |
+          python3 scripts/package-native.py deb rpm --version "0.0.0-pr.${GITHUB_RUN_NUMBER}"
+          dpkg-deb -I dist/native/*.deb
+          rpm -qpl dist/native/*.rpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/native
+          if-no-files-found: error
+          retention-days: 1
   candidate_scan:
     if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Scan unpublished candidate
-    needs: [build_candidate, android_candidate]
+    needs: [build_candidate, android_candidate, native_packages]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -145,6 +180,12 @@ jobs:
         with:
           name: android-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+      - name: Install native archive tools
+        run: sudo apt-get update && sudo apt-get install -y cpio rpm
       - name: Scan only shipped runtime components
         run: |
           python3 scripts/security/install-trivy.py "$RUNNER_TEMP/security-tools"
@@ -152,6 +193,7 @@ jobs:
             --trivy "$RUNNER_TEMP/security-tools/trivy" \
             --image-archive "$RUNNER_TEMP/candidate/runtime.tar" \
             --android-runtime-locks "$RUNNER_TEMP/candidate/android-runtime" \
+            --native-packages "$RUNNER_TEMP/candidate" \
             --packaged-only --output "$RUNNER_TEMP/security-report"
           cat "$RUNNER_TEMP/security-report/summary.json" >> "$GITHUB_STEP_SUMMARY"
   tests:
@@ -206,6 +248,7 @@ jobs:
       && needs.quality.result == 'success'
       && needs.android.result == 'success'
       && needs.android_candidate.result == 'success'
+      && needs.native_packages.result == 'success'
       && needs.candidate_scan.result == 'success'
       && needs.tests.result == 'success'
       && needs.dependency_review.result == 'success'
@@ -215,6 +258,7 @@ jobs:
         quality,
         android,
         android_candidate,
+        native_packages,
         candidate_scan,
         tests,
         dependency_review,

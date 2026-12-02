@@ -48,6 +48,7 @@ apps/android/**/build/
 
 # Generated GitHub Pages product website.
 /_site/
+/dist/
 
 # Release descriptions live on GitHub; temporary review captures stay local.
 /docs/release-notes/

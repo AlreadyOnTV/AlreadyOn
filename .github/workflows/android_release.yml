@@ -19,6 +19,10 @@ on:
         description: Exact Nightly release used as the Stable predecessor
         type: string
         required: false
+      candidate_artifact:
+        description: Exact validated runtime artifact containing native DEB and RPM packages
+        type: string
+        required: false
 permissions:
   contents: read
   # Nightly and Stable APK publication share one writer.
@@ -92,6 +96,11 @@ jobs:
         if: steps.version.outputs.existing != 'true'
         with:
           packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
+      - uses: actions/download-artifact@v8
+        if: steps.version.outputs.existing != 'true' && inputs.candidate_artifact != ''
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: ${{ runner.temp }}/release-candidate
       - name: Build release APK with allocated version
         if: steps.version.outputs.existing != 'true'
         env:
@@ -123,6 +132,12 @@ jobs:
               --out "$RUNNER_TEMP/android-assets/$asset" "$RUNNER_TEMP/android-aligned.apk"
             "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/android-assets/$asset"
           done
+      - name: Attach exact validated native packages
+        if: steps.version.outputs.existing != 'true'
+        run: |
+          cp "$RUNNER_TEMP"/release-candidate/alreadyon*.deb "$RUNNER_TEMP/android-assets/"
+          cp "$RUNNER_TEMP"/release-candidate/alreadyon*.rpm "$RUNNER_TEMP/android-assets/"
+          cp "$RUNNER_TEMP/release-candidate/native-release.json" "$RUNNER_TEMP/android-assets/"
       - name: Generate artifact-bound public inventory SBOMs
         if: steps.version.outputs.existing != 'true'
         env:
@@ -146,7 +161,8 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           python3 scripts/ci/android-release.py nightly --sha "$SOURCE_SHA" \
-            --tag "$VERSION_NAME" --version-code "$VERSION_CODE" --directory "$RUNNER_TEMP/android-assets" --require-inventory
+            --tag "$VERSION_NAME" --version-code "$VERSION_CODE" --directory "$RUNNER_TEMP/android-assets" \
+            --require-inventory --require-native-packages
       - name: Summarize Android publication
         env:
           CANDIDATE_TAG: ${{ steps.version.outputs.tag }}
@@ -192,6 +208,24 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.plan.outputs.source_sha }}
         run: test "$(git -C release-source rev-parse HEAD)" = "$SOURCE_SHA"
+      - uses: actions/setup-go@v7
+        if: steps.plan.outputs.existing != 'true'
+        with:
+          go-version-file: release-source/server/go.mod
+          cache-dependency-path: release-source/server/go.sum
+      - name: Read Stable package Node version
+        id: node
+        if: steps.plan.outputs.existing != 'true'
+        run: echo "version=$(sed -n 's/^ARG NODE_VERSION=//p' release-source/deploy/Dockerfile)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        if: steps.plan.outputs.existing != 'true'
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: npm
+          cache-dependency-path: release-source/web/package-lock.json
+      - name: Install native package tools
+        if: steps.plan.outputs.existing != 'true'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg rpm
       - name: Require permanent maintainer signing credentials
         if: steps.plan.outputs.existing != 'true'
         env:
@@ -246,6 +280,12 @@ jobs:
               --out "$RUNNER_TEMP/android-assets/$asset" "$RUNNER_TEMP/android-aligned.apk"
             "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/android-assets/$asset"
           done
+      - name: Build Stable native packages from the selected source
+        if: steps.plan.outputs.existing != 'true'
+        env:
+          VERSION_NAME: ${{ steps.plan.outputs.tag }}
+        run: python3 release-source/scripts/package-native.py deb rpm \
+          --version "$VERSION_NAME" --output "$RUNNER_TEMP/android-assets"
       - name: Verify embedded versions and predecessor signing identity
         if: steps.plan.outputs.existing != 'true'
         env:
@@ -293,5 +333,5 @@ jobs:
         run: |
           python3 scripts/ci/android-release.py publish-stable --sha "$SOURCE_SHA" \
             --tag "$VERSION_NAME" --version-code "$VERSION_CODE" --predecessor "$PREDECESSOR" \
-            --directory "$RUNNER_TEMP/android-assets" --require-inventory
+            --directory "$RUNNER_TEMP/android-assets" --require-inventory --require-native-packages
           echo "Published fresh phone/TV APKs for $VERSION_NAME from $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"

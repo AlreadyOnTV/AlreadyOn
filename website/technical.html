@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Deploy AlreadyOn with Docker, required HTTPS, GPU transcoding, certificates, DDNS, router rules, reverse proxies, Swagger and maintenance."><meta name="theme-color" content="#10151d"><title>The homelab guide · AlreadyOn</title><link rel="icon" href="assets/branding/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="assets/site.css"><script src="assets/site.js" defer></script></head><body><a class="skip" href="#main">Skip to content</a><header><a class="brand" href="./" aria-label="AlreadyOn home"><img src="assets/branding/header-doc.svg" alt="AlreadyOn"></a><nav aria-label="Main navigation"><a href="./">Overview</a><a href="guides.html">Using AlreadyOn</a><a href="technical.html" aria-current="page">Homelab guide</a><a href="https://github.com/AlreadyOnTV/AlreadyOn/issues">Issues ↗</a></nav></header>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Deploy AlreadyOn with Docker, required HTTPS, GPU transcoding, certificates, DDNS, router rules, reverse proxies, Swagger and maintenance."><meta name="theme-color" content="#10151d"><title>The homelab guide · AlreadyOn</title><link rel="icon" href="assets/branding/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="assets/site.css"><script src="assets/site.js" defer></script></head><body><a class="skip" href="#main">Skip to content</a><header><a class="brand" href="./" aria-label="AlreadyOn home"><img src="assets/branding/header-doc.svg" alt="AlreadyOn"></a><nav aria-label="Main navigation"><a href="./">Overview</a><a href="setup.html">Setup guides</a><a href="guides.html">Using AlreadyOn</a><a href="technical.html" aria-current="page">Advanced</a><a href="help.html">Help</a></nav></header>
 <main id="main">
 <section class="page-hero"><p class="eyebrow">FOR THE PERSON RUNNING THE SERVER</p>
 <h1>A good home<br><em>for your channels.</em></h1>
@@ -17,13 +17,13 @@
 <section id="install"><p class="eyebrow">02 / INSTALL WITH DOCKER COMPOSE</p>
 <h2>Install with Docker Compose</h2>
 <ol><li>Install <a href="https://docs.docker.com/engine/install/">Docker Engine</a> and its Compose plugin. Create a dedicated application directory.</li>
-<li>Save the example as <code>compose.yaml</code>. Replace the media path, timezone and user/group IDs with your host’s values. Use <code>id -u</code> and <code>id -g</code> to inspect IDs; the config directory needs write access and media needs read access.</li>
+<li>Save the example as <code>compose.yaml</code>. Replace the media path, timezone and user/group IDs with your host’s values. Use <code>id -u</code> and <code>id -g</code> to inspect IDs; the config directory needs write access and media needs read access. For an introduction to each step, start with the <a href="setup.html#start">beginner setup guide</a>.</li>
 <li>Run <code>docker compose config --quiet</code>, then <code>docker compose up -d</code>.</li>
 <li>Open <code>https://YOUR-SERVER-IP:19900</code>, verify the instance/address before trusting its initial certificate, and create the server name and owner account.</li>
 <li>Add container-side media paths and test playback using <a href="guides.html#library">the usage guide</a>.</li>
 </ol><div class="code-heading"><span>compose.yaml · LAN, CPU-only</span><button class="copy" data-copy="compose">Copy</button></div><pre><code id="compose">services:
   alreadyon:
-    image: ghcr.io/alreadyontv/alreadyon:stable
+    image: ghcr.io/alreadyontv/alreadyon:latest
     restart: unless-stopped
     ports:
       - "19900:19900"
@@ -33,7 +33,7 @@
       TZ: America/New_York
     volumes:
       - ./config:/config
-      - /YOUR/MEDIA/FOLDER:/data/media:ro</code></pre><p><code>:ro</code> protects media from container writes. Do not mount a live library as disposable test data. Persist and back up <code>/config</code>; replacing the container is different from deleting its database. <code>stable</code> is the approved main channel, <code>latest</code> is test, and <code>nightly</code> is development. Use a known image digest for an exactly reproducible deployment.</p>
+      - /YOUR/MEDIA/FOLDER:/data/media:ro      </code></pre><p><code>:ro</code> protects media from container writes. Do not mount a live library as disposable test data. Persist and back up <code>/config</code>; replacing the container is different from deleting its database. <code>latest</code> points to the Nightly selected for Stable, <code>stable</code> is a legacy alias, and <code>nightly</code> is development. Use a known image digest for an exactly reproducible deployment.</p>
 <p>The <a href="https://github.com/AlreadyOnTV/AlreadyOn/blob/main/deploy/docker-compose.example.yml">repository Compose example</a> also covers GPU devices and optional transcode scratch storage. Size a RAM-backed scratch directory for your workload; it consumes host memory.</p>
 </section>
 
@@ -52,7 +52,7 @@
 
 <section id="hardware"><p class="eyebrow">04 / HARDWARE TRANSCODING</p>
 <h2>Hardware transcoding</h2>
-<p>Start with Software Only and a working playback baseline. Under <strong>Server → Server</strong>, Hardware Encoding offers Intel, AMD and NVIDIA; Hardware Decoding is separate and requires a hardware encoder. The Test actions report the chosen path. Save the setting, then test real representative files and clients.</p>
+<p>Start with CPU Only and a working playback baseline. Under <strong>Server → Server</strong>, Hardware Encoding offers Intel, AMD and NVIDIA; Hardware Decoding is separate and requires a hardware encoder. The Test actions report the chosen path. Save the setting, then test real representative files and clients.</p>
 <h3>Intel and AMD</h3>
 <p>Install the host’s appropriate GPU driver and expose the render device to the container. Add this inside the AlreadyOn service:</p>
 <pre><code>devices:

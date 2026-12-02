@@ -27,6 +27,8 @@ STABLE = re.compile(r"((?:\d{2}\.\d{2}\.\d{2}|(?:20)?\d{2}-\d{2}-\d{2}))-(?:Stab
 LEGACY = re.compile(r"((?:\d{2}\.\d{2}\.\d{2}|(?:20)?\d{2}-\d{2}-\d{2}))-(beta|rc|stable)([1-9]\d*)?\Z")
 CANDIDATE = re.compile(r"((?:\d{2}\.\d{2}\.\d{2}|(?:20)?\d{2}-\d{2}-\d{2}))-(?:alpha[1-9]\d*|RC[1-9]\d*|beta(?:[1-9]\d*)?|rc[1-9]\d*)\Z")
 ASSETS = ("alreadyon-android.apk", "SHA256SUMS", "android-release.json", "alreadyon-tv.apk")
+NATIVE_MANIFEST = "native-release.json"
+NATIVE_FORMATS = ("deb", "rpm")
 
 
 def run(*args):
@@ -122,7 +124,42 @@ def release_assets(directory):
     present = {name for name in SBOM_ASSETS if (directory / name).exists()}
     if present and present != set(SBOM_ASSETS):
         raise ValueError('Incomplete release SBOM assets')
-    return (*ASSETS, *SBOM_ASSETS) if present else ASSETS
+    native = native_assets(directory)
+    return (*ASSETS, *native, *SBOM_ASSETS) if present else (*ASSETS, *native)
+
+
+def native_assets(directory):
+    """Return a complete verified-by-shape pair of native package assets."""
+    packages = sorted(
+        path.name for path in directory.iterdir()
+        if path.suffix in {".deb", ".rpm"} and path.name.startswith("alreadyon")
+    )
+    present = bool(packages) or (directory / NATIVE_MANIFEST).exists()
+    if not present:
+        return ()
+    if not packages or len(packages) != len(NATIVE_FORMATS) or not (directory / NATIVE_MANIFEST).exists():
+        raise ValueError("Incomplete native package assets")
+    if {Path(name).suffix.removeprefix(".") for name in packages} != set(NATIVE_FORMATS):
+        raise ValueError("Native package formats must include DEB and RPM")
+    return (*packages, NATIVE_MANIFEST)
+
+
+def verify_native_assets(directory, source, native):
+    """Bind native package bytes and release version to the selected source."""
+    manifest = json.loads((directory / NATIVE_MANIFEST).read_text())
+    if source is not None and manifest.get("source_revision") != source:
+        raise ValueError("Native package source revision does not match its release")
+    if manifest.get("source_dirty") is not False:
+        raise ValueError("Native package source must be a clean exact checkout")
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, dict) or set(artifacts) != set(NATIVE_FORMATS):
+        raise ValueError("Native package manifest is incomplete")
+    for name in native[:-1]:
+        package_format = Path(name).suffix.removeprefix(".")
+        expected = artifacts[package_format]
+        if expected != {"file": name, "sha256": digest(directory / name)}:
+            raise ValueError(f"{package_format.upper()} package provenance mismatch")
+    return manifest
 
 
 def verify_assets(directory, source=None):
@@ -151,11 +188,16 @@ def verify_assets(directory, source=None):
         if manifest['inventory'] != expected_inventory or len(assets) == len(ASSETS):
             raise ValueError('SBOM manifest provenance mismatch')
         verify_bundle(directory, manifest['source_sha'], phone=directory / ASSETS[0], tv=directory / ASSETS[3])
-    elif len(assets) != len(ASSETS):
+    elif any((directory / name).exists() for name in SBOM_ASSETS):
         raise ValueError('SBOM bundle missing release provenance')
+    native = native_assets(directory)
+    if native:
+        native_manifest = verify_native_assets(directory, source, native)
+        if native_manifest.get("version") != manifest.get("version_name"):
+            raise ValueError("Native package version does not match release tag")
     sums = (directory / "SHA256SUMS").read_text()
     required = "".join(f"{digest(directory / name)}  {name}\n"
-                       for name in (ASSETS[0], ASSETS[2], ASSETS[3]))
+                       for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native))
     if sums != required:
         raise ValueError("Release checksum file does not match the assets")
     return manifest
@@ -173,6 +215,14 @@ def download(repo, tag, directory):
             raise ValueError('Incomplete remote SBOM assets')
         run('gh', 'release', 'download', tag, '--repo', repo, '--dir', str(directory),
             *(argument for name in SBOM_ASSETS for argument in ('--pattern', name)))
+    native_names = sorted(name for name in names
+                          if (name.startswith("alreadyon") and Path(name).suffix in {".deb", ".rpm"})
+                          or name == NATIVE_MANIFEST)
+    if native_names:
+        if len(native_names) != len(NATIVE_FORMATS) + 1 or NATIVE_MANIFEST not in native_names:
+            raise ValueError('Incomplete remote native package assets')
+        run('gh', 'release', 'download', tag, '--repo', repo, '--dir', str(directory),
+            *(argument for name in native_names for argument in ('--pattern', name)))
 
 
 def publish(repo, tag, sha, directory, notes, prerelease, publish_now=True, *, replace=False):
@@ -359,7 +409,8 @@ def candidate(repo, tag, sha, code, directory, *, direct_stable=False, predecess
         manifest['inventory'] = {'file': 'sbom-manifest.json', 'sha256': digest(directory / 'sbom-manifest.json')}
     (directory / ASSETS[2]).write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / ASSETS[1]).write_text("".join(
-        f"{digest(directory / name)}  {name}\n" for name in (ASSETS[0], ASSETS[2], ASSETS[3])))
+        f"{digest(directory / name)}  {name}\n"
+        for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native_assets(directory))))
     verify_assets(directory, sha)
     entries = releases(repo)
     baseline_tag = changelog_baseline(entries, tag)
@@ -405,10 +456,18 @@ def main():
     parser.add_argument("--version-code", type=int)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-inventory", action="store_true")
+    parser.add_argument("--require-native-packages", action="store_true")
     parser.add_argument("--predecessor")
     args = parser.parse_args()
     if args.require_inventory and not (args.directory / "sbom-manifest.json").exists():
         parser.error("New candidates require public inventory SBOMs")
+    if args.require_native_packages:
+        try:
+            native_assets(args.directory)
+        except (AttributeError, FileNotFoundError, ValueError) as error:
+            parser.error(f"New candidates require native DEB and RPM packages: {error}")
+        if not native_assets(args.directory):
+            parser.error("New candidates require native DEB and RPM packages")
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY is required")
     if args.operation in {"check-nightly", "plan-nightly"}:

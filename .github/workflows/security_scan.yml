@@ -59,14 +59,18 @@ jobs:
             -PsecurityInventoryDirectory="$RUNNER_TEMP/candidate/android-runtime" securityInventory
       - name: Install reviewed scanner
         run: python3 scripts/security/install-trivy.py "$RUNNER_TEMP/security-tools"
-      - name: Scan shipped image and Android runtime packages
+      - name: Install native archive tools
+        if: inputs.artifact_name != ''
+        run: sudo apt-get update && sudo apt-get install -y cpio rpm
+      - name: Scan shipped runtime artifacts
         env:
           ARTIFACT_NAME: ${{ inputs.artifact_name }}
           IMAGE: ${{ inputs.image }}
         run: |
           args=(--trivy "$RUNNER_TEMP/security-tools/trivy" --android-runtime-locks "$RUNNER_TEMP/candidate/android-runtime" --packaged-only --output "$RUNNER_TEMP/security-report")
           if [ -n "$ARTIFACT_NAME" ]; then
-            args+=(--image-archive "$RUNNER_TEMP/candidate/runtime.tar")
+            args+=(--image-archive "$RUNNER_TEMP/candidate/runtime.tar"
+                   --native-packages "$RUNNER_TEMP/candidate")
           else
             args+=(--image "$IMAGE")
           fi

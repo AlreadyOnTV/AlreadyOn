@@ -126,12 +126,14 @@ class PublicationPolicy(unittest.TestCase):
             r'^  ([a-z_]+):\n(.*?)(?=^  [a-z_]+:\n|\Z)', validation, re.M | re.S)}
         self.assertIn('image-only: "true"', jobs['build_candidate'])
         self.assertIn('needs: [build_candidate]', jobs['tests'])
-        self.assertIn('needs: [build_candidate, android_candidate]', jobs['candidate_scan'])
-        for gate in ('build_candidate', 'quality', 'android', 'android_candidate',
+        self.assertIn('needs: [build_candidate, android_candidate, native_packages]',
+                      jobs['candidate_scan'])
+        for gate in ('build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
                      'candidate_scan', 'tests', 'dependency_review'):
             self.assertIn(f"needs.{gate}.result == 'success'", jobs['auto_merge'])
         self.assertIn('--image-archive "$RUNNER_TEMP/candidate/runtime.tar"', jobs['candidate_scan'])
         self.assertIn('--android-runtime-locks "$RUNNER_TEMP/candidate/android-runtime"', jobs['candidate_scan'])
+        self.assertIn('--native-packages "$RUNNER_TEMP/candidate"', jobs['candidate_scan'])
         self.assertIn('--packaged-only', jobs['candidate_scan'])
         self.assertIn(':app:assembleRelease :tv:assembleRelease', jobs['android_candidate'])
         self.assertIn('securityInventory', jobs['android_candidate'])
