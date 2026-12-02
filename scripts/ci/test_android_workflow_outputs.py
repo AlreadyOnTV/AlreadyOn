@@ -17,13 +17,14 @@ class ReleaseWorkflowContract(unittest.TestCase):
     def test_pr_parallel_jobs_remain_mandatory_and_read_only(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
         jobs = workflow['jobs']
-        gates = {'build_candidate', 'quality', 'android', 'android_candidate',
+        gates = {'build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
                  'candidate_scan', 'tests', 'dependency_review'}
         self.assertEqual(set(jobs['auto_merge']['needs']), gates)
         for gate in gates:
             self.assertIn(f"needs.{gate}.result == 'success'", jobs['auto_merge']['if'])
         self.assertEqual(jobs['tests']['needs'], ['build_candidate'])
-        self.assertEqual(set(jobs['candidate_scan']['needs']), {'build_candidate', 'android_candidate'})
+        self.assertEqual(set(jobs['candidate_scan']['needs']),
+                         {'build_candidate', 'android_candidate', 'native_packages'})
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         for name in ('android', 'android_candidate'):
             setup = next(step for step in jobs[name]['steps'] if step.get('uses', '').startswith('gradle/actions/setup-gradle@'))
@@ -32,6 +33,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('--packaged-only', scan)
         self.assertIn('/candidate/runtime.tar', scan)
         self.assertIn('/candidate/android-runtime', scan)
+        self.assertIn('--native-packages', scan)
 
     def test_retargeted_dependency_prs_validate_and_merge_only_into_dev(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
@@ -41,7 +43,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('edited', workflow[True]['pull_request']['types'])
         self.assertIn('edited', codeql[True]['pull_request']['types'])
         condition = "github.event.action != 'edited' || github.event.changes.base.ref != null"
-        for job in ('build_candidate', 'quality', 'android', 'android_candidate',
+        for job in ('build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
                     'candidate_scan', 'tests', 'dependency_review'):
             self.assertEqual(workflow['jobs'][job]['if'], condition)
         self.assertEqual(codeql['jobs']['analyze']['if'], condition)

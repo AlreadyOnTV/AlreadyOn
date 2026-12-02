@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint check-web-storage build image test-container container-build check-toolchain check-public-docs
+.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint check-web-storage build image test-container container-build check-toolchain check-public-docs package-deb package-rpm package-native
 
 doctor:
 	@scripts/doctor.sh
@@ -32,6 +32,15 @@ check-web-storage:
 build:
 	@cd server && go build -ldflags "-X github.com/alreadyonapp/alreadyon/server/internal/httpapi.nativeBuildVersion=$$(TZ=America/New_York date +%y.%m.%d)_$$(git rev-parse --short=7 HEAD)" -o alreadyon-server ./cmd/server
 	@cd web && npm run build
+
+package-deb:
+	@python3 scripts/package-native.py deb
+
+package-rpm:
+	@python3 scripts/package-native.py rpm
+
+package-native:
+	@python3 scripts/package-native.py deb rpm
 
 check-toolchain:
 	@python3 scripts/check-toolchain.py

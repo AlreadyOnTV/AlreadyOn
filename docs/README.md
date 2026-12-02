@@ -9,7 +9,7 @@ Start with [the project brief](PROJECT_BRIEF.md), [contributing](../CONTRIBUTING
 | Playback | [Delivery and sessions](PLAYBACK.md), [channel navigation](CHANNEL_NAVIGATION.md), [subtitles](SUBTITLES.md) |
 | Profiles and WebUI | [Profile menu and sessions](PROFILE_MENU.md), [profile creation](PROFILE_CREATION.md), [credential entry](SAVED_CREDENTIALS.md), [web client](../web/README.md) |
 | Native clients | [Android](ANDROID.md), [Google TV](GOOGLE_TV.md), [manual connection](SERVER_CONNECTION.md), [TV remote](TV_REMOTE_NAVIGATION.md), [TV profile settings](TV_PROFILE_SETTINGS.md), [physical review](TV_DEVICE_REVIEW.md), [updates](ANDROID_UPDATES.md) |
-| Security and installation | [Security/reporting](../SECURITY.md), [boundaries](SECURITY_BOUNDARIES.md), [TLS](TLS.md), [deployment](../deploy/README.md) |
+| Security and installation | [Security/reporting](../SECURITY.md), [boundaries](SECURITY_BOUNDARIES.md), [TLS](TLS.md), [native packages](NATIVE_PACKAGES.md), [deployment](../deploy/README.md) |
 | Release and maintenance | [Delivery gates](CI_CD.md), [APK releases](ANDROID_RELEASES.md), [signing](ANDROID_SIGNING.md), [Stable readiness](STABLE_READINESS.md), [provenance](ARTIFACT_PROVENANCE.md), [retention](IMAGE_RETENTION.md), [dependencies](DEPENDENCY_MAINTENANCE.md), [scanning](VULNERABILITY_SCANNING.md) |
 | Identity and presentation | [Organization/cycle](ORGANIZATION.md), [branding](BRANDING.md), [website](WEBSITE.md), [screenshot provenance](../website/assets/screenshots/README.md) |
 
