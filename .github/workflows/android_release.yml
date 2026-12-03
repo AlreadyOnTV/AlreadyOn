@@ -284,8 +284,9 @@ jobs:
         if: steps.plan.outputs.existing != 'true'
         env:
           VERSION_NAME: ${{ steps.plan.outputs.tag }}
-        run: python3 release-source/scripts/package-native.py deb rpm \
-          --version "$VERSION_NAME" --output "$RUNNER_TEMP/android-assets"
+        run: |
+          python3 release-source/scripts/package-native.py deb rpm \
+            --version "$VERSION_NAME" --output "$RUNNER_TEMP/android-assets"
       - name: Verify embedded versions and predecessor signing identity
         if: steps.plan.outputs.existing != 'true'
         env:

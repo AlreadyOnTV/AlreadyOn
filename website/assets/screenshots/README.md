@@ -10,6 +10,10 @@ All captures use an isolated disposable HTTPS server and SQLite database. The ei
 
 Screenshots demonstrate the interfaces, not physical-device release acceptance. Generate replacements with debug APKs and disposable fixtures; never clear a household device for capture.
 
+The Home Users, Library Paths, Manage Media, Channels and individual Server setting screenshots were captured on December 2, 2026 from the real WebUI against a disposable loopback-only server. They use a synthetic owner, temporary media folders and the existing synthetic library-catalog fixture. Server setting images show only the relevant controls; no live account, private configuration, host network details or personal media is shown.
+
+The Profile, Switch Profile and account Settings screenshots were captured on December 2, 2026 from the same disposable synthetic WebUI fixture. The example account and profiles are synthetic.
+
 ## Guide continuity for future captures
 
 The screenshots were recaptured with every visible channel continuously scheduled from the current rounded half-hour minus one hour through the following 26 hours. Seed slots on half-hour boundaries, with each slot's end equal to the next slot's start, and use media long enough to play through the entire slot. Do not shift the fixture schedule to capture time: doing so leaves an empty first timeslot when the guide rounds its window backwards.

@@ -192,8 +192,9 @@ jobs:
       - name: Build exact native release packages
         env:
           VERSION_NAME: ${{ needs.select.outputs.release_date }}-nightly
-        run: python3 scripts/package-native.py deb rpm --version "$VERSION_NAME" \
-          --output "$RUNNER_TEMP/candidate"
+        run: |
+          python3 scripts/package-native.py deb rpm --version "$VERSION_NAME" \
+            --output "$RUNNER_TEMP/candidate"
       - name: Refuse publication from an outdated source branch tip
         env:
           GH_TOKEN: ${{ github.token }}
