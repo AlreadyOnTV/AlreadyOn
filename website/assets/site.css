@@ -699,9 +699,11 @@ kbd { display:inline-block; font:12px ui-monospace,monospace; border:1px solid #
 @media(max-width:650px) { .guide-layout aside nav { max-height:none; overflow:visible; } th,td { padding:12px; } }
 
 .nav-group { position:relative; display:flex; align-items:center; gap:4px; }
-.nav-toggle { border:0; background:transparent; color:#d9e2eb; font-size:12px; padding:8px 4px; }
+.nav-toggle { border:0; background:transparent; color:#d9e2eb; font-size:14px; font-weight:600; padding:8px 0; }
+.nav-toggle:hover, .nav-toggle.nav-current { color:var(--blue); }
+.nav-toggle.nav-current { text-decoration:underline; text-underline-offset:8px; }
 .nav-dropdown { display:none; position:absolute; z-index:10; top:100%; left:-16px; width:260px; padding:8px; background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:0 12px 30px #0008; }
-.nav-group:hover .nav-dropdown, .nav-group.is-open .nav-dropdown { display:block; }
+.nav-group.is-open .nav-dropdown { display:block; }
 .nav-dropdown a { display:block; padding:9px 10px; font-size:13px; }
 .nav-dropdown a:hover, .nav-dropdown a:focus-visible { background:#314357; border-radius:4px; }
 .guide-cards { list-style:none; padding:0; display:grid; gap:12px; }
@@ -712,4 +714,9 @@ kbd { display:inline-block; font:12px ui-monospace,monospace; border:1px solid #
 .guide-screenshot { margin:28px 0; }
 .guide-screenshot img { border:1px solid var(--line); border-radius:8px; width:100%; }
 .guide-screenshot figcaption { margin-top:8px; color:var(--muted); font-size:13px; }
-@media(max-width:650px) { .nav-dropdown { width:min(260px, 85vw); } }
+@media(max-width:650px) {
+  header { position:relative; }
+  .nav-group { position:static; }
+  .nav-toggle { font-size:12px; }
+  .nav-dropdown { left:6%; right:6%; width:auto; }
+}

@@ -2,13 +2,32 @@
 if (location.pathname.endsWith('/index.html')) {
   history.replaceState(history.state, '', location.pathname.slice(0, -10) + location.search + location.hash);
 }
+if (location.pathname.endsWith('/how-to-guide.html') && ['#android', '#updates'].includes(location.hash)) {
+  location.replace('how-to-apps.html' + (location.hash === '#updates' ? '#updates' : ''));
+}
 for (const group of document.querySelectorAll('.nav-group')) {
   const toggle = group.querySelector('.nav-toggle');
   const setOpen = open => {
+    if (open) {
+      for (const other of document.querySelectorAll('.nav-group.is-open')) {
+        if (other === group) continue;
+        other.classList.remove('is-open');
+        other.querySelector('.nav-toggle').setAttribute('aria-expanded', 'false');
+      }
+    }
     group.classList.toggle('is-open', open);
     toggle.setAttribute('aria-expanded', String(open));
   };
   toggle.addEventListener('click', () => setOpen(!group.classList.contains('is-open')));
+  group.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') setOpen(true);
+  });
+  group.addEventListener('pointerleave', event => {
+    if (event.pointerType === 'mouse' && !group.contains(document.activeElement)) setOpen(false);
+  });
+  group.addEventListener('focusout', event => {
+    if (!group.contains(event.relatedTarget) && !group.matches(':hover')) setOpen(false);
+  });
   group.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       setOpen(false);
