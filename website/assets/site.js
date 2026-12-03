@@ -2,6 +2,23 @@
 if (location.pathname.endsWith('/index.html')) {
   history.replaceState(history.state, '', location.pathname.slice(0, -10) + location.search + location.hash);
 }
+for (const group of document.querySelectorAll('.nav-group')) {
+  const toggle = group.querySelector('.nav-toggle');
+  const setOpen = open => {
+    group.classList.toggle('is-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.addEventListener('click', () => setOpen(!group.classList.contains('is-open')));
+  group.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+  document.addEventListener('click', event => {
+    if (!group.contains(event.target)) setOpen(false);
+  });
+}
 // Keep screenshots and navigation usable without any external dependencies.
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 function selectTab(tab) {

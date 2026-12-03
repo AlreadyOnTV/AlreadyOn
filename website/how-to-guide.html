@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Browse channels and control playback on the web, Android and Google TV."><meta name="theme-color" content="#10151d"><title>Navigating the Guide View · AlreadyOn</title><link rel="icon" href="assets/branding/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="assets/site.css"><script src="assets/site.js" defer></script></head><body><a class="skip" href="#main">Skip to content</a>
+<header><a class="brand" href="./" aria-label="AlreadyOn home"><img src="assets/branding/header-doc.svg" alt="AlreadyOn"></a><nav aria-label="Main navigation"><a href="./">Overview</a><div class="nav-group"><a href="setup.html">Setup Guides</a><button type="button" class="nav-toggle" aria-label="Show Setup Guides pages" aria-expanded="false">▾</button><div class="nav-dropdown"><a href="setup-server.html">Server Install</a><a href="setup-docker.html">Docker Install</a><a href="setup-developer.html">Developer Install</a></div></div><div class="nav-group"><a href="how-to.html" aria-current="page">How To</a><button type="button" class="nav-toggle" aria-label="Show How To pages" aria-expanded="false">▾</button><div class="nav-dropdown"><a href="how-to-guide.html">Navigating the Guide View</a><a href="how-to-users.html">Configure Users</a><a href="how-to-library.html">Setup Library Paths</a><a href="how-to-media.html">Manage Media</a><a href="how-to-channels.html">Configure Channels</a><a href="how-to-server.html">Setup Server Settings</a></div></div><a href="help.html">Help</a></nav></header>
+<main id="main"><section class="page-hero"><p class="eyebrow">HOW TO</p><h1>Navigating the Guide View</h1><p class="lead">Browse channels and control playback on the web, Android and Google TV.</p></section>
+<div class="guide-layout"><aside><nav aria-label="On this page"><a href="#watch">Guide and player</a><a href="#keyboard">Keyboard and touch</a><a href="#tv">Google TV remote</a><a href="#android">Install apps</a><a href="#updates">App updates</a></nav></aside><div class="guide-body"><section id="before"><p class="eyebrow">01 / FIND YOUR WAY AROUND</p>
+<h2>Find your way around</h2>
+<p>AlreadyOn turns a library you supply into scheduled channels. Choose a channel to join its current airing; you may arrive partway through a program. Everyone watching that channel follows its schedule rather than starting a separate on-demand episode.</p>
+<p>This guide covers the WebUI, Android phone/tablet app and Google TV app. The browser is also where you manage your server. First-time host? Start with <a href="setup.html">the server installation walkthrough</a>, then return here.</p>
+<div class="note"><strong>Which version are you using?</strong>These guides describe the current development cycle. Compare your installed version with <a href="https://github.com/AlreadyOnTV/AlreadyOn/releases">GitHub Releases</a>; an older Stable app may not include every option yet.</div></section>
+<section id="watch"><p class="eyebrow">02 / THE GUIDE AND PLAYER</p>
+<h2>The guide and player</h2>
+<ol><li>Sign in, select a profile and open the Guide. Current and upcoming programs are arranged beside each channel.</li>
+<li>Select an airing/channel to tune in. Grey ended airings are history, not replay buttons. Real gaps can remain when no program was scheduled.</li>
+<li>Use the small player while browsing. Expand it or enter fullscreen when you want to watch; return to the guide to see what is next.</li>
+<li>Open the three-dot menu for <strong>Quality</strong>, <strong>Audio Tracks</strong> and <strong>Subtitles</strong>. Only tracks supplied by the current file are offered.</li>
+</ol><p>Quality shows Auto or your selected resolution. Audio Tracks shows a language only when it can be determined. Subtitles shows on/off. A quality choice still depends on the server’s delivery path and the media; selecting a high resolution cannot add detail that is absent from the source.</p>
+<p>Channel surfing follows the visible, playable lineup, skipping empty channels and wrapping at either end. Player settings carry across channel changes where matching tracks are available. Opening a menu changes what arrows do: they navigate the menu instead of tuning another channel.</p>
+<p>Use playback details when investigating a stall: <strong>Local Buffer</strong> is playable media already buffered locally; <strong>Live Delay</strong> is the distance from the live stream edge. These describe different things.</p>
+</section>
+<section id="keyboard"><p class="eyebrow">03 / KEYBOARD AND TOUCH CONTROLS</p>
+<h2>Keyboard and touch controls</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Where / input reference"><table><thead><tr><th scope="col">Where / input</th><th scope="col">What happens</th></tr>
+</thead><tbody><tr><td>Expanded/fullscreen WebUI: <kbd>↑</kbd> / <kbd>↓</kbd></td><td>Surf channels in the current lineup.</td></tr>
+<tr><td>Expanded/fullscreen: <kbd>←</kbd> / <kbd>→</kbd></td><td>Reveal the player overlay and move between its controls.</td></tr>
+<tr><td>Player: <kbd>Enter</kbd> / <kbd>Space</kbd></td><td>Activate the highlighted control.</td></tr>
+<tr><td>Player: <kbd>Esc</kbd></td><td>Back out of a submenu, close the dot menu, or hide the overlay, one level at a time.</td></tr>
+<tr><td>Player: <kbd>C</kbd></td><td>Toggle available captions.</td></tr>
+<tr><td>Small-player Guide</td><td>Arrows browse; selecting a channel tunes it. Browsing alone does not retune playback.</td></tr>
+<tr><td>Phone/tablet fullscreen: swipe up / down</td><td>Tune the next higher / lower playable channel, including in landscape.</td></tr>
+<tr><td>Touch controls</td><td>Tap the player controls and menus. Use device volume controls as appropriate.</td></tr>
+</tbody></table></div><h3>Player shortcuts in any player size</h3>
+<p><kbd>Space</kbd> toggles Play/Pause when no highlighted overlay control handles it. <kbd>M</kbd> toggles mute, <kbd>F</kbd> toggles fullscreen, <kbd>T</kbd> toggles the large player where available, <kbd>C</kbd> toggles captions and <kbd>S</kbd> toggles playback details. Modifier shortcuts and text-entry fields are left to the browser/form.</p>
+<p>Keyboard shortcuts apply while navigating playback, not while typing into a settings field. Use browser zoom and your operating system’s text/accessibility controls for readability; AlreadyOn does not include brightness or font-size sliders.</p>
+</section>
+<section id="tv"><p class="eyebrow">04 / GOOGLE TV REMOTE</p>
+<h2>Google TV remote</h2>
+<p>The guide opens with the watched airing focused. D-pad arrows browse programs and channels and wrap at the ends. Program details follow the highlighted selection; Select tunes it and opens fullscreen. The preview itself has no selectable playback controls.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Remote input reference"><table><thead><tr><th scope="col">Remote input</th><th scope="col">Guide</th><th scope="col">Fullscreen</th></tr>
+</thead><tbody><tr><td>Up / Down</td><td>Browse channel rows.</td><td>Tune channels, even when player controls are hidden.</td></tr>
+<tr><td>Left / Right</td><td>Browse programs and scroll the timeline.</td><td>Reveal and navigate player controls.</td></tr>
+<tr><td>Select</td><td>Tune the selected channel.</td><td>Activate the highlighted control; menus navigate without tuning.</td></tr>
+<tr><td>Back</td><td>Restore the watched airing; once there, open the profile menu.</td><td>Return through submenu, dot menu and controls before returning to the guide.</td></tr>
+</tbody></table></div><h3>Single Back, double Back and Exit App</h3>
+<p>When the watched airing is already focused, one Back opens the profile menu with Switch Profile selected. A second Back within two seconds exits to Google TV Home. A later Back closes the menu and restores the guide. Navigating the menu cancels quick exit. <strong>Exit App</strong>, below Sign Out, also returns Home without signing out. Every menu option has the same white focus outline.</p>
+<p>After profile selection, the guide opens directly on the saved channel or first available channel.</p>
+</section>
+<section id="android"><p class="eyebrow">10 / INSTALL AND CONNECT THE APPS</p>
+<h2>Install and connect the apps</h2>
+<ol><li>Open <a href="https://github.com/AlreadyOnTV/AlreadyOn/releases">GitHub Releases</a>. Select the release you intend to test and download <code>alreadyon-android.apk</code> for phone/tablet or <code>alreadyon-tv.apk</code> for Google TV.</li>
+<li>Install the signed APK. Allow installation from the app/file source you are using when Android requests it.</li>
+<li>Set your account’s TV Pairing PIN in WebUI Settings, then launch the native app.</li>
+<li>Choose a discovered server. Discovery scans the local private IPv4 network for about 30 seconds; manual entry remains available while it runs.</li>
+<li>For manual entry, enter only Hostname / IP and a separate Port. IP addresses suggest 19900; hostnames do not. An empty port means HTTPS 443, not a hidden fallback to 19900. IPv6 accepts optional brackets.</li>
+<li>Connect on a trusted LAN, sign in with username and account PIN, then choose a profile. Guest Wi-Fi isolation and firewall rules can block discovery or sign-in.</li>
+</ol><p>The apps save the selected instance’s certificate trust locally, without a device-wide CA import. If saved trust later fails, Review Server CA offers an explicit replacement decision; investigate the change before accepting a new CA. PIN sign-in requires a direct LAN peer; an internet-facing proxy does not replace that requirement.</p>
+</section>
+<section id="updates"><p class="eyebrow">11 / APK AUTO-UPDATE</p>
+<h2>APK auto-update</h2>
+<p>Signed phone and TV apps check GitHub at startup without blocking viewing. Update Available shows installed/available versions and Update/Cancel. Stable installs follow Stable releases; preview installs can accept alpha/RC/Stable. A preview APK promoted unchanged to Stable follows Stable once its matching artifact is published there. Reused version codes do not prompt again.</p>
+<ol><li>Choose Update to download the APK for your device. The app checks its checksum, package, phone/TV target and signing certificate.</li>
+<li>Allow AlreadyOn to install updates if Android requests that permission, then approve the system installer.</li>
+<li>After replacement, the app attempts to reopen and removes the downloaded APK. Use Open or launch manually if the operating system does not reopen it.</li>
+</ol><p>Cancel stops the download/install preparation. An interrupted staged install can offer Continue Installation or Cancel on reopening. A failed or offline update check stays quiet. Normal signed updates preserve settings and saved sessions; debug apps skip production update checks. Install the first updater-capable release manually.</p>
+<p>Server container updates are separate: see <a href="setup-docker.html#connect">maintenance and backups</a>.</p>
+</section></div></div></main><footer><div><a class="brand" href="./"><img src="assets/branding/header-doc.svg" alt="AlreadyOn"></a><p>Your library, tuned to you.</p></div><div><a href="setup.html">Setup Guides</a><a href="how-to.html">How To</a><a href="help.html">Get help</a><a href="https://github.com/AlreadyOnTV/AlreadyOn/releases">Releases &amp; downloads ↗</a><a href="https://github.com/AlreadyOnTV/AlreadyOn">Source on GitHub ↗</a></div><p class="fine">Open source · GPL-3.0 · Bring your own media.</p></footer><dialog id="lightbox" aria-label="Interface screenshot"><button class="close" aria-label="Close screenshot">Close ×</button><img alt=""><p></p></dialog></body></html>

@@ -1,6 +1,6 @@
 # Product website
 
-The [GitHub Pages website](https://alreadyontv.com/) introduces AlreadyOn to homelab testers and provides a nontechnical feature overview, a detailed WebUI/app walkthrough (`guides.html`), and a homelab technical guide (`technical.html`). `help.html` explains Issues and Discussions. Its source lives in `website/`. It is a companion to the application, with no accounts, analytics, remote fonts or application API access.
+The [GitHub Pages website](https://alreadyontv.com/) introduces AlreadyOn and provides separate setup and How To indexes with focused subpages for installation, viewing and server management. Old `guides.html` and `technical.html` bookmarks redirect to the relevant new guides. `help.html` explains support. Its source lives in `website/`. It is a companion to the application, with no accounts, analytics, remote fonts or application API access.
 
 Run `python3 scripts/build-website.py` to produce `_site/`. The build checks local pages, asset references and anchor targets. Preview that generated folder with a temporary static HTTP server. Paths are relative so the site works under GitHub Pages’ `/AlreadyOn/` prefix. Homepage links use the directory URL with section fragments; old `index.html` bookmarks retain their fragments while the browser displays the clean URL. The build uses only Python’s standard library. Screenshot filenames include a content hash; replacing a capture changes its published URL, avoiding stale browser/CDN images. Both inline images and enlarged dialogs use the versioned URL.
 
