@@ -44,6 +44,6 @@ PR validation scans the exact unpublished candidate with read-only credentials. 
 
 PR image and unsigned Android builds run independently; E2E starts with the image, while merge requires the combined scan and all other gates. See [toolchain caching](TOOLCHAIN.md#validation-caches).
 
-CodeQL analyzes Go/TypeScript only on PRs to `dev` or `main`; Pages uses its independent redirect workflow. Nightly and Stable APKs are published by Build and Publish; see [Android policy](ANDROID_RELEASES.md).
+CodeQL analyzes Go/TypeScript only on PRs to `dev` or `main`; the [website](WEBSITE.md) has its own independent validation and Pages workflow. Nightly and Stable APKs are published by Build and Publish; see [Android policy](ANDROID_RELEASES.md).
 
 Images use `ghcr.io/alreadyontv/alreadyon`; Go module and Android identities remain compatible. **Daily Build Base Image** refreshes shared bases and removes stale versions after 30 days; CI bases pin their runtime digest.

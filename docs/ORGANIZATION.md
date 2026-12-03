@@ -1,6 +1,6 @@
 # AlreadyOn TV identity and release cycle
 
-AlreadyOn remains the application name. The GitHub organization is `AlreadyOnTV`, with display name **AlreadyOn TV**. The application repository is `AlreadyOnTV/AlreadyOn`; the website host is `AlreadyOnTV/alreadyontv.github.io`, with canonical domain `alreadyontv.com`.
+AlreadyOn remains the application name. The GitHub organization is `AlreadyOnTV`, with display name **AlreadyOn TV**. The application repository is `AlreadyOnTV/AlreadyOn`; the website host is `AlreadyOnTV/alreadyon-website`, with canonical domain `alreadyontv.com`.
 
 Container instructions use `ghcr.io/alreadyontv/alreadyon`. Existing installations must update their image reference when pulling a new version. Repository redirects do not guarantee package-registry compatibility. The Go module and Android package/metadata identifiers deliberately retain their existing identities so internal imports and installed-app updates remain compatible. Use the permanent signing key for every Android release. Older apps restrict update URLs to the former owner and may need one manual signed APK update; install over the existing app without clearing data.
 
