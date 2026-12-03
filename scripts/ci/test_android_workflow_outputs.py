@@ -127,6 +127,31 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('CI_SOURCE_BRANCH="$GITHUB_REF_NAME"', image_step['run'])
         self.assertIn('CI_PUBLICATION=nightly', image_step['run'])
 
+    def test_release_package_commands_pass_version_and_output_as_arguments(self):
+        workflows = (
+            ('build_publish.yml', 'candidate', 'Build exact native release packages',
+             'scripts/package-native.py', 'candidate'),
+            ('android_release.yml', 'promotion', 'Build Stable native packages from the selected source',
+             'release-source/scripts/package-native.py', 'android-assets'),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = root / 'python3'
+            fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGUMENTS"\n')
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                       VERSION_NAME='26.12.02-nightly', RUNNER_TEMP=str(root / 'runner temp'),
+                       ARGUMENTS=str(root / 'arguments'))
+            for filename, job, name, script, output in workflows:
+                with self.subTest(workflow=filename):
+                    workflow = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())
+                    command = next(step['run'] for step in workflow['jobs'][job]['steps']
+                                   if step.get('name') == name)
+                    subprocess.run(['/bin/bash', '-euc', command], env=env, check=True)
+                    self.assertEqual((root / 'arguments').read_text().splitlines(),
+                                     [script, 'deb', 'rpm', '--version', '26.12.02-nightly',
+                                      '--output', str(root / 'runner temp' / output)])
+
     def test_stable_dispatch_reuses_latest_nightly_image_and_source(self):
         stable = yaml.safe_load((ROOT / '.github/workflows/build_publish.yml').read_text())
         self.assertIn('workflow_dispatch', stable[True])
