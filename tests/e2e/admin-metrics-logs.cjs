@@ -32,6 +32,7 @@ module.exports = async function adminMetricsAndLogs({
   await delay(8000);
   const idle = await cpu();
   let requests = 0;
+  let platform = "linux";
   await page.route("**/api/server/metrics?*", (route) => {
     requests++;
     const now = Math.floor(Date.now() / 1000);
@@ -49,6 +50,8 @@ module.exports = async function adminMetricsAndLogs({
       })),
       cpuLoad: 1.5,
       cpuPressure: 2.25,
+      diskReadMBps: 12.5,
+      diskWriteMBps: 3.5,
       memoryUsedBytes: 4e9,
       memoryLimitBytes: 8e9,
       memoryLimited: true,
@@ -80,6 +83,7 @@ module.exports = async function adminMetricsAndLogs({
     });
     return route.fulfill({
       json: {
+        platform,
         intervalSeconds: 15,
         points: [point(-10), ...Array.from({ length: 60 }, (_, i) => point(i))],
         current: point(60),
@@ -339,6 +343,30 @@ module.exports = async function adminMetricsAndLogs({
       pointsPerCore: 60,
     }),
   );
+  platform = "windows";
+  await page.waitForFunction(() =>
+    document.querySelector('[data-metric="bandwidth"] .metric-title')?.textContent === "Networketh0");
+  assert(!/Load:|Pressure:/.test(await cpuPanel.innerText()),
+    "Windows must not show Linux load or pressure counters");
+  assert((await cpuPanel.innerText()).includes("Utilization: 40%"),
+    "Windows CPU utilization must remain visible");
+  const memoryPanel = page.locator('[data-metric="ram"]');
+  assert((await memoryPanel.innerText()).includes("Memory") &&
+    (await memoryPanel.innerText()).includes("In use / Total: 3.7GB / 7.5GB") &&
+    (await memoryPanel.innerText()).includes("Available: 3.7GB"),
+    "Windows physical memory uses Task Manager vocabulary and binary sizes");
+  assert((await page.locator('[data-metric="bandwidth"]').innerText()).includes("Receive: 2.00 Mbps") &&
+    (await page.locator('[data-metric="bandwidth"]').innerText()).includes("Send: 4.00 Mbps"),
+    "Windows adapter rates must use Receive and Send");
+  const windowsDisk = page.locator('.metrics-grid [data-metric="disk"]');
+  assert((await windowsDisk.innerText()).includes("Read speed: 12.5 MB/s") &&
+    (await windowsDisk.innerText()).includes("Write speed: 3.5 MB/s") &&
+    await windowsDisk.locator('[role="table"]').count() === 0,
+    "Windows disk speeds must not be replaced by unavailable container mount counters");
+  await memoryPanel.click();
+  await page.getByRole("dialog", { name: "Memory graph" }).waitFor();
+  await page.getByRole("button", { name: "Shrink graph" }).click();
+  platform = "linux";
   let generation = 0;
   await page.route("**/api/logs?*", (route) => {
     generation++;

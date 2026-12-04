@@ -3373,6 +3373,18 @@ const noWorkers = async (unreleased = () => 0) => {
     await page.unroute("**/api/settings/folders");
     const addedPath = path.join(root, "empty-commercials");
     fs.mkdirSync(addedPath, { recursive: true });
+    // A slow default-folder response must not overwrite an address already being typed.
+    let releaseInitialBrowse;
+    const browseGate = new Promise((resolve) => { releaseInitialBrowse = resolve; });
+    const browsePattern = "**/api/settings/folders/browse?*";
+    await page.route(browsePattern, async (route) => {
+      if (new URL(route.request().url()).searchParams.get("path") !== "") {
+        await route.continue();
+        return;
+      }
+      await browseGate;
+      await route.fulfill({ json: { path: root, parent: path.dirname(root), folders: [] } });
+    });
     await folders
       .getByRole("button", { name: "+ Add folder", exact: true })
       .click();
@@ -3381,6 +3393,11 @@ const noWorkers = async (unreleased = () => 0) => {
       exact: true,
     });
     await folderBrowser.getByLabel("Folder path").fill(addedPath);
+    releaseInitialBrowse();
+    await folderBrowser.locator('.folder-browser-list[aria-busy="false"]').waitFor();
+    assert(await folderBrowser.getByLabel("Folder path").inputValue() === addedPath,
+      "Initial default-folder response must preserve the typed path");
+    await page.unroute(browsePattern);
     await folderBrowser
       .getByRole("button", { name: "Go", exact: true })
       .click();

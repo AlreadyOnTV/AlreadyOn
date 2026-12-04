@@ -11,7 +11,7 @@ AlreadyOn schedules a server owner’s media library into channels with a progra
 - **Media:** FFmpeg/FFprobe inspect and process files; delivery selects direct playback, remuxing or transcoding according to client capabilities.
 - **Clients:** Android phone/tablet and Google TV share the native model and player. Apple clients are not planned.
 
-Dashboard disk readings are container-scoped; each mount shows bandwidth, IOPS, latency, capacity, or `N/A`.
+Metrics use platform-specific labels and scope; unavailable readings remain `N/A`. See [platforms](PLATFORMS.md).
 
 Flow: scan → catalog → filters → schedule → playback. [OpenAPI](../api/openapi.yaml) defines the API.
 

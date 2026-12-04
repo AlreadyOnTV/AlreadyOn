@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/alreadyonapp/alreadyon/server/internal/config"
 )
 
 // BenchmarkInputsDir is an immutable image path in containers and an ignored
@@ -90,7 +92,7 @@ func inputName(class SourceClass, fps float64) string {
 	return name + ".mkv"
 }
 func preparedInput(class SourceClass, fps float64) (string, bool) {
-	path, err := filepath.Abs(filepath.Join(BenchmarkInputsDir, inputName(class, fps)))
+	path, err := filepath.Abs(filepath.Join(config.ExpandPath(BenchmarkInputsDir), inputName(class, fps)))
 	if err != nil {
 		return "", false
 	}

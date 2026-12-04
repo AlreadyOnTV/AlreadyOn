@@ -345,13 +345,7 @@ func timePlan(ctx context.Context, exe, dir, sample string, probe library.ProbeR
 // lowPriority lowers benchmark scheduling priority; this alone is not a CPU
 // limit. Automatic measurements also cancel when playback becomes busy.
 func lowPriority(ctx context.Context, exe string, args ...string) *exec.Cmd {
-	if nice, err := exec.LookPath("nice"); err == nil {
-		if io, err := exec.LookPath("ionice"); err == nil {
-			return exec.CommandContext(ctx, nice, append([]string{"-n", "19", io, "-c", "3", exe}, args...)...)
-		}
-		return exec.CommandContext(ctx, nice, append([]string{"-n", "19", exe}, args...)...)
-	}
-	return exec.CommandContext(ctx, exe, args...)
+	return governor.LowPriorityBestEffort(ctx, exe, args...)
 }
 
 // Benchmarks must measure unthrottled speed, so they cannot use the analysis

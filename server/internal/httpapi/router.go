@@ -13,6 +13,7 @@ import (
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/auth"
+	"github.com/alreadyonapp/alreadyon/server/internal/config"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 	"github.com/alreadyonapp/alreadyon/server/internal/status"
 )
@@ -177,7 +178,7 @@ func NewRouterWithSessionCookie(webDir, uploadDir string, db *sql.DB, cookieName
 	// it directly. Only mounted if the spec file is actually present on
 	// disk (see openAPISpecPath), matching webDir's own "warn and skip,
 	// don't crash" handling below.
-	if specPath := openAPISpecPath; fileExists(specPath) {
+	if specPath := config.ExpandPath(openAPISpecPath); fileExists(specPath) {
 		var mediaBase func(*http.Request) (string, error)
 		for _, p := range playbackHandlers {
 			mediaBase = p.mediaBase

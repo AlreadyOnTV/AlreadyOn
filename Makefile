@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint check-web-storage build image test-container container-build check-toolchain check-public-docs package-deb package-rpm package-native
+.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint check-web-storage build image test-container container-build check-toolchain check-public-docs package-deb package-rpm package-native package-windows
 
 doctor:
 	@scripts/doctor.sh
@@ -41,6 +41,10 @@ package-rpm:
 
 package-native:
 	@python3 scripts/package-native.py deb rpm
+
+# Windows installer (cross-compiled; requires makensis). See docs/WINDOWS.md.
+package-windows:
+	@python3 scripts/package-windows.py installer
 
 check-toolchain:
 	@python3 scripts/check-toolchain.py

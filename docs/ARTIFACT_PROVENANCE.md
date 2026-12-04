@@ -20,3 +20,5 @@ Repeat with `--predicate-type https://cyclonedx.org/bom` for the signed SBOM. Si
 [Retention](IMAGE_RETENTION.md) protects channel digests, dates for 90 days, and nested manifests. This does not promise indefinite rollback storage or database recovery. Verify digest availability before rollback/promotion. Read the [official attestation contract](https://github.com/actions/attest).
 
 Hosted acceptance requires successful signed Nightly publication, consumer verification of both predicates, and Stable publication preserving its digest. Local policy tests cannot establish those external delivery gates.
+
+Windows installers additionally require Azure Artifact Signing, trusted timestamp verification and a clean source/version-bound `windows-release.json`. The final signed installer and matching FFmpeg source archive enter release checksums. They do not inherit an image attestation; see [Windows release gates](WINDOWS_RELEASES.md) for signing setup and outstanding prerequisites.

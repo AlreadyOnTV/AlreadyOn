@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/activity"
+	"github.com/alreadyonapp/alreadyon/server/internal/config"
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 )
@@ -560,7 +561,7 @@ func (c *Calibration) run(ctx context.Context, full, startup bool) {
 	}
 	directory := c.InputsDir
 	if directory == "" {
-		directory = BenchmarkInputsDir
+		directory = config.ExpandPath(BenchmarkInputsDir)
 	}
 	inputs, err := loadBenchmarkInputs(directory)
 	if err != nil {

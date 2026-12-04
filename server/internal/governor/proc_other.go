@@ -1,4 +1,6 @@
-//go:build !linux
+//go:build !linux && !windows
+
+// Platform: unsupported fallback.
 
 package governor
 

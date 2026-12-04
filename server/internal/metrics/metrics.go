@@ -42,6 +42,7 @@ type Sample struct {
 	GPUSource        string            `json:"gpuSource"`
 }
 type History struct {
+	Platform string   `json:"platform"`
 	Interval int      `json:"intervalSeconds"`
 	Points   []Sample `json:"points"`
 	Current  Sample   `json:"current"`
@@ -71,44 +72,6 @@ func inContainer() bool {
 		}
 	}
 	return false
-}
-
-func (s *Sampler) Read(now time.Time) Sample {
-	container := inContainer()
-	out := Sample{At: now.Unix(), NetworkScope: "server", DiskScope: "server"}
-	if container {
-		out.NetworkScope = "container"
-	}
-	if raw, err := os.ReadFile(filepath.Join(s.proc, "stat")); err == nil {
-		out.CPU, out.CPUCores = s.cpu.sample(string(raw), allowedCPUs(s.cgroup))
-	}
-	out.CPULoad = loadAverage(s.proc)
-	out.CPUPressure = pressure(filepath.Join(s.proc, "pressure", "cpu"))
-	if m, ok := memoryUsage(s.proc, s.cgroup, container); ok && m.limit > 0 {
-		out.MemoryUsedBytes, out.MemoryLimitBytes, out.MemoryLimited = &m.used, &m.limit, m.limited
-		out.RAM = percent(100 * float64(m.used) / float64(m.limit))
-	}
-	out.NetworkInterface, out.IngressMbps, out.EgressMbps = s.network.read(now)
-	diskstats, _ := os.ReadFile(filepath.Join(s.proc, "diskstats"))
-	read, write, ok := uint64(0), uint64(0), false
-	if container {
-		if read, write, ok = cgroupIO(s.cgroup); ok {
-			out.DiskScope = "container"
-		}
-	}
-	if !ok {
-		read, write = physicalIO(string(diskstats), physicalDisks("/sys/block"))
-	}
-	out.DiskReadMBps, out.DiskWriteMBps = s.io.sample(now, out.DiskScope, read, write)
-	out.IOPressure = pressure(filepath.Join(s.proc, "pressure", "io"))
-	if container {
-		mountInfo, _ := os.ReadFile(filepath.Join(s.proc, "self", "mountinfo"))
-		cgroupIO, _ := os.ReadFile(filepath.Join(s.cgroup, "io.stat"))
-		paths := map[string][]string{"config": {s.storage}, "media": s.media}
-		out.DiskMounts = s.mountIO.sample(now, mountDevices(string(mountInfo), paths, filepath.Join("/sys", "class", "block"), string(cgroupIO), string(diskstats)), string(cgroupIO), string(diskstats))
-	}
-	s.readCapacity(&out)
-	return out
 }
 
 // readCapacity reports the data directory and the media folders separately;

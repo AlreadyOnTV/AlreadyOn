@@ -894,6 +894,7 @@ export interface MetricSample {
   gpuSource?: string;
 }
 export interface MetricHistory {
+  platform?: string;
   intervalSeconds: number;
   points: MetricSample[];
   current: MetricSample;

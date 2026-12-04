@@ -1,0 +1,104 @@
+# Shared, read-only Windows candidate validation. Never signs or publishes PR code.
+name: Windows Validation
+on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      require_sources:
+        type: boolean
+        default: false
+    outputs:
+      artifact:
+        value: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - id: node
+        run: echo "version=$(sed -n 's/^ARG NODE_VERSION=//p' deploy/Dockerfile)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg nsis
+      - name: Build Windows installer and native counter tests
+        env:
+          VERSION: ${{ inputs.version }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          python3 scripts/package-windows.py installer --version "$VERSION"
+          python3 scripts/ci/windows_release.py verify --directory dist/windows --revision "$REVISION" --version "$VERSION"
+          cd server
+          GOOS=windows go vet ./...
+          GOOS=windows go test -c ./internal/metrics -o ../dist/windows/metrics.test.exe
+      - name: Require reviewed corresponding source for release candidates
+        if: inputs.require_sources
+        run: python3 scripts/ci/windows_release.py stage-source --directory dist/windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/windows/AlreadyOn-*-windows-x64.exe
+            dist/windows/windows-release.json
+            dist/windows/*-source.tar.xz
+            dist/windows/metrics.test.exe
+          if-no-files-found: error
+          retention-days: 1
+  runtime:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows
+      - name: Exercise Windows counters and installer lifecycle
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP/windows/metrics.test.exe" '-test.run=^TestWindowsSampler$' '-test.v'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows counter tests failed' }
+          ./scripts/windows/test-installer.ps1 -Directory "$env:RUNNER_TEMP/windows"
+  scan:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows
+      - run: sudo apt-get update && sudo apt-get install -y 7zip
+      - name: Scan the exact unpacked Windows payload
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          python3 scripts/security/install-trivy.py "$RUNNER_TEMP/security-tools"
+          python3 scripts/security/scan-windows.py --directory "$RUNNER_TEMP/windows" \
+            --revision "$REVISION" --trivy "$RUNNER_TEMP/security-tools/trivy" \
+            --output "$RUNNER_TEMP/windows-scan"

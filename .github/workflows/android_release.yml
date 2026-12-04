@@ -23,6 +23,10 @@ on:
         description: Exact validated runtime artifact containing native DEB and RPM packages
         type: string
         required: false
+      windows_artifact:
+        description: Exact signed, runtime-tested and scanned Windows release artifact
+        type: string
+        required: false
 permissions:
   contents: read
   # Nightly and Stable APK publication share one writer.
@@ -138,6 +142,11 @@ jobs:
           cp "$RUNNER_TEMP"/release-candidate/alreadyon*.deb "$RUNNER_TEMP/android-assets/"
           cp "$RUNNER_TEMP"/release-candidate/alreadyon*.rpm "$RUNNER_TEMP/android-assets/"
           cp "$RUNNER_TEMP/release-candidate/native-release.json" "$RUNNER_TEMP/android-assets/"
+      - uses: actions/download-artifact@v8
+        if: steps.version.outputs.existing != 'true'
+        with:
+          name: ${{ inputs.windows_artifact }}
+          path: ${{ runner.temp }}/android-assets
       - name: Generate artifact-bound public inventory SBOMs
         if: steps.version.outputs.existing != 'true'
         env:
@@ -162,7 +171,7 @@ jobs:
         run: |
           python3 scripts/ci/android-release.py nightly --sha "$SOURCE_SHA" \
             --tag "$VERSION_NAME" --version-code "$VERSION_CODE" --directory "$RUNNER_TEMP/android-assets" \
-            --require-inventory --require-native-packages
+            --require-inventory --require-native-packages --require-windows
       - name: Summarize Android publication
         env:
           CANDIDATE_TAG: ${{ steps.version.outputs.tag }}
@@ -309,6 +318,11 @@ jobs:
             test -n "$previous"
             test "$current" = "$previous"
           done
+      - uses: actions/download-artifact@v8
+        if: steps.plan.outputs.existing != 'true'
+        with:
+          name: ${{ inputs.windows_artifact }}
+          path: ${{ runner.temp }}/android-assets
       - name: Generate artifact-bound public inventory SBOMs
         if: steps.plan.outputs.existing != 'true'
         env:
@@ -334,5 +348,5 @@ jobs:
         run: |
           python3 scripts/ci/android-release.py publish-stable --sha "$SOURCE_SHA" \
             --tag "$VERSION_NAME" --version-code "$VERSION_CODE" --predecessor "$PREDECESSOR" \
-            --directory "$RUNNER_TEMP/android-assets" --require-inventory --require-native-packages
+            --directory "$RUNNER_TEMP/android-assets" --require-inventory --require-native-packages --require-windows
           echo "Published fresh phone/TV APKs for $VERSION_NAME from $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"

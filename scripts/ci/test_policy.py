@@ -129,7 +129,7 @@ class PublicationPolicy(unittest.TestCase):
         self.assertIn('needs: [build_candidate, android_candidate, native_packages]',
                       jobs['candidate_scan'])
         for gate in ('build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
-                     'candidate_scan', 'tests', 'dependency_review'):
+                     'candidate_scan', 'tests', 'dependency_review', 'windows'):
             self.assertIn(f"needs.{gate}.result == 'success'", jobs['auto_merge'])
         self.assertIn('--image-archive "$RUNNER_TEMP/candidate/runtime.tar"', jobs['candidate_scan'])
         self.assertIn('--android-runtime-locks "$RUNNER_TEMP/candidate/android-runtime"', jobs['candidate_scan'])
@@ -169,6 +169,7 @@ class PublicationPolicy(unittest.TestCase):
             'android_release.yml', 'build_publish.yml', 'codeql.yml', 'nightly_after_merge.yml',
             'daily_base_image.yml', 'dependabot_routing.yml',
             'pull_request_validation.yml', 'security_scan.yml', 'validation_cache.yml', 'weekly_cleanup.yml',
+            'windows_validation.yml', 'windows_release.yml',
         })
         daily = (workflow_dir / 'daily_base_image.yml').read_text()
         self.assertIn('cron: "43 6 * * *"', daily)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { browseFolders, type FolderBrowserListing } from "../../api/client";
+import { parentServerPath } from "./folderPaths";
 import "./FolderBrowser.css";
 
 export default function FolderBrowser({ title, onSelect, onClose }: {
@@ -10,7 +11,8 @@ export default function FolderBrowser({ title, onSelect, onClose }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const [path, setPath] = useState("/data/media/");
+  // An empty path asks the server for its platform default folder.
+  const [path, setPath] = useState("");
   const [address, setAddress] = useState(path);
   const [listing, setListing] = useState<FolderBrowserListing | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +30,8 @@ export default function FolderBrowser({ title, onSelect, onClose }: {
     browseFolders(path, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       setListing(result);
+      // Resolve the initial platform default without overwriting a path being typed.
+      setAddress((draft) => draft === path ? result.path : draft);
       setLoading(false);
     }).catch((err: Error) => {
       if (controller.signal.aborted) return;
@@ -45,7 +49,7 @@ export default function FolderBrowser({ title, onSelect, onClose }: {
     setAddress(next);
     setPath(next);
   }
-  const parent = listing ? listing.parent : path.replace(/\/+$/, "").replace(/\/[^/]*$/, "") || "/";
+  const parent = listing ? listing.parent : parentServerPath(path);
 
   return createPortal(
     <dialog ref={dialog} className="folder-browser" aria-labelledby="folder-browser-title"
@@ -57,8 +61,8 @@ export default function FolderBrowser({ title, onSelect, onClose }: {
         </div>
         <p>Browse folders on the server, then select the folder you want to add.</p>
         <form className="folder-browser-address" onSubmit={(event) => { event.preventDefault(); navigate(address.trim()); }}>
-          <button type="button" className="admin-btn admin-btn-secondary" disabled={!parent || path === "/"} onClick={() => navigate(parent)}>↑ Up</button>
-          <input aria-label="Folder path" value={address} onChange={(event) => setAddress(event.target.value)} required pattern="/.*" />
+          <button type="button" className="admin-btn admin-btn-secondary" disabled={!parent} onClick={() => navigate(parent)}>↑ Up</button>
+          <input aria-label="Folder path" value={address} onChange={(event) => setAddress(event.target.value)} required />
           <button className="admin-btn admin-btn-secondary" type="submit">Go</button>
         </form>
         <div className="folder-browser-list" aria-busy={loading}>

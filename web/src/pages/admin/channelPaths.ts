@@ -3,8 +3,12 @@ import type { ChannelFilter } from '../../api/client';
 // Materialize legacy exclusions exactly as the channel editor's checkboxes do.
 // An explicit empty inclusion list means no paths, rather than all paths.
 export function selectedChannelPaths(filter: ChannelFilter, paths: string[]): string[] {
+  // Windows servers report backslash-separated paths.
   return filter.includedPaths ?? paths.filter((path) =>
-    !(filter.excludedPaths ?? []).some((root) => path === root.replace(/\/$/, '') || path.startsWith(root.replace(/\/$/, '') + '/')),
+    !(filter.excludedPaths ?? []).some((root) => {
+      const base = root.replace(/[\\/]$/, '');
+      return path === base || path.startsWith(base + '/') || path.startsWith(base + '\\');
+    }),
   );
 }
 

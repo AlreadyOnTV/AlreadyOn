@@ -1,5 +1,7 @@
 //go:build linux
 
+// Platform: Linux (native DEB/RPM service and the Docker image).
+
 package governor
 
 import (

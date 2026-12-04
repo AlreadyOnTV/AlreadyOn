@@ -4,6 +4,7 @@ import FolderBrowser from "./FolderBrowser";
 import { useState } from "react";
 import type { FolderPathStatus } from "../../api/client";
 import { draftValues, normalizeDraft, type ListDraft } from "./folderDraft";
+import { isAbsoluteServerPath } from "./folderPaths";
 
 const STATUS_LABELS: Record<FolderPathStatus, string> = {
   ok: "Found",
@@ -58,8 +59,8 @@ export default function FolderListCard({
   const handleAdd = () => {
     const trimmed = text.trim();
     if (trimmed === "") return;
-    if (requireAbsolute && !trimmed.startsWith("/")) {
-      setError("Enter an absolute path, starting with /");
+    if (requireAbsolute && !isAbsoluteServerPath(trimmed)) {
+      setError("Enter an absolute path, such as /data/media or D:\\Media");
       return;
     }
     setError(null);

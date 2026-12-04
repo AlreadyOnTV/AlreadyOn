@@ -24,4 +24,4 @@ CPU, memory, disk and network samples include timestamps and units. Distinguish 
 
 ## Runtime packaging
 
-The container keeps supported codecs, GPU libraries, certificates, time zones and license/build metadata while leaving build tools in CI. Debian and RPM packages use the same executable, web assets, migrations and aliases under a dedicated systemd identity. Packaged-runtime tests must cover command dispatch and temporary-account recovery as well as playback. See [native packages](../docs/NATIVE_PACKAGES.md) for build/install procedures and VM targets.
+Containers bundle codecs, GPU libraries, certificates, time zones and license metadata; build tools stay in CI. Linux packages share executables, assets and migrations under a dedicated systemd identity. The locally validated [Windows port](../docs/WINDOWS.md) bundles FFmpeg and runs under a Windows service account; its [release gates](../docs/WINDOWS_RELEASES.md) remain prerequisites to publication. Packaged-runtime tests cover command dispatch, temporary-account recovery and playback. See [platform boundaries](../docs/PLATFORMS.md) and [native packages](../docs/NATIVE_PACKAGES.md).

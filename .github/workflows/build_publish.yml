@@ -262,9 +262,19 @@ jobs:
     with:
       artifact_name: runtime-candidate-${{ github.run_id }}-${{ github.run_attempt }}
       source_revision: ${{ needs.select.outputs.revision }}
+  windows:
+    needs: select
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'nightly' && needs.select.outputs.existing != 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/windows_release.yml
+    with:
+      revision: ${{ needs.select.outputs.revision }}
+      version: ${{ needs.select.outputs.release_date }}-nightly
   record_validated_image:
-    needs: [select, candidate, security_scan]
-    if: needs.select.outputs.existing != 'true' && needs.candidate.result == 'success' && needs.security_scan.result == 'success'
+    needs: [select, candidate, security_scan, windows]
+    if: needs.select.outputs.existing != 'true' && needs.candidate.result == 'success' && needs.security_scan.result == 'success' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -284,7 +294,7 @@ jobs:
   android:
     name: Build and publish signed Nightly APKs
     if: always() && needs.select.result == 'success' && ((needs.candidate.result == 'success' && needs.security_scan.result == 'success' && needs.record_validated_image.result == 'success') || (needs.candidate.result == 'skipped' && needs.security_scan.result == 'skipped' && needs.record_validated_image.result == 'skipped'))
-    needs: [select, candidate, security_scan, record_validated_image]
+    needs: [select, candidate, security_scan, record_validated_image, windows]
     permissions:
       contents: write
       packages: read
@@ -296,6 +306,7 @@ jobs:
       release_date: ${{ needs.select.outputs.release_date }}
       source_sha: ${{ needs.select.outputs.revision }}
       candidate_artifact: runtime-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      windows_artifact: ${{ needs.windows.outputs.artifact }}
     secrets: inherit
   channels:
     name: Publish verified Nightly image aliases
@@ -353,9 +364,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/clean-images.py --apply --only-untagged
-  stable_android:
+  stable_windows:
     needs: stable_select
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'stable' && needs.stable_select.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'stable'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/windows_release.yml
+    with:
+      revision: ${{ needs.stable_select.outputs.source_sha }}
+      version: ${{ needs.stable_select.outputs.release_date }}-stable
+  stable_android:
+    needs: [stable_select, stable_windows]
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'stable' && needs.stable_select.result == 'success' && needs.stable_windows.result == 'success'
     permissions:
       contents: write
       packages: read
@@ -367,6 +388,7 @@ jobs:
       release_date: ${{ needs.stable_select.outputs.release_date }}
       source_sha: ${{ needs.stable_select.outputs.source_sha }}
       predecessor: ${{ needs.stable_select.outputs.predecessor }}
+      windows_artifact: ${{ needs.stable_windows.outputs.artifact }}
     secrets: inherit
   stable_image:
     name: Promote the selected Nightly image to latest

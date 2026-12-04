@@ -4,7 +4,7 @@
 
 Native Debian and RPM packages install `/usr/bin/alreadyon-server`, the web UI and API definition under `/usr/share/alreadyon`, and state under `/var/lib/alreadyon`. They create an `alreadyon` system account and non-root systemd service.
 
-The supported validation targets are Ubuntu 26.04 LTS for the Debian package and Fedora 45 for the RPM. Other systemd Linux distributions must provide equivalent FFmpeg, certificate, timezone and package-manager dependencies.
+Windows and Docker builds are covered in [server platforms](PLATFORMS.md). The supported validation targets are Ubuntu 26.04 LTS for the Debian package and Fedora 45 for the RPM. Other systemd Linux distributions must provide equivalent FFmpeg, certificate, timezone and package-manager dependencies.
 
 ## Build
 

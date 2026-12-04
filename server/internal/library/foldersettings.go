@@ -14,12 +14,12 @@ import (
 )
 
 // Built-in defaults for the content folders and scan exclusions, used
-// until an admin saves their own (#114). All lowercase to match the
-// documented container mounts.
+// until an admin saves their own (#114). Folder names are lowercase to
+// match the documented container mounts; defaultMediaRoot is per platform.
 var (
-	DefaultTVPaths         = []string{"/data/media/tv_shows"}
-	DefaultMoviePaths      = []string{"/data/media/movies"}
-	DefaultCommercialPaths = []string{"/data/media/commercials"}
+	DefaultTVPaths         = []string{filepath.Join(defaultMediaRoot(), "tv_shows")}
+	DefaultMoviePaths      = []string{filepath.Join(defaultMediaRoot(), "movies")}
+	DefaultCommercialPaths = []string{filepath.Join(defaultMediaRoot(), "commercials")}
 	// Patterns are filepath.Match globs against a file or directory's base
 	// name (see Scanner.Exclude), so no trailing slashes.
 	DefaultExclusionPatterns = []string{"*.sample.*", "sample", "extras"}
