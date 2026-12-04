@@ -1,0 +1,30 @@
+---
+name: alreadyon
+
+services:
+  alreadyon:
+    container_name: alreadyon
+    image: ghcr.io/alreadyontv/alreadyon:latest
+    restart: unless-stopped
+    ports:
+      - '19900:19900' # HTTPS WebUI Port and Local LAN Discovery
+      - '19902:19902' # OPTIONAL: Let's Encrypt HTTP Challenge Port
+    devices:
+      - /dev/dri:/dev/dri # OPTIONAL: Enables Intel or AMD GPU Hardware Transcoding
+      
+    # Optional for hardware transcoding when running as a non-root `user:`.
+    # Find host device GIDs with: stat -c '%g %n' /dev/dri/*
+    # Replace these IDs as needed; omit this block and `devices` for CPU-only use.
+    group_add:
+      - '44' # /dev/dri/card1
+      - '991' # /dev/dri/renderD128
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=America/New_York
+    volumes:
+      - ./config:/config
+      - ./media:/data/media:ro
+    tmpfs:
+      # OPTIONAL: Enables RAM Backed Temp Storage for Transcoding. Change the size based on your system RAM
+      - /config/transcode:size=8g,uid=1000,gid=1000,mode=0700
