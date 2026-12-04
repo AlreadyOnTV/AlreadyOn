@@ -99,6 +99,10 @@ jobs:
         with:
           ref: ${{ inputs.revision }}
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
       - uses: actions/download-artifact@v8
         with:
           name: windows-signed-${{ github.run_id }}-${{ github.run_attempt }}
