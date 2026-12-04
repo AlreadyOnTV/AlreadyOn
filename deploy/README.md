@@ -2,7 +2,7 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-Use [docker-compose.example.yml](docker-compose.example.yml) as a starting point. Review mounts, ports and identity before starting. Images are published at `ghcr.io/alreadyontv/alreadyon`.
+Use [docker-compose.example.yml](../docker-compose.example.yml) as a starting point. Review mounts, ports and identity before starting. Images are published at `ghcr.io/alreadyontv/alreadyon`.
 
 For a direct systemd installation without Docker, build and install the equivalent Debian or RPM package described in [native packages](../docs/NATIVE_PACKAGES.md). Native packages and container deployments use the same service port and TLS state contract but must not share the same live data directory.
 
