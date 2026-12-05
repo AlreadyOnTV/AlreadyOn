@@ -28,4 +28,6 @@ Read-only PR validation builds an installer from exact source, vets Windows code
 
 Both release channels require clean source, matching versions, explicit unsigned status, corresponding-source content verification and successful runtime/scanner gates. `windows-release.json` binds those identities; release `SHA256SUMS` includes the installer and source archive. Source materials are published alongside each installer, not left solely in expiring CI artifacts or a prunable base-image cache.
 
+Each uploading job exposes its attempt-specific artifact name as a job output, and callers consume that output. Re-running only failed publication jobs therefore reuses the validated Windows artifact instead of looking for an upload from the new attempt.
+
 This automates corresponding-source availability under [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6). A license file or FFmpeg-only tarball cannot replace the sources/build materials for the complete distributed build. Static codec vulnerability matching remains incomplete; inventory is not a security certification.

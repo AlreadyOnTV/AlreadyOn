@@ -103,6 +103,19 @@ class WindowsReleaseTests(unittest.TestCase):
         self.assertNotIn("id-token: write", validation)
         self.assertNotIn("secrets.", validation)
 
+    def test_windows_artifact_names_survive_partial_reruns(self):
+        # Reusable outputs are re-evaluated on rerun, so names must come from the uploading job's saved output.
+        for name, producer in (("windows_media.yml", "build"), ("windows_validation.yml", "build"), ("windows_release.yml", "prepare")):
+            workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+            jobs = workflow["jobs"]
+            self.assertEqual(workflow[True]["workflow_call"]["outputs"]["artifact"]["value"], "${{ jobs.%s.outputs.artifact }}" % producer)
+            uploads = [step["with"]["name"] for step in jobs[producer]["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+            self.assertEqual(uploads, [jobs[producer]["outputs"]["artifact"]])
+            for job in jobs.values():
+                for step in job.get("steps", []):
+                    if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+                        self.assertNotIn("run_attempt", step["with"]["name"])
+
     def test_release_checksums_and_download_inventory_include_windows(self):
         spec = importlib.util.spec_from_file_location("windows_release_integration", ROOT / "scripts/ci/android-release.py")
         release = importlib.util.module_from_spec(spec)
