@@ -44,33 +44,59 @@ import (
 func main() {
 	// Container aliases share one executable instead of duplicating Go/SQLite runtimes.
 	// Dispatch before server configuration or startup; standalone developer commands remain.
-	switch filepath.Base(os.Args[0]) {
+	switch tool, args := adminTool(os.Args); tool {
 	case "alreadyon-access-key":
+		os.Args = args
 		accesskey.Run()
 		return
 	case "alreadyon-clear-browser-sessions":
+		os.Args = args
 		clearsessions.Run()
 		return
 	case "alreadyon-reset-password":
+		os.Args = args
 		resetpassword.Run()
 		return
 	case "alreadyon-tls":
+		os.Args = args
 		tlscli.Run()
 		return
 	}
 
-	if run() {
-		// Started again in place (same process ID, so a container keeps running).
-		exe, err := os.Executable()
-		if err == nil {
-			err = syscall.Exec(exe, os.Args, os.Environ())
-		}
-		logging.Fatal("restart failed, start the server again by hand: %v", err)
+	if err := platformStart(); err != nil {
+		logging.Fatal("platform startup: %v", err)
+	}
+	if runAsService() {
+		return
+	}
+	if run(context.Background()) {
+		logging.Fatal("restart failed, start the server again by hand: %v", restartProcess())
 	}
 }
 
-// run serves until stopped and reports whether an administrator asked for a restart.
-func run() (restart bool) {
+// adminTool selects an administrator command from the executable name (Linux
+// and Docker aliases such as alreadyon-reset-password, with or without .exe)
+// or from a first argument naming one (alreadyon.exe reset-password on
+// Windows, where aliases are not installed). It returns the arguments the
+// command parses, with the selector first.
+func adminTool(args []string) (string, []string) {
+	tools := map[string]bool{"alreadyon-access-key": true, "alreadyon-clear-browser-sessions": true, "alreadyon-reset-password": true, "alreadyon-tls": true}
+	name := filepath.Base(args[0])
+	if ext := filepath.Ext(name); strings.EqualFold(ext, ".exe") {
+		name = strings.TrimSuffix(name, ext)
+	}
+	if tools[name] {
+		return name, args
+	}
+	if len(args) > 1 && tools["alreadyon-"+args[1]] {
+		return "alreadyon-" + args[1], append([]string{"alreadyon-" + args[1]}, args[2:]...)
+	}
+	return "", args
+}
+
+// run serves until parent is cancelled or the process is signalled, and
+// reports whether an administrator asked for a restart.
+func run(parent context.Context) (restart bool) {
 	startedAt := time.Now()
 	zone, zoneWarning := config.ApplyTimeZone()
 	cfg, err := config.Load()
@@ -126,7 +152,7 @@ func run() (restart bool) {
 		logging.Info("content root ready: %s root %s (resolved: %s)", r.Kind, r.ConfiguredPath, r.RealPath)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {
 		sweep := func() {

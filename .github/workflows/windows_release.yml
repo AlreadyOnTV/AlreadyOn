@@ -1,0 +1,49 @@
+# Explicit unsigned Windows policy; other platforms retain their signing gates.
+name: Windows Release Preparation
+on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+    outputs:
+      artifact:
+        value: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+permissions:
+  contents: read
+jobs:
+  validate:
+    uses: ./.github/workflows/windows_validation.yml
+    with:
+      revision: ${{ inputs.revision }}
+      version: ${{ inputs.version }}
+  prepare:
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.validate.outputs.artifact }}
+          path: ${{ runner.temp }}/windows
+      - name: Verify the tested unsigned payload and its corresponding source
+        env:
+          REVISION: ${{ inputs.revision }}
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/ci/windows_release.py verify --directory "$RUNNER_TEMP/windows" --revision "$REVISION" --version "$VERSION" --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/windows/AlreadyOn-*-windows-x64.exe
+            ${{ runner.temp }}/windows/windows-release.json
+            ${{ runner.temp }}/windows/*-source.tar.xz
+          if-no-files-found: error
+          retention-days: 1

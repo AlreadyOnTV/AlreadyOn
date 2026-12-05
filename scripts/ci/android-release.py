@@ -18,6 +18,7 @@ SBOM_ASSETS = (*SBOM_NAMES, 'sbom-manifest.json')
 from image_registry import release_source as image_source
 from release_dates import release_day
 from release_notes import candidate_changes, generated_changes, promotion_changes, release_body
+from windows_release import assets as windows_assets, verify as verify_windows
 
 # Current lifecycle is Nightly on main plus manual Stable. Historical tags remain readable.
 NIGHTLY = re.compile(r"(\d{2}\.\d{2}\.\d{2})-nightly\Z")
@@ -125,7 +126,8 @@ def release_assets(directory):
     if present and present != set(SBOM_ASSETS):
         raise ValueError('Incomplete release SBOM assets')
     native = native_assets(directory)
-    return (*ASSETS, *native, *SBOM_ASSETS) if present else (*ASSETS, *native)
+    windows = windows_assets(directory)
+    return (*ASSETS, *native, *windows, *SBOM_ASSETS) if present else (*ASSETS, *native, *windows)
 
 
 def native_assets(directory):
@@ -195,9 +197,12 @@ def verify_assets(directory, source=None):
         native_manifest = verify_native_assets(directory, source, native)
         if native_manifest.get("version") != manifest.get("version_name"):
             raise ValueError("Native package version does not match release tag")
+    windows = windows_assets(directory)
+    if windows:
+        verify_windows(directory, manifest["source_sha"], manifest["version_name"], release=True)
     sums = (directory / "SHA256SUMS").read_text()
     required = "".join(f"{digest(directory / name)}  {name}\n"
-                       for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native))
+                       for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native, *windows))
     if sums != required:
         raise ValueError("Release checksum file does not match the assets")
     return manifest
@@ -223,6 +228,13 @@ def download(repo, tag, directory):
             raise ValueError('Incomplete remote native package assets')
         run('gh', 'release', 'download', tag, '--repo', repo, '--dir', str(directory),
             *(argument for name in native_names for argument in ('--pattern', name)))
+    windows_names = sorted(name for name in names if name == "windows-release.json"
+                           or re.fullmatch(r"AlreadyOn-[A-Za-z0-9.-]+-windows-x64\.exe", name)
+                           or re.fullmatch(r"ffmpeg-[A-Za-z0-9.-]+-source\.tar\.xz", name))
+    if windows_names:
+        run('gh', 'release', 'download', tag, '--repo', repo, '--dir', str(directory),
+            *(argument for name in windows_names for argument in ('--pattern', name)))
+        windows_assets(directory)
 
 
 def publish(repo, tag, sha, directory, notes, prerelease, publish_now=True, *, replace=False):
@@ -404,13 +416,13 @@ def candidate(repo, tag, sha, code, directory, *, direct_stable=False, predecess
                 "artifacts": {
                     "phone": {"file": ASSETS[0], "sha256": digest(directory / ASSETS[0])},
                     "tv": {"file": ASSETS[3], "sha256": digest(directory / ASSETS[3])}}}
-    if len(release_assets(directory)) > len(ASSETS):
+    if (directory / "sbom-manifest.json").exists():
         verify_bundle(directory, sha, phone=directory / ASSETS[0], tv=directory / ASSETS[3])
         manifest['inventory'] = {'file': 'sbom-manifest.json', 'sha256': digest(directory / 'sbom-manifest.json')}
     (directory / ASSETS[2]).write_text(json.dumps(manifest, indent=2) + "\n")
     (directory / ASSETS[1]).write_text("".join(
         f"{digest(directory / name)}  {name}\n"
-        for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native_assets(directory))))
+        for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native_assets(directory), *windows_assets(directory))))
     verify_assets(directory, sha)
     entries = releases(repo)
     baseline_tag = changelog_baseline(entries, tag)
@@ -418,9 +430,11 @@ def candidate(repo, tag, sha, code, directory, *, direct_stable=False, predecess
                if predecessor and release_source(predecessor) == sha
                else candidate_changes(repo, entries, tag, sha, baseline_tag,
                                       allow_source_replacement=nightly))
+    windows_source = next((name for name in windows_assets(directory) if name.endswith("-source.tar.xz")), None)
     notes = (release_body(repo, tag, sha, code, changes, candidate_tag=predecessor["tag_name"],
-                          changelog_baseline=baseline_tag)
-             if predecessor else release_body(repo, tag, sha, code, changes, changelog_baseline=baseline_tag))
+                          changelog_baseline=baseline_tag, windows_source=windows_source)
+             if predecessor else release_body(repo, tag, sha, code, changes, changelog_baseline=baseline_tag,
+                                               windows_source=windows_source))
     publish_now = bool(predecessor) or parsed[1] in {"nightly", "stable"}
     publish(repo, tag, sha, directory, notes, not direct_stable, publish_now=publish_now,
             replace=nightly or direct_stable)
@@ -457,6 +471,7 @@ def main():
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-inventory", action="store_true")
     parser.add_argument("--require-native-packages", action="store_true")
+    parser.add_argument("--require-windows", action="store_true")
     parser.add_argument("--predecessor")
     args = parser.parse_args()
     if args.require_inventory and not (args.directory / "sbom-manifest.json").exists():
@@ -468,6 +483,8 @@ def main():
             parser.error(f"New candidates require native DEB and RPM packages: {error}")
         if not native_assets(args.directory):
             parser.error("New candidates require native DEB and RPM packages")
+    if args.require_windows:
+        verify_windows(args.directory, args.sha, args.tag, release=True)
     if not args.repo:
         parser.error("--repo or GITHUB_REPOSITORY is required")
     if args.operation in {"check-nightly", "plan-nightly"}:

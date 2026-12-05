@@ -58,12 +58,10 @@ func Measure(ctx context.Context, path string, durationSeconds float64, backgrou
 		}
 		interval := fmt.Sprintf("%.0f%%+%.0f", start, Window.Seconds())
 		args := []string{"-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,dts_time,flags", "-of", "csv=p=0", "-read_intervals", interval, "--", path}
-		name := "ffprobe"
+		cmd := exec.CommandContext(ctx, "ffprobe", args...)
 		if background {
-			args = append([]string{"-n", "19", "ionice", "-c", "3", "ffprobe"}, args...)
-			name = "nice"
+			cmd = governor.LowPriority(ctx, "ffprobe", args...)
 		}
-		cmd := exec.CommandContext(ctx, name, args...)
 		cmd.WaitDelay = 500 * time.Millisecond // do not wait on pipes a killed child still holds
 		var output bytes.Buffer
 		cmd.Stdout = &output

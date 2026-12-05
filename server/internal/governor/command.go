@@ -12,7 +12,8 @@ import (
 func ProcessCPUTime(pid int) (time.Duration, error) { return processCPU(pid) }
 
 // RunCommand applies a ticket to a single-process FFmpeg/ffprobe command.
-// nice and ionice exec that command in place; shell pipelines are unsupported.
+// lowerPriority applies the platform's lowest CPU and I/O scheduling class
+// (see command_linux.go and command_windows.go); shell pipelines are unsupported.
 // Wait supplies final CPU accounting so short-lived processes also pay for
 // execution that fell between samples.
 func RunCommand(ctx context.Context, cmd *exec.Cmd) error {
@@ -21,23 +22,20 @@ func RunCommand(ctx context.Context, cmd *exec.Cmd) error {
 		if err := cmd.Start(); err != nil {
 			return err
 		}
+		afterStart(cmd)
 		observeCommand(ctx, cmd.Process.Pid)
 		return cmd.Wait()
 	}
 	// Probes reached through library analysis need the same scheduling policy
-	// as loudness/keyframes. Existing nice/ionice wrappers are not duplicated.
-	if cmd.Args[0] != "nice" {
-		path, err := exec.LookPath("nice")
-		if err != nil {
-			return err
-		}
-		cmd.Args = append([]string{"nice", "-n", "19", "ionice", "-c", "3"}, cmd.Args...)
-		cmd.Path = path
+	// as loudness/keyframes built with LowPriority; it is applied only once.
+	if err := lowerPriority(cmd); err != nil {
+		return err
 	}
 	configureCommand(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	afterStart(cmd)
 	observeCommand(ctx, cmd.Process.Pid)
 	detach := t.Attach(cmd.Process.Pid)
 	defer detach()

@@ -43,12 +43,16 @@ const formatPair = (
   return `${part(read)} / ${part(write)} ${unit}`;
 };
 // Decimal units match how drive capacity is sold and reported by df -H.
-function formatBytes(value: number | null | undefined, decimal = false) {
+function formatBytes(
+  value: number | null | undefined,
+  decimal = false,
+  base = 1000,
+) {
   if (value == null) return "N/A";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let index = 0;
-  while (value >= 1000 && index < units.length - 1) {
-    value /= 1000;
+  while (value >= base && index < units.length - 1) {
+    value /= base;
     index++;
   }
   const digits = value >= 100 || index === 0 ? 0 : 1;
@@ -59,10 +63,15 @@ function formatBytes(value: number | null | undefined, decimal = false) {
 }
 const whole = (value: number | null | undefined) =>
   value == null ? "N/A" : `${Math.round(value)}%`;
-const share = (used?: number | null, total?: number | null, decimal = false) =>
+const share = (
+  used?: number | null,
+  total?: number | null,
+  decimal = false,
+  base = 1000,
+) =>
   total == null
     ? "N/A"
-    : `${formatBytes(used, decimal)} / ${formatBytes(total, decimal)}`;
+    : `${formatBytes(used, decimal, base)} / ${formatBytes(total, decimal, base)}`;
 type TimedValue = { at: number; value: number | null };
 function nearestTimedValue(samples: TimedValue[], at: number, maxGap: number) {
   let low = 0;
@@ -174,6 +183,33 @@ export default function ServerMetrics({
     initial("metricsHistory", 15, historyChoices),
   );
   const [data, setData] = useState<MetricHistory | null>(null);
+  // The server OS, not the browser OS, determines counter names and scope.
+  const windows = data?.platform === "windows";
+  const panelTitle = (key: MetricKey) =>
+    key === "bandwidth"
+      ? windows
+        ? "Network"
+        : "Bandwidth"
+      : key === "disk"
+        ? "Disk"
+        : key === "ram" && windows
+          ? "Memory"
+          : key.toUpperCase();
+  const memoryShare = (sample?: MetricSample) =>
+    share(
+      sample?.memoryUsedBytes,
+      sample?.memoryLimitBytes,
+      true,
+      windows ? 1024 : 1000,
+    );
+  const availableMemory = (sample?: MetricSample) =>
+    sample?.memoryLimitBytes == null || sample.memoryUsedBytes == null
+      ? "N/A"
+      : formatBytes(
+          sample.memoryLimitBytes - sample.memoryUsedBytes,
+          true,
+          1024,
+        );
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
@@ -280,7 +316,7 @@ export default function ServerMetrics({
     const network = key === "bandwidth";
     const disk = key === "disk";
     const cpu = key === "cpu";
-    const title = network ? "Bandwidth" : disk ? "Disk" : key.toUpperCase();
+    const title = panelTitle(key);
     const current = data?.current;
     const panelSize = panelSizes[key] ?? {
       width: 350,
@@ -305,73 +341,98 @@ export default function ServerMetrics({
       color?: string;
       dash?: string;
       value: (p: MetricSample | undefined) => number | null | undefined;
-    }[] = disk
-      ? [
-          {
-            id: "configRead",
-            label: "Config read",
-            unit: "MB/s",
-            color: palette[0],
-            value: (p) => mountMetric(p, "config")?.readMBps,
-          },
-          {
-            id: "configWrite",
-            label: "Config write",
-            unit: "MB/s",
-            color: palette[1],
-            dash: "6 3",
-            value: (p) => mountMetric(p, "config")?.writeMBps,
-          },
-          {
-            id: "mediaRead",
-            label: "Media read",
-            unit: "MB/s",
-            color: palette[2],
-            value: (p) => mountMetric(p, "media")?.readMBps,
-          },
-          {
-            id: "mediaWrite",
-            label: "Media write",
-            unit: "MB/s",
-            color: palette[3],
-            dash: "6 3",
-            value: (p) => mountMetric(p, "media")?.writeMBps,
-          },
-        ]
-      : network
+    }[] =
+      disk && windows
         ? [
             {
-              id: "ingressMbps",
-              label: "Ingress",
-              unit: "Mbps",
-              value: (p) => p?.ingressMbps,
+              id: "read",
+              label: "Read speed",
+              unit: "MB/s",
+              color: palette[0],
+              value: (p) => p?.diskReadMBps,
             },
             {
-              id: "egressMbps",
-              label: "Egress",
-              unit: "Mbps",
-              value: (p) => p?.egressMbps,
+              id: "write",
+              label: "Write speed",
+              unit: "MB/s",
+              color: palette[1],
+              value: (p) => p?.diskWriteMBps,
             },
           ]
-        : key === "ram"
+        : disk
           ? [
               {
-                id: "ram",
-                label: "Memory Used",
-                unit: "%",
-                value: (p) => p?.ram,
+                id: "configRead",
+                label: "Config read",
+                unit: "MB/s",
+                color: palette[0],
+                value: (p) => mountMetric(p, "config")?.readMBps,
+              },
+              {
+                id: "configWrite",
+                label: "Config write",
+                unit: "MB/s",
+                color: palette[1],
+                dash: "6 3",
+                value: (p) => mountMetric(p, "config")?.writeMBps,
+              },
+              {
+                id: "mediaRead",
+                label: "Media read",
+                unit: "MB/s",
+                color: palette[2],
+                value: (p) => mountMetric(p, "media")?.readMBps,
+              },
+              {
+                id: "mediaWrite",
+                label: "Media write",
+                unit: "MB/s",
+                color: palette[3],
+                dash: "6 3",
+                value: (p) => mountMetric(p, "media")?.writeMBps,
               },
             ]
-          : coreIds.length
-            ? coreIds.map((core) => ({
-                id: "core-" + core,
-                label: "CPU " + core,
-                unit: "%" as const,
-                color: coreColor(core),
-                value: (p: MetricSample | undefined) =>
-                  p?.cpuCores?.find((c) => c.core === core)?.utilization,
-              }))
-            : [{ id: "cpu", label: "CPU", unit: "%", value: (p) => p?.cpu }];
+          : network
+            ? [
+                {
+                  id: "ingressMbps",
+                  label: windows ? "Receive" : "Ingress",
+                  unit: "Mbps",
+                  value: (p) => p?.ingressMbps,
+                },
+                {
+                  id: "egressMbps",
+                  label: windows ? "Send" : "Egress",
+                  unit: "Mbps",
+                  value: (p) => p?.egressMbps,
+                },
+              ]
+            : key === "ram"
+              ? [
+                  {
+                    id: "ram",
+                    label: windows ? "In use" : "Memory Used",
+                    unit: "%",
+                    value: (p) => p?.ram,
+                  },
+                ]
+              : coreIds.length
+                ? coreIds.map((core) => ({
+                    id: "core-" + core,
+                    label: (windows ? "Logical processor " : "CPU ") + core,
+                    unit: "%" as const,
+                    color: coreColor(core),
+                    value: (p: MetricSample | undefined) =>
+                      p?.cpuCores?.find((c) => c.core === core)?.utilization,
+                  }))
+                : [
+                    {
+                      id: "cpu",
+                      label: "CPU",
+                      unit: "%",
+                      value: (p) => p?.cpu,
+                    },
+                  ];
     // Older samples must not draw into the axis gutter outside the selected history.
     const points = (data?.points ?? [])
       .filter((p) => p.at >= start && p.at <= end)
@@ -460,14 +521,16 @@ export default function ServerMetrics({
               tabIndex={0}
               title="Incoming network data rate. Healthy depends on the server's expected traffic and link capacity; sustained saturation can delay playback."
             >
-              Ingress: {format(data?.current.ingressMbps, "Mbps")}
+              {windows ? "Receive" : "Ingress"}:{" "}
+              {format(data?.current.ingressMbps, "Mbps")}
             </span>
             <span
               className="metric-help bandwidth-egress"
               tabIndex={0}
               title="Outgoing network data rate. Healthy depends on the server's expected traffic and link capacity; sustained saturation can delay playback."
             >
-              Egress: {format(data?.current.egressMbps, "Mbps")}
+              {windows ? "Send" : "Egress"}:{" "}
+              {format(data?.current.egressMbps, "Mbps")}
             </span>
             <span
               className="metric-help bandwidth-latency"
@@ -486,27 +549,37 @@ export default function ServerMetrics({
         {cpu && (
           <div className="metric-stats">
             <div>
+              {!windows && (
+                <>
+                  <span
+                    className="metric-help"
+                    tabIndex={0}
+                    title="One-minute host runnable-task average. Compare to available CPUs; sustained values above that count can indicate host CPU contention."
+                    style={{ color: palette[0] }}
+                  >
+                    Load:{" "}
+                    {current?.cpuLoad == null
+                      ? "N/A"
+                      : current.cpuLoad.toFixed(2)}
+                  </span>
+                  <span
+                    className="metric-help"
+                    tabIndex={0}
+                    title="Share of time tasks were stalled waiting for CPU over the recent window. Near zero is healthy; sustained increases mean CPU contention."
+                    style={{ color: palette[1] }}
+                  >
+                    Pressure: {format(current?.cpuPressure, "%")}
+                  </span>
+                </>
+              )}
               <span
                 className="metric-help"
                 tabIndex={0}
-                title="One-minute host runnable-task average. Compare to available CPUs; sustained values above that count can indicate host CPU contention."
-                style={{ color: palette[0] }}
-              >
-                Load:{" "}
-                {current?.cpuLoad == null ? "N/A" : current.cpuLoad.toFixed(2)}
-              </span>
-              <span
-                className="metric-help"
-                tabIndex={0}
-                title="Share of time tasks were stalled waiting for CPU over the recent window. Near zero is healthy; sustained increases mean CPU contention."
-                style={{ color: palette[1] }}
-              >
-                Pressure: {format(current?.cpuPressure, "%")}
-              </span>
-              <span
-                className="metric-help"
-                tabIndex={0}
-                title="Busy share of CPU cores available to the container. Sustained values near 100% leave little headroom."
+                title={
+                  windows
+                    ? "Busy time across the server's logical processors (% Processor Time). Sustained values near 100% leave little headroom; Task Manager's frequency-adjusted utilization may differ."
+                    : "Busy share of CPU cores available to the server or container. Sustained values near 100% leave little headroom."
+                }
                 style={{ color: palette[2] }}
               >
                 Utilization: {whole(current?.cpu)}
@@ -521,27 +594,79 @@ export default function ServerMetrics({
                 className="metric-help"
                 tabIndex={0}
                 style={{ color: palette[0] }}
-                title="Memory used relative to the container limit (or host RAM when no limit exists). Approaching the limit can trigger reclaim or out-of-memory kills."
+                title={
+                  windows
+                    ? "Physical memory in use on the Windows server, excluding available memory. Sizes use powers of 1024, as in Task Manager."
+                    : "Memory used relative to the container limit (or host RAM when no limit exists). Approaching the limit can trigger reclaim or out-of-memory kills."
+                }
               >
-                Usage:{" "}
-                {share(
-                  current?.memoryUsedBytes,
-                  current?.memoryLimitBytes,
-                  true,
-                )}
+                {windows ? "In use / Total" : "Usage"}: {memoryShare(current)}
               </span>
+              {windows && (
+                <span
+                  className="metric-help"
+                  tabIndex={0}
+                  title="Physical memory available for use by applications and Windows. This is not committed virtual memory."
+                >
+                  Available: {availableMemory(current)}
+                </span>
+              )}
               <span
                 className="metric-help"
                 tabIndex={0}
                 style={{ color: palette[1] }}
-                title="Percentage of the available memory limit in use. Lower leaves more headroom; sustained near-limit use can cause reclaim or out-of-memory kills."
+                title={
+                  windows
+                    ? "Percentage of physical memory in use on the Windows server."
+                    : "Percentage of the available memory limit in use. Lower leaves more headroom; sustained near-limit use can cause reclaim or out-of-memory kills."
+                }
               >
                 Utilization: {whole(current?.ram)}
               </span>
             </div>
           </div>
         )}
-        {disk && (
+        {disk && windows && (
+          <div className="metric-stats">
+            <div>
+              <span
+                className="metric-help"
+                tabIndex={0}
+                title="Combined read transfer rate across accessible physical disks, including other Windows applications. Not disk active time or storage fullness."
+              >
+                Read speed: {format(current?.diskReadMBps, "MB/s")}
+              </span>
+              <span
+                className="metric-help"
+                tabIndex={0}
+                title="Combined write transfer rate across accessible physical disks, including other Windows applications."
+              >
+                Write speed: {format(current?.diskWriteMBps, "MB/s")}
+              </span>
+            </div>
+            <div>
+              <span>
+                Data storage:{" "}
+                {share(
+                  current?.diskUsedBytes,
+                  current?.diskTotalBytes,
+                  false,
+                  1024,
+                )}
+              </span>
+              <span>
+                Media storage:{" "}
+                {share(
+                  current?.mediaUsedBytes,
+                  current?.mediaTotalBytes,
+                  false,
+                  1024,
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+        {disk && !windows && (
           <div
             className="disk-metric-table"
             role="table"
@@ -626,9 +751,13 @@ export default function ServerMetrics({
           role="img"
           aria-label={
             network
-              ? "Ingress and egress bandwidth history in Mbps"
+              ? windows
+                ? "Receive and send network history in Mbps"
+                : "Ingress and egress bandwidth history in Mbps"
               : disk
-                ? "Config and media disk read and write throughput in MB/s over time"
+                ? windows
+                  ? "Physical disk read and write speed in MB/s over time"
+                  : "Config and media disk read and write throughput in MB/s over time"
                 : title + " usage history in percent"
           }
           onPointerMove={(event) => {
@@ -818,15 +947,21 @@ export default function ServerMetrics({
             </strong>
             {cpu && (
               <>
-                <span>
-                  Load:{" "}
-                  {nearest.cpuLoad == null ? "N/A" : nearest.cpuLoad.toFixed(2)}
-                </span>
-                <span>Pressure: {format(nearest.cpuPressure, "%")}</span>
+                {!windows && (
+                  <>
+                    <span>
+                      Load:{" "}
+                      {nearest.cpuLoad == null
+                        ? "N/A"
+                        : nearest.cpuLoad.toFixed(2)}
+                    </span>
+                    <span>Pressure: {format(nearest.cpuPressure, "%")}</span>
+                  </>
+                )}
                 <span>Utilization: {format(nearest.cpu, "%")}</span>
                 {coreIds.map((core) => (
                   <span key={core}>
-                    CPU {core}:{" "}
+                    {windows ? "Logical processor" : "CPU"} {core}:{" "}
                     {format(
                       nearest.cpuCores?.find((item) => item.core === core)
                         ?.utilization,
@@ -839,20 +974,22 @@ export default function ServerMetrics({
             {key === "ram" && (
               <>
                 <span>
-                  Usage:{" "}
-                  {share(
-                    nearest.memoryUsedBytes,
-                    nearest.memoryLimitBytes,
-                    true,
-                  )}
+                  {windows ? "In use / Total" : "Usage"}: {memoryShare(nearest)}
                 </span>
+                {windows && <span>Available: {availableMemory(nearest)}</span>}
                 <span>Utilization: {format(nearest.ram, "%")}</span>
               </>
             )}
             {network && (
               <>
-                <span>Ingress: {format(nearest.ingressMbps, "Mbps")}</span>
-                <span>Egress: {format(nearest.egressMbps, "Mbps")}</span>
+                <span>
+                  {windows ? "Receive" : "Ingress"}:{" "}
+                  {format(nearest.ingressMbps, "Mbps")}
+                </span>
+                <span>
+                  {windows ? "Send" : "Egress"}:{" "}
+                  {format(nearest.egressMbps, "Mbps")}
+                </span>
                 <span>
                   Connection:{" "}
                   {format(
@@ -862,7 +999,19 @@ export default function ServerMetrics({
                 </span>
               </>
             )}
+            {disk && windows && (
+              <>
+                <span>Read speed: {format(nearest.diskReadMBps, "MB/s")}</span>
+                <span>
+                  Write speed: {format(nearest.diskWriteMBps, "MB/s")}
+                </span>
+                <span>
+                  All accessible physical disks; includes other applications.
+                </span>
+              </>
+            )}
             {disk &&
+              !windows &&
               (["config", "media"] as const).map((mount) => {
                 const metric = mountMetric(nearest, mount);
                 const used =
@@ -950,7 +1099,7 @@ export default function ServerMetrics({
         <dialog
           ref={dialog}
           className="metrics-expanded-dialog"
-          aria-label={`${expanded === "bandwidth" ? "Bandwidth" : expanded === "disk" ? "Disk" : expanded.toUpperCase()} graph`}
+          aria-label={`${panelTitle(expanded)} graph`}
           style={{ width: expandedSize.width, height: expandedSize.height }}
           onCancel={() => expandGraph(null)}
           onClick={(event) => {

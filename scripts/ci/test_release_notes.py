@@ -7,6 +7,14 @@ from release_notes import candidate_changes, generated_changes, source_commits, 
 
 
 class ReleaseNotesTests(unittest.TestCase):
+    def test_windows_sources_are_linked_from_the_actual_artifact_name(self):
+        body = release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
+                            windows_source='ffmpeg-9.1-recipe-source.tar.xz')
+        self.assertIn('/26.12.04-nightly/ffmpeg-9.1-recipe-source.tar.xz', body)
+        with self.assertRaisesRegex(ValueError, "corresponding-source"):
+            release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
+                         windows_source='../unverified.tar.xz')
+
     def test_change_summary_is_one_plain_line(self):
         result = summary_line('fix(ci): restore\n  release planning [skip ci]', 'https://example.com/source')
         self.assertEqual(result, '- [Restore release planning](https://example.com/source)')
@@ -36,6 +44,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertTrue(stable.startswith('# Download Now\n\n'))
         self.assertIn('/26.10.09-stable/alreadyon-android.apk', stable)
         self.assertIn('/26.10.09-stable/alreadyon-tv.apk', stable)
+        self.assertIn('(unsigned; Windows may warn about an unknown publisher)', stable)
         self.assertNotIn('/26.10.09-rc3/', stable)
         self.assertNotIn('Download Now', published_changelog(stable))
         self.assertEqual([line for line in stable.splitlines() if line.startswith('# ')],

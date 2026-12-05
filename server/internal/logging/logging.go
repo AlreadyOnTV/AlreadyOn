@@ -65,6 +65,14 @@ func New(out io.Writer, capacity int) *Logger {
 	return &Logger{out: out, capacity: capacity}
 }
 
+// SetOutput redirects subsequent entries, such as to a log file when no
+// console is attached.
+func (l *Logger) SetOutput(out io.Writer) {
+	l.mu.Lock()
+	l.out = out
+	l.mu.Unlock()
+}
+
 func (l *Logger) logf(level Level, format string, args ...any) {
 	entry := Entry{Time: time.Now(), Level: level, Message: fmt.Sprintf(format, args...)}
 

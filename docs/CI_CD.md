@@ -26,6 +26,8 @@ After Nightly acceptance, dispatch **Build and Publish** with `operation: stable
 
 PRs build and scan exact DEB/RPM payloads. Nightly reuses them; Stable rebuilds from validated source. See [native packages](NATIVE_PACKAGES.md).
 
+Windows adds mandatory read-only media/candidate builds, payload scanning and disposable installer/runtime checks. Both channels currently publish explicitly unsigned installers with automatically paired FFmpeg source materials and final-byte validation. Azure signing is deferred; Android/image signing is unchanged. See [Windows release gates](WINDOWS_RELEASES.md).
+
 Resolve failures. Record the commit, digest and actual results. Live checks are non-destructive; synthetic suites use isolated data.
 
 Refresh bases: `make refresh-local-bases`.

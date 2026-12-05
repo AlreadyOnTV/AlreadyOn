@@ -18,7 +18,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
         jobs = workflow['jobs']
         gates = {'build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
-                 'candidate_scan', 'tests', 'dependency_review'}
+                 'candidate_scan', 'tests', 'dependency_review', 'windows'}
         self.assertEqual(set(jobs['auto_merge']['needs']), gates)
         for gate in gates:
             self.assertIn(f"needs.{gate}.result == 'success'", jobs['auto_merge']['if'])
@@ -44,7 +44,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('edited', codeql[True]['pull_request']['types'])
         condition = "github.event.action != 'edited' || github.event.changes.base.ref != null"
         for job in ('build_candidate', 'quality', 'android', 'android_candidate', 'native_packages',
-                    'candidate_scan', 'tests', 'dependency_review'):
+                    'candidate_scan', 'tests', 'dependency_review', 'windows'):
             self.assertEqual(workflow['jobs'][job]['if'], condition)
         self.assertEqual(codeql['jobs']['analyze']['if'], condition)
         self.assertIn("github.event.pull_request.user.login != 'dependabot[bot]' || github.event.pull_request.base.ref == 'dev'",
@@ -116,7 +116,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('dev|main', build['jobs']['select']['steps'][-1]['run'])
         self.assertEqual(build['jobs']['android']['with']['operation'], 'nightly')
         self.assertEqual(build['jobs']['android']['needs'],
-                 ['select', 'candidate', 'security_scan', 'record_validated_image'])
+                 ['select', 'candidate', 'security_scan', 'record_validated_image', 'windows'])
         candidate_steps = build['jobs']['candidate']['steps']
         self.assertIn('Record the scanned image as validated for this exact source',
                   [step.get('name') for step in build['jobs']['record_validated_image']['steps']])
@@ -168,7 +168,7 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertEqual(android['with']['operation'], 'stable')
         self.assertEqual(android['with']['source_sha'], '${{ needs.stable_select.outputs.source_sha }}')
         self.assertEqual(android['with']['predecessor'], '${{ needs.stable_select.outputs.predecessor }}')
-        self.assertEqual(android['needs'], 'stable_select')
+        self.assertEqual(android['needs'], ['stable_select', 'stable_windows'])
         self.assertEqual(stable['jobs']['stable_image']['needs'], ['stable_select', 'stable_android'])
         self.assertIn('CI_SELECTED_SHA', image)
 

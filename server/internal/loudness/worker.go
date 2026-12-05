@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,12 +52,12 @@ func AnalyzeSample(ctx context.Context, path string, track int, duration float64
 }
 
 func analyze(ctx context.Context, path string, track int, seconds float64) (*Measurement, string, error) {
-	args := []string{"-n", "19", "ionice", "-c", "3", "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe"}
+	args := []string{"-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe"}
 	if seconds > 0 {
 		args = append(args, "-t", strconv.FormatFloat(seconds, 'f', -1, 64))
 	}
 	args = append(args, "-i", path, "-map", "0:"+strconv.Itoa(track), "-vn", "-sn", "-dn", "-af", Downmix+",loudnorm=I=-16:TP=-1.5:LRA=50:print_format=json", "-threads", "1", "-f", "null", "-")
-	cmd := exec.CommandContext(ctx, "nice", args...)
+	cmd := governor.LowPriority(ctx, "ffmpeg", args...)
 	configure(cmd)
 	var stderr tailBuffer
 	cmd.Stderr = &stderr

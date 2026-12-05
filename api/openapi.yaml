@@ -3403,11 +3403,18 @@ paths:
       responses:
         "200":
           description: >
-            intervalSeconds, averaged points and current sample. Unavailable readings
-            are null, never zero. cpu is the mean utilization of the cgroup cpuset's
+            platform (server operating system, such as linux or windows), intervalSeconds,
+            averaged points and current sample. The browser operating system does not
+            determine metric labels. Unavailable readings
+            are null, never zero. cpu is the mean utilization of the server's or cgroup cpuset's
             logical CPUs; cpuCores lists {core, utilization} per logical CPU. cpuLoad
             is the one-minute load average; cpuPressure and ioPressure are Linux PSI
-            "some avg10" percentages (host-wide). ram is memoryUsedBytes divided by
+            "some avg10" percentages (host-wide); these three counters are null on Windows.
+            Windows CPU is busy processor time, not frequency-adjusted processor utility.
+            Windows memory is physical memory; its UI uses binary sizes and In use/Available.
+            Windows disk speeds sum accessible physical disks, not container mounts;
+            network ingress/egress are labelled Receive/Send.
+            ram is memoryUsedBytes divided by
             memoryLimitBytes; memoryLimited is false when no container limit applies
             and memoryLimitBytes is host RAM. diskReadMBps/diskWriteMBps are decimal
             MB/s from the container cgroup (diskScope container) or whole physical

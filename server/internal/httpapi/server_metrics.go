@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"github.com/alreadyonapp/alreadyon/server/internal/metrics"
 	"net/http"
+	"runtime"
 	"strconv"
 	"time"
 )
 
+// The server platform controls metric vocabulary even when its browser runs another OS.
 func handleServerMetrics(db *sql.DB) http.HandlerFunc {
 	var historyReader metrics.HistoryReader
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -29,6 +31,7 @@ func handleServerMetrics(db *sql.DB) http.HandlerFunc {
 			writeJSONError(w, 500, "could not read metrics")
 			return
 		}
+		history.Platform = runtime.GOOS
 		writeJSON(w, 200, history)
 	}
 }

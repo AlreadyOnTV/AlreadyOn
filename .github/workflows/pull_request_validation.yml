@@ -159,6 +159,12 @@ jobs:
           path: dist/native
           if-no-files-found: error
           retention-days: 1
+  windows:
+    if: github.event.action != 'edited' || github.event.changes.base.ref != null
+    uses: ./.github/workflows/windows_validation.yml
+    with:
+      revision: ${{ github.sha }}
+      version: 0.0.0-pr.${{ github.run_number }}
   candidate_scan:
     if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Scan unpublished candidate
@@ -249,6 +255,7 @@ jobs:
       && needs.android.result == 'success'
       && needs.android_candidate.result == 'success'
       && needs.native_packages.result == 'success'
+      && needs.windows.result == 'success'
       && needs.candidate_scan.result == 'success'
       && needs.tests.result == 'success'
       && needs.dependency_review.result == 'success'
@@ -259,6 +266,7 @@ jobs:
         android,
         android_candidate,
         native_packages,
+        windows,
         candidate_scan,
         tests,
         dependency_review,

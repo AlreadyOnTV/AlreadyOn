@@ -113,10 +113,10 @@ def stage_payload(root, version, revision, artifacts, *, dirty=False):
     copy_tree(benchmark, root / "usr/share/alreadyon/benchmark-inputs")
     shutil.copy2(ROOT / "api/openapi.yaml", root / "usr/share/alreadyon/openapi.yaml")
     shutil.copy2(ROOT / "LICENSE", root / "usr/share/doc/alreadyon/LICENSE")
-    shutil.copy2(ROOT / "packaging/alreadyon.service", root / "usr/lib/systemd/system/alreadyon.service")
-    shutil.copy2(ROOT / "packaging/alreadyon.env", root / "etc/alreadyon/alreadyon.env")
+    shutil.copy2(ROOT / "packaging/linux/alreadyon.service", root / "usr/lib/systemd/system/alreadyon.service")
+    shutil.copy2(ROOT / "packaging/linux/alreadyon.env", root / "etc/alreadyon/alreadyon.env")
     firewall = root / "usr/libexec/alreadyon/firewall-19902"
-    shutil.copy2(ROOT / "packaging/firewall-19902.sh", firewall)
+    shutil.copy2(ROOT / "packaging/linux/firewall-19902.sh", firewall)
     firewall.chmod(0o755)
     stamp = {
         "source_revision": revision,
@@ -154,7 +154,7 @@ def build_deb(stage, output, version, deb_arch):
     )
     for name in ("postinst", "prerm", "postrm"):
         target = control / name
-        shutil.copy2(ROOT / f"packaging/debian/{name}.sh", target)
+        shutil.copy2(ROOT / f"packaging/linux/debian/{name}.sh", target)
         target.chmod(0o755)
     (root / "etc/alreadyon/alreadyon.env").chmod(0o640)
     package = output / f"alreadyon_{version}_{deb_arch}.deb"
@@ -176,7 +176,7 @@ def build_rpm(stage, output, version, rpm_arch):
         "--define", f"package_version {rpm_version}",
         "--define", f"package_release {rpm_release.replace('-', '.')}",
         "--define", f"package_arch {rpm_arch}",
-        str(ROOT / "packaging/alreadyon.spec"),
+        str(ROOT / "packaging/linux/alreadyon.spec"),
     ])
     candidates = list((top / "RPMS").rglob("*.rpm"))
     if len(candidates) != 1:

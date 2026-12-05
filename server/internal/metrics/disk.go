@@ -18,6 +18,7 @@ type DiskSample struct {
 type diskReading struct {
 	identity string
 	busy     uint64
+	query    uint64 // Windows elapsed counter time; unused on Linux
 	at       time.Time
 }
 type diskCounter struct{ previous map[string]diskReading }
@@ -81,7 +82,7 @@ func (d *diskCounter) sample(now time.Time, devices map[string]string, raw strin
 			if exists && prev.identity == identity && elapsed > 0 && elapsed <= 30 && busy >= prev.busy {
 				p.Utilization = percent(float64(busy-prev.busy) / 10 / elapsed)
 			}
-			next[name] = diskReading{identity, busy, now}
+			next[name] = diskReading{identity: identity, busy: busy, at: now}
 		}
 		out = append(out, p)
 	}
@@ -89,13 +90,10 @@ func (d *diskCounter) sample(now time.Time, devices map[string]string, raw strin
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
-func (d *diskCounter) read(now time.Time) []DiskSample {
-	raw, _ := os.ReadFile("/proc/diskstats")
-	return d.sample(now, physicalDisks("/sys/block"), string(raw))
-}
 
-// ResourceSampler exposes the same physical-disk and network-namespace readings
-// used by the dashboard to the background governor. Each caller owns its history.
+// ResourceSampler exposes the same physical-disk and network readings used by
+// the dashboard to the background governor. Each caller owns its history; the
+// disk and network readers are platform-specific (sampler_*.go).
 type ResourceSampler struct {
 	disks   diskCounter
 	network networkCounter

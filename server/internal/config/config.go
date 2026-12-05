@@ -14,7 +14,8 @@ import (
 // dataDir and webDir are fixed when the binary is built rather than read
 // from the environment. The container image sets them at link time (see
 // deploy/Dockerfile: -X .../config.dataDir=/config); the values here are
-// for running from a checkout, relative to the server/ directory.
+// for running from a checkout, relative to the server/ directory. Windows
+// builds use relocatable placeholders resolved by ExpandPath.
 var (
 	dataDir = "./data"
 	webDir  = "../web/dist"
@@ -47,8 +48,8 @@ func Load() (Config, error) {
 	}
 	cfg := Config{
 		ManagementAddr: ":" + webPort,
-		WebDir:         webDir,
-		DataDir:        dataDir,
+		WebDir:         ExpandPath(webDir),
+		DataDir:        ExpandPath(dataDir),
 	}
 	return cfg, nil
 }

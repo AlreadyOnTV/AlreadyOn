@@ -1,0 +1,38 @@
+{
+  "ffmpeg": {
+    "version": "9.1",
+    "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "archive": "ffmpeg.tar.xz",
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  },
+  "x264": {
+    "version": "31e19f92f00c7003fa115047ce50978bc98c3a0d",
+    "url": "https://codeload.github.com/mirror/x264/tar.gz/31e19f92f00c7003fa115047ce50978bc98c3a0d",
+    "archive": "x264.tar.gz",
+    "sha256": "d053c9d86988d6bc78237ca5205865c5ddf99c98ef4cd9927eec8f6d388f6dd9"
+  },
+  "x265": {
+    "version": "4.1",
+    "url": "https://bitbucket.org/multicoreware/x265_git/downloads/x265_4.1.tar.gz",
+    "archive": "x265.tar.gz",
+    "sha256": "a31699c6a89806b74b0151e5e6a7df65de4b49050482fe5ebf8a4379d7af8f29"
+  },
+  "zimg": {
+    "version": "3.0.6",
+    "url": "https://codeload.github.com/sekrit-twc/zimg/tar.gz/f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+    "archive": "zimg.tar.gz",
+    "sha256": "4dc9faba466bce429226f0f5454cb7948ec2b70f6b5b6de383898227b38e51da"
+  },
+  "dav1d": {
+    "version": "1.5.5",
+    "url": "https://codeload.github.com/videolan/dav1d/tar.gz/6c7bee685677fd997a431302be4fea8ea4017606",
+    "archive": "dav1d.tar.gz",
+    "sha256": "725d0ebe5bd19316aaaeee84a170b0f6f3930fc7cf53fa0c5bbe3c86ba1c2b15"
+  },
+  "zlib": {
+    "version": "1.4",
+    "url": "https://codeload.github.com/madler/zlib/tar.gz/refs/tags/v1.4",
+    "archive": "zlib.tar.gz",
+    "sha256": "4331355048e286908260fdbeaa0b8cf75ceaf2907c75855a093a6487c7032aaa"
+  }
+}

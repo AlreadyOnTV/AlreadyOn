@@ -72,7 +72,7 @@ class NativePackageTests(unittest.TestCase):
             )
 
     def test_service_runs_as_dedicated_non_root_identity(self):
-        service = (native_package.ROOT / "packaging/alreadyon.service").read_text()
+        service = (native_package.ROOT / "packaging/linux/alreadyon.service").read_text()
         self.assertIn("User=alreadyon", service)
         self.assertIn("Group=alreadyon", service)
         self.assertIn("ReadWritePaths=/var/lib/alreadyon", service)
@@ -80,9 +80,9 @@ class NativePackageTests(unittest.TestCase):
 
     def test_install_scripts_open_only_supported_managed_firewalls(self):
         postinst = (
-            native_package.ROOT / "packaging/debian/postinst.sh"
+            native_package.ROOT / "packaging/linux/debian/postinst.sh"
         ).read_text()
-        spec = (native_package.ROOT / "packaging/alreadyon.spec").read_text()
+        spec = (native_package.ROOT / "packaging/linux/alreadyon.spec").read_text()
         for script in (postinst, spec):
             self.assertIn("--add-port=19900/tcp", script)
             self.assertIn("ufw allow 19900/tcp", script)
@@ -92,9 +92,9 @@ class NativePackageTests(unittest.TestCase):
             self.assertIn("/usr/libexec/alreadyon/firewall-19902 add", script)
 
     def test_full_uninstall_is_destructive_but_upgrade_is_not(self):
-        postrm = (native_package.ROOT / "packaging/debian/postrm.sh").read_text()
-        prerm = (native_package.ROOT / "packaging/debian/prerm.sh").read_text()
-        spec = (native_package.ROOT / "packaging/alreadyon.spec").read_text()
+        postrm = (native_package.ROOT / "packaging/linux/debian/postrm.sh").read_text()
+        prerm = (native_package.ROOT / "packaging/linux/debian/prerm.sh").read_text()
+        spec = (native_package.ROOT / "packaging/linux/alreadyon.spec").read_text()
 
         self.assertIn("case \"${1:-}\" in", postrm)
         self.assertIn("remove|purge)", postrm)
@@ -126,7 +126,7 @@ class ChallengeFirewallTests(unittest.TestCase):
         self.state.mkdir()
         for command in ("grep", "rm"):
             (self.bin / command).symlink_to(shutil.which(command))
-        source = (native_package.ROOT / "packaging/firewall-19902.sh").read_text()
+        source = (native_package.ROOT / "packaging/linux/firewall-19902.sh").read_text()
         self.script = self.root / "firewall.sh"
         self.script.write_text(source.replace("dir=/etc/alreadyon", f"dir={self.config}"))
         self.env = {**os.environ, "PATH": str(self.bin), "TEST_STATE": str(self.state)}

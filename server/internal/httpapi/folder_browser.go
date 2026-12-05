@@ -27,7 +27,7 @@ type folderBrowserResponse struct {
 func handleBrowseFolders(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Query().Get("path")
 	if path == "" {
-		path = "/data/media/"
+		path = defaultBrowsePath()
 	}
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 		writeJSONError(w, http.StatusBadRequest, "Choose an absolute folder path.")

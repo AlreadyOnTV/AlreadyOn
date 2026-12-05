@@ -179,7 +179,7 @@ func selectedPaths(f channel.Filter, paths []string) []string {
 		excluded := false
 		for _, root := range f.ExcludedPaths {
 			root = filepath.Clean(root)
-			if p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/") {
+			if p == root || strings.HasPrefix(p, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator)) {
 				excluded = true
 				break
 			}

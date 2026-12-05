@@ -16,6 +16,8 @@ Visit the [product website](https://alreadyontv.com/) for an interface tour, beg
 
 Use [the container guide](deploy/README.md) for installation. Configure media folders, create the owner account through first-run setup, and scan the library. Mount media read-only unless you explicitly need file-management features.
 
+[Native Linux packages](docs/NATIVE_PACKAGES.md) are also available. The [Windows server](docs/WINDOWS.md) is in local validation, not yet published; [platform organization](docs/PLATFORMS.md) explains the shared code and OS-specific boundaries.
+
 For source development, follow [development setup](docs/DEVELOPMENT.md). Run `make preview` and open <https://localhost:5173>. Trust only the certificate for your own local instance. No shared account or remote server is supplied.
 
 ## Contribute

@@ -101,6 +101,12 @@ func (c *cpuCounter) sample(raw string, allowed map[int]bool) (*float64, []CoreS
 		}
 		current[core] = ticks
 	}
+	return c.update(current, aggregate, hasAggregate)
+}
+
+// update turns cumulative per-core ticks into utilization. Platform readers
+// (Linux /proc/stat, Windows processor times) share this rate logic.
+func (c *cpuCounter) update(current map[int]cpuTicks, aggregate cpuTicks, hasAggregate bool) (*float64, []CoreSample) {
 	cores := make([]CoreSample, 0, len(current))
 	sum, valid := 0.0, 0
 	for core, ticks := range current {

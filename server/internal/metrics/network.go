@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -59,23 +58,21 @@ func (n *networkCounter) sample(now time.Time, iface, dev string) (*float64, *fl
 		if e1 != nil || e2 != nil {
 			break
 		}
-		var ingress, egress *float64
-		elapsed := now.Sub(n.at).Seconds()
-		if n.iface == iface && !n.at.IsZero() && elapsed > 0 && elapsed <= 30 && rx >= n.rx && tx >= n.tx {
-			in, out := float64(rx-n.rx)*8/elapsed/1e6, float64(tx-n.tx)*8/elapsed/1e6
-			ingress, egress = &in, &out
-		}
-		*n = networkCounter{iface: iface, rx: rx, tx: tx, at: now}
-		return ingress, egress
+		return n.rate(now, iface, rx, tx)
 	}
 	*n = networkCounter{}
 	return nil, nil
 }
-func (n *networkCounter) read(now time.Time) (string, *float64, *float64) {
-	v4, _ := os.ReadFile("/proc/net/route")
-	v6, _ := os.ReadFile("/proc/net/ipv6_route")
-	dev, _ := os.ReadFile("/proc/net/dev")
-	iface := defaultInterface(string(v4), string(v6))
-	in, out := n.sample(now, iface, string(dev))
-	return iface, in, out
+
+// rate converts cumulative interface octets into Mbps. First readings,
+// interface changes, resets and gaps over 30 seconds yield nil, not spikes.
+func (n *networkCounter) rate(now time.Time, iface string, rx, tx uint64) (*float64, *float64) {
+	var ingress, egress *float64
+	elapsed := now.Sub(n.at).Seconds()
+	if n.iface == iface && !n.at.IsZero() && elapsed > 0 && elapsed <= 30 && rx >= n.rx && tx >= n.tx {
+		in, out := float64(rx-n.rx)*8/elapsed/1e6, float64(tx-n.tx)*8/elapsed/1e6
+		ingress, egress = &in, &out
+	}
+	*n = networkCounter{iface: iface, rx: rx, tx: tx, at: now}
+	return ingress, egress
 }
