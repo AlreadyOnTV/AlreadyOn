@@ -20,6 +20,8 @@ Device brightness and accessibility settings control display and typography. Cur
 
 Tunes require scoped credentials. Status and leases govern activity and cleanup. Token revocation is idempotent and scoped to the principal and channel. The Dashboard shows elapsed and total program time through commercials when available. See [OpenAPI](../api/openapi.yaml).
 
+After a connection loss, Android phone, Android TV and WebUI players check server health up to five times, starting immediately and then every five seconds. A reachable server gets a fresh live tune on the same channel. If every check fails, playback leaves fullscreen and shows **Retry** and **Close**. Retry starts another five checks. Close exits the Android app or returns the WebUI to the guide. Stream-specific errors retain their own messages.
+
 Schedule times are UTC. Playback presents eight seconds behind the server clock. Clients may prepare the next airing up to eight seconds early. Respect retry hints and cancel obsolete work on channel changes. See [scheduling](SCHEDULING.md).
 
 ## Auto quality

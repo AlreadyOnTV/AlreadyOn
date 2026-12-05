@@ -254,7 +254,12 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
         }
         if (state.playback == null) state.error?.let { Text(it, Modifier.align(Alignment.Center), color = Color.White) }
         if (!pictureInPicture && state.channel != null && !state.playbackReady && state.error == null) {
-            Text("Tuning…", Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            val message = when (state.playbackConnection) {
+                PlaybackConnection.RECONNECTING -> "Reconnecting to AlreadyOn…"
+                PlaybackConnection.OFFLINE -> "The AlreadyOn server is offline"
+                PlaybackConnection.CONNECTED -> "Tuning…"
+            }
+            Text(message, Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .padding(if (fullscreen) WindowInsets.safeDrawing.asPaddingValues() else PaddingValues(0.dp))
                 .padding(12.dp).background(Color(0xff151515).copy(alpha = 0.91f), RoundedCornerShape(6.dp)).padding(10.dp),
                 color = Color.White, fontSize = 14.sp)

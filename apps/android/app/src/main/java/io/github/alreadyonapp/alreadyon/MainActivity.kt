@@ -122,8 +122,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val startupReady = !BuildConfig.IS_TV || (!state.restoringConnection &&
-                (state.channel == null || state.playbackReady || state.error != null))
-            PhoneTheme { UpdatePrompt(visible = !pip && (!BuildConfig.IS_TV || startupReady)) }
+                (state.channel == null || state.playbackReady || state.error != null ||
+                    state.playbackConnection != PlaybackConnection.CONNECTED))
+            PhoneTheme {
+                UpdatePrompt(visible = !pip && (!BuildConfig.IS_TV || startupReady))
+                if (!pip && state.playbackConnection == PlaybackConnection.OFFLINE) {
+                    val retryFocus = remember { FocusRequester() }
+                    AlertDialog(onDismissRequest = model::stopWatching,
+                        title = { Text("The AlreadyOn server is offline") },
+                        text = { Text("Check your connection or try again.") },
+                        confirmButton = {
+                            Button(onClick = model::reconnectPlayback, modifier = Modifier.focusRequester(retryFocus).tvFocusOutline()) { Text("Retry") }
+                            LaunchedEffect(Unit) { if (BuildConfig.IS_TV) retryFocus.requestFocus() }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { model.stopWatching(); finishAndRemoveTask() }, modifier = Modifier.tvFocusOutline()) { Text("Close") }
+                        })
+                }
+            }
             StartupPreload(ready = startupReady, showContent = !BuildConfig.IS_TV || !state.restoringConnection) {
                 val guideNow = rememberGuideTime(state.channels, navigationDeadline)
                 if (BuildConfig.IS_TV) {
@@ -134,12 +150,15 @@ class MainActivity : ComponentActivity() {
                 var fullscreen by rememberSaveable { mutableStateOf(false) }
                 val orientation = LocalConfiguration.current.orientation
                 LaunchedEffect(orientation) {
-                    if (state.channel != null) {
+                    if (state.channel != null && state.playbackConnection != PlaybackConnection.OFFLINE) {
                         fullscreen = orientation == Configuration.ORIENTATION_LANDSCAPE
                     }
                 }
                 // Rotation, fullscreen and PiP change only the presentation.
                 LaunchedEffect(state.channel == null) { if (state.channel == null) fullscreen = false }
+                LaunchedEffect(state.playbackConnection) {
+                    if (state.playbackConnection == PlaybackConnection.OFFLINE) fullscreen = false
+                }
                 val phonePlayers = playback?.players?.collectAsStateWithLifecycle()?.value.orEmpty()
                 val controls = remember(model) {
                     if (!BuildConfig.IS_TV && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
