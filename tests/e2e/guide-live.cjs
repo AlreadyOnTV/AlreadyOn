@@ -66,9 +66,10 @@ const assert = require("node:assert/strict");
           return route.fulfill({
             json: { active: false, startupComplete: true },
           });
+        // No probe or playback media is available, but the server is reachable.
         if (path === "/api/playback/probe")
           return route.fulfill({
-            status: 503,
+            status: 404,
             json: { error: "No media in guide fixture" },
           });
         if (
@@ -101,9 +102,10 @@ const assert = require("node:assert/strict");
           route.request().method() === "POST"
         ) {
           tuneRequests++;
+          // Synthetic guide channels have no backing channel on the server.
           return route.fulfill({
-            status: 503,
-            json: { error: "No media needed for guide geometry fixture" },
+            status: 404,
+            json: { error: "channel not found" },
           });
         }
         if (route.request().method() !== "GET") {
