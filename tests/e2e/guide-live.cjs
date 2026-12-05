@@ -222,7 +222,14 @@ const assert = require("node:assert/strict");
     const enter = async () => {
       // The fixture has no media session, so use the player's fullscreen shortcut.
       await page.keyboard.press("f");
-      await page.waitForFunction(() => document.fullscreenElement !== null);
+      // Native fullscreen can finish asynchronously while the page clock is paused.
+      await page.locator(".playback-player:fullscreen").waitFor();
+    };
+    const settlePlayback = async () => {
+      // Let the tune debounce elapse and the mocked request finish before
+      // advancing far enough to expire the browser's playback request timeout.
+      await page.clock.runFor(200);
+      await page.getByRole("alert").filter({ hasText: "channel not found" }).waitFor();
     };
     const changeChannels = async (key, count) => {
       for (let i = 0; i < count; i++) {
@@ -240,6 +247,7 @@ const assert = require("node:assert/strict");
           next,
         );
       }
+      await settlePlayback();
     };
     const leave = async () => {
       // Deliberately leave both axes pointing at stale guide content while hidden.
@@ -251,6 +259,7 @@ const assert = require("node:assert/strict");
       });
       await page.waitForFunction(() => document.fullscreenElement === null);
     };
+    await settlePlayback();
     await assertRestored(101);
     const guideViewport = () =>
       page.evaluate(() => {
