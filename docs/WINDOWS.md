@@ -2,7 +2,7 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-Windows is locally validated on Windows 11 x64, not yet published. The installer enforces Windows 10 build 18362 or later; other desktop and Server editions still need acceptance testing. It bundles the server, web UI and pinned FFmpeg 9.1, with no prerequisite installations. See [platforms](PLATFORMS.md) and [release gates](WINDOWS_RELEASES.md).
+Windows is validated on Windows 11 x64, not yet published. The installer enforces Windows 10 build 18362 or later; other editions need acceptance testing. It bundles the server, web UI and source-built FFmpeg 9.1, with no prerequisite installations. Installers are currently unsigned; Windows may warn or organizational policies may block them. See [platforms](PLATFORMS.md) and [release gates](WINDOWS_RELEASES.md).
 
 ## Install
 
@@ -47,7 +47,7 @@ Build on Linux with the [toolchain](TOOLCHAIN.md) Go and Node versions and NSIS 
 make package-windows
 ```
 
-`scripts/package-windows.py stage` creates `dist/windows/AlreadyOn`; `installer` adds the EXE and provenance manifest. FFmpeg is cached in `dist/windows/cache` and SHA-256 verified. Its license and source reference ship in `licenses\`; public redistribution requires the separate release gate.
+Run `make windows-media` first to build paired binaries/sources in `dist/windows-media`. Then `scripts/package-windows.py stage` creates `dist/windows/AlreadyOn`; `installer` adds the EXE, source archive and provenance manifest. Recipe and payload checksums are verified. License notices ship in `licenses\`; corresponding sources accompany the published installer.
 
 ## Development VM
 

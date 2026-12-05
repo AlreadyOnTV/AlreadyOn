@@ -1,5 +1,5 @@
 # Platform: Windows. Destructive lifecycle checks only on a disposable, empty runner.
-param([Parameter(Mandatory=$true)][string]$Directory, [switch]$RequireSignature)
+param([Parameter(Mandatory=$true)][string]$Directory)
 $ErrorActionPreference = 'Stop'
 $manifest = Get-Content (Join-Path $Directory 'windows-release.json') -Raw | ConvertFrom-Json
 $installer = Join-Path $Directory $manifest.artifacts.exe.file
@@ -11,11 +11,8 @@ if ((Get-Service AlreadyOn -ErrorAction SilentlyContinue) -or (Test-Path $data) 
 if ((Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.artifacts.exe.sha256) {
     throw 'Installer checksum mismatch'
 }
-if ($RequireSignature) {
-    $signature = Get-AuthenticodeSignature $installer
-    if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-        throw 'Release installer requires a valid timestamped Authenticode signature'
-    }
+if ($manifest.signing -ne 'unsigned' -or (Get-AuthenticodeSignature $installer).Status -ne 'NotSigned') {
+    throw 'Installer must match the explicit unsigned release policy'
 }
 function Install-Server {
     $process = Start-Process $installer -ArgumentList '/S' -Wait -PassThru
@@ -35,6 +32,7 @@ function Install-Server {
     throw 'Installed HTTPS server did not become healthy'
 }
 Install-Server
+& "$PSScriptRoot/test-media.ps1" -Directory $install -Av1Fixture (Join-Path $Directory 'av1-fixture.mkv') -PlaybackTests (Join-Path $Directory 'playback.test.exe')
 $service = Get-CimInstance Win32_Service -Filter "Name='AlreadyOn'"
 if ($service.StartName -ne 'NT SERVICE\AlreadyOn' -or $service.StartMode -ne 'Auto') {
     throw 'Incorrect service identity or startup mode'

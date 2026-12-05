@@ -1,5 +1,5 @@
-# Release-only OIDC signing. PRs cannot obtain the protected signing identity.
-name: Windows Release Signing
+# Explicit unsigned Windows policy; other platforms retain their signing gates.
+name: Windows Release Preparation
 on:
   workflow_call:
     inputs:
@@ -20,16 +20,10 @@ jobs:
     with:
       revision: ${{ inputs.revision }}
       version: ${{ inputs.version }}
-      require_sources: true
-  sign:
+  prepare:
     needs: validate
     if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
-    runs-on: windows-2025
-    timeout-minutes: 30
-    environment: windows-release
-    permissions:
-      contents: read
-      id-token: write
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,87 +33,17 @@ jobs:
         with:
           name: ${{ needs.validate.outputs.artifact }}
           path: ${{ runner.temp }}/windows
-      - name: Require Azure signing configuration
-        shell: pwsh
+      - name: Verify the tested unsigned payload and its corresponding source
         env:
-          CLIENT_ID: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          TENANT_ID: ${{ vars.AZURE_SIGNING_TENANT_ID }}
-          SUBSCRIPTION_ID: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
-          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
-        run: |
-          foreach ($name in @('CLIENT_ID','TENANT_ID','SUBSCRIPTION_ID','ENDPOINT','ACCOUNT','PROFILE')) {
-            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing Azure signing configuration: $name" }
-          }
-      - uses: azure/login@935127ca5bb3c4b02c9c2c10060028383878f33f # v3
-        with:
-          client-id: ${{ vars.AZURE_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_SIGNING_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SIGNING_SUBSCRIPTION_ID }}
-      - uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
-        with:
-          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
-          files-folder: ${{ runner.temp }}\windows
-          files-folder-filter: AlreadyOn-*-windows-x64.exe
-          file-digest: SHA256
-          timestamp-rfc3161: http://timestamp.acs.microsoft.com
-          timestamp-digest: SHA256
-      - name: Verify signature and bind signed installer bytes
-        shell: pwsh
-        run: |
-          $path = "$env:RUNNER_TEMP/windows/windows-release.json"
-          $manifest = Get-Content $path -Raw | ConvertFrom-Json
-          $installer = Join-Path "$env:RUNNER_TEMP/windows" $manifest.artifacts.exe.file
-          $signature = Get-AuthenticodeSignature $installer
-          if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-            throw 'Azure signing did not produce a valid timestamped installer'
-          }
-          $manifest.artifacts.exe.sha256 = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          $manifest | Add-Member -NotePropertyName signing -NotePropertyValue 'azure-artifact-signing'
-          $manifest | ConvertTo-Json -Depth 10 | Set-Content $path -Encoding utf8NoBOM
-          ./scripts/windows/test-installer.ps1 -Directory "$env:RUNNER_TEMP/windows" -RequireSignature
+          REVISION: ${{ inputs.revision }}
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/ci/windows_release.py verify --directory "$RUNNER_TEMP/windows" --revision "$REVISION" --version "$VERSION" --release
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          name: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/windows/AlreadyOn-*-windows-x64.exe
             ${{ runner.temp }}/windows/windows-release.json
             ${{ runner.temp }}/windows/*-source.tar.xz
-          if-no-files-found: error
-          retention-days: 1
-  scan:
-    needs: sign
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.revision }}
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: server/go.mod
-          cache-dependency-path: server/go.sum
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-signed-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows
-      - run: sudo apt-get update && sudo apt-get install -y 7zip
-      - name: Verify and scan final signed bytes before publication
-        env:
-          REVISION: ${{ inputs.revision }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          python3 scripts/ci/windows_release.py verify --directory "$RUNNER_TEMP/windows" --revision "$REVISION" --version "$VERSION" --release
-          python3 scripts/security/install-trivy.py "$RUNNER_TEMP/security-tools"
-          python3 scripts/security/scan-windows.py --directory "$RUNNER_TEMP/windows" \
-            --revision "$REVISION" --trivy "$RUNNER_TEMP/security-tools/trivy" --output "$RUNNER_TEMP/windows-scan"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows
           if-no-files-found: error
           retention-days: 1

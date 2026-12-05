@@ -169,7 +169,7 @@ class PublicationPolicy(unittest.TestCase):
             'android_release.yml', 'build_publish.yml', 'codeql.yml', 'nightly_after_merge.yml',
             'daily_base_image.yml', 'dependabot_routing.yml',
             'pull_request_validation.yml', 'security_scan.yml', 'validation_cache.yml', 'weekly_cleanup.yml',
-            'windows_validation.yml', 'windows_release.yml',
+            'windows_validation.yml', 'windows_release.yml', 'windows_media.yml',
         })
         daily = (workflow_dir / 'daily_base_image.yml').read_text()
         self.assertIn('cron: "43 6 * * *"', daily)

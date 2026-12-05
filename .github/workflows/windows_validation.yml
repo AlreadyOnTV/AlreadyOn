@@ -9,16 +9,18 @@ on:
       version:
         type: string
         required: true
-      require_sources:
-        type: boolean
-        default: false
     outputs:
       artifact:
         value: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
 permissions:
   contents: read
 jobs:
+  media:
+    uses: ./.github/workflows/windows_media.yml
+    with:
+      revision: ${{ inputs.revision }}
   build:
+    needs: media
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
@@ -38,19 +40,22 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg nsis
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.media.outputs.artifact }}
+          path: dist/windows-media
       - name: Build Windows installer and native counter tests
         env:
           VERSION: ${{ inputs.version }}
           REVISION: ${{ inputs.revision }}
         run: |
           python3 scripts/package-windows.py installer --version "$VERSION"
-          python3 scripts/ci/windows_release.py verify --directory dist/windows --revision "$REVISION" --version "$VERSION"
+          python3 scripts/ci/windows_release.py verify --directory dist/windows --revision "$REVISION" --version "$VERSION" --release
+          ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=128x72:rate=5:duration=1 -c:v libaom-av1 -cpu-used 8 dist/windows/av1-fixture.mkv
           cd server
           GOOS=windows go vet ./...
           GOOS=windows go test -c ./internal/metrics -o ../dist/windows/metrics.test.exe
-      - name: Require reviewed corresponding source for release candidates
-        if: inputs.require_sources
-        run: python3 scripts/ci/windows_release.py stage-source --directory dist/windows
+          GOOS=windows go test -trimpath -c ./internal/playback -o ../dist/windows/playback.test.exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows-candidate-${{ github.run_id }}-${{ github.run_attempt }}
@@ -59,6 +64,8 @@ jobs:
             dist/windows/windows-release.json
             dist/windows/*-source.tar.xz
             dist/windows/metrics.test.exe
+            dist/windows/playback.test.exe
+            dist/windows/av1-fixture.mkv
           if-no-files-found: error
           retention-days: 1
   runtime:

@@ -24,7 +24,7 @@ on:
         type: string
         required: false
       windows_artifact:
-        description: Exact signed, runtime-tested and scanned Windows release artifact
+        description: Exact explicitly unsigned, runtime-tested Windows installer and paired source
         type: string
         required: false
 permissions:

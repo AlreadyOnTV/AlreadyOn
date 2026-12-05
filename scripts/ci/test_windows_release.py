@@ -1,4 +1,4 @@
-"""Windows release provenance fails closed without signing, source and exact bytes."""
+"""Windows releases require explicit unsigned status, matching source and exact bytes."""
 import json
 import importlib.util
 from pathlib import Path
@@ -8,6 +8,7 @@ from unittest.mock import patch
 import yaml
 
 import windows_release as windows
+from test_windows_media import create_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 SHA = "a" * 40
@@ -21,12 +22,16 @@ class WindowsReleaseTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.installer = self.root / f"AlreadyOn-{VERSION}-windows-x64.exe"
         self.installer.write_bytes(b"synthetic NSIS installer")
-        self.source = self.root / "ffmpeg-9.1-source.tar.xz"
-        self.source.write_bytes(b"synthetic corresponding source")
+        recipe, media = create_bundle(self.root)
+        mocked = patch.object(windows.windows_media, "RECIPE", recipe)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        self.source = self.root / media["source"]["file"]
         self.manifest = {
             "source_revision": SHA, "source_dirty": False, "version": VERSION,
-            "signing": "azure-artifact-signing",
-            "ffmpeg": {"sha256": "b" * 64},
+            "signing": "unsigned",
+            "ffmpeg": {"sha256": media["binary"]["sha256"], "version": "9.1",
+                       "recipe_sha256": media["recipe_sha256"]},
             "artifacts": {
                 "exe": {"file": self.installer.name, "sha256": windows.digest(self.installer)},
                 "source": {"file": self.source.name, "sha256": windows.digest(self.source)},
@@ -46,7 +51,7 @@ class WindowsReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksum"):
             windows.verify(self.root, SHA, VERSION, release=True)
 
-    def test_unsigned_dirty_or_missing_source_blocks_release(self):
+    def test_implicit_policy_dirty_or_missing_source_blocks_release(self):
         for key in ("signing", "source_dirty"):
             saved = self.manifest.pop(key)
             self.write()
@@ -59,7 +64,7 @@ class WindowsReleaseTests(unittest.TestCase):
             windows.verify(self.root, SHA, VERSION, release=True)
         self.manifest.pop("signing")
         self.write()
-        windows.verify(self.root, SHA, VERSION)  # Read-only PRs do not get signing authority.
+        windows.verify(self.root, SHA, VERSION)
 
     def test_rejects_partial_and_escaping_artifacts(self):
         (self.root / windows.MANIFEST).unlink()
@@ -72,14 +77,10 @@ class WindowsReleaseTests(unittest.TestCase):
                 windows.assets(self.root)
 
     def test_source_bundle_is_required_and_bound_to_binary_archive(self):
-        with self.assertRaisesRegex(ValueError, "Missing reviewed"):
-            windows.stage_source(self.root, self.root / "missing.json")
-        index = self.root / "source-index.json"
-        index.write_text(json.dumps({"binary_sha256": "c" * 64}))
-        with patch.object(windows.urllib.request, "urlopen") as download:
-            with self.assertRaisesRegex(ValueError, "pinned binary"):
-                windows.stage_source(self.root, index)
-            download.assert_not_called()
+        self.manifest["ffmpeg"]["sha256"] = "c" * 64
+        self.write()
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            windows.verify(self.root, SHA, VERSION, release=True)
 
     def test_publication_requires_windows_success_for_both_channels(self):
         build = yaml.safe_load((ROOT / ".github/workflows/build_publish.yml").read_text())["jobs"]
@@ -89,12 +90,16 @@ class WindowsReleaseTests(unittest.TestCase):
         self.assertIn("needs.stable_windows.result == 'success'", build["stable_android"]["if"])
         for name, stage in (("windows", "nightly"), ("stable_windows", "stable")):
             self.assertTrue(build[name]["with"]["version"].endswith("-" + stage))
-        signer = yaml.safe_load((ROOT / ".github/workflows/windows_release.yml").read_text())["jobs"]
-        self.assertTrue(signer["validate"]["with"]["require_sources"])
-        self.assertEqual(signer["sign"]["environment"], "windows-release")
-        self.assertIn("github.event_name == 'workflow_dispatch'", signer["sign"]["if"])
-        self.assertIn("--release", str(signer["scan"]["steps"]))
+        workflow = (ROOT / ".github/workflows/windows_release.yml").read_text()
+        prepared = yaml.safe_load(workflow)["jobs"]
+        self.assertEqual(prepared["prepare"]["needs"], "validate")
+        self.assertIn("github.event_name == 'workflow_dispatch'", prepared["prepare"]["if"])
+        self.assertIn("--release", str(prepared["prepare"]["steps"]))
+        self.assertNotIn("id-token: write", workflow)
+        self.assertNotIn("azure/", workflow)
         validation = (ROOT / ".github/workflows/windows_validation.yml").read_text()
+        self.assertIn("windows_media.yml", validation)
+        self.assertIn("--release", validation)
         self.assertNotIn("id-token: write", validation)
         self.assertNotIn("secrets.", validation)
 

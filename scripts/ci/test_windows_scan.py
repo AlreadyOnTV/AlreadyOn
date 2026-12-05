@@ -2,7 +2,11 @@
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from test_windows_media import create_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/security"))
@@ -47,3 +51,19 @@ class WindowsScanTests(unittest.TestCase):
         for detected in ([], packages[:1], [dict(package, Version="v0.0.0") for package in packages]):
             with self.subTest(detected=detected), self.assertRaisesRegex(ValueError, "every embedded"):
                 scanner.verify_go_coverage(components, {"Results": [{"Packages": detected}]})
+
+    def test_exact_extracted_media_must_match_source_archive(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            recipe, media = create_bundle(root)
+            payload = root / "payload"
+            payload.mkdir()
+            (payload / "ffmpeg.exe").write_bytes(b"synthetic ffmpeg")
+            (payload / "ffprobe.exe").write_bytes(b"synthetic ffprobe")
+            document = {"ffmpeg": {"sha256": media["binary"]["sha256"]},
+                        "artifacts": {"source": media["source"]}}
+            with patch.object(scanner.windows_media, "RECIPE", recipe):
+                scanner.verify_media_payload(payload, root, document)
+                (payload / "ffmpeg.exe").write_bytes(b"other media build")
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    scanner.verify_media_payload(payload, root, document)

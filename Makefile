@@ -72,6 +72,10 @@ release-check:
 test-go-runtime:
 	@scripts/test-go-runtime.sh
 
+.PHONY: windows-media
+windows-media:
+	@python3 packaging/windows/media/windows_media.py build
+
 local-bases:
 	@python3 scripts/local-bases.py
 

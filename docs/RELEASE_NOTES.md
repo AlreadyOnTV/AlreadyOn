@@ -4,7 +4,7 @@ Release descriptions live in GitHub Releases; PRs, issues and commits supply con
 
 Titles are only `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Preserve installed APK versions, exact signed artifacts and hidden provenance. Historical alpha/RC releases remain unchanged.
 
-Every new published description starts with `# Download Now`, linking that release’s phone/tablet and TV APKs, Windows x64 installer, amd64 Debian and x86-64 RPM packages, followed by `# New Features`, `# Bugfixes`, `# Other Changes` and `# Known Issues`, in that order. Each entry is one single-line bullet with its source link. Empty sections use “No new features in this release.”, “No bugfixes in this release.”, “No other changes in this release.” and “No known issues are currently listed for this release.” Bugfixes and known issues link exact GitHub issue titles.
+Descriptions start with `# Download Now`, linking phone/tablet and TV APKs, the explicitly unsigned Windows installer and matching FFmpeg sources, amd64 Debian and x86-64 RPM packages, followed by `# New Features`, `# Bugfixes`, `# Other Changes` and `# Known Issues`, in that order. Each entry is one single-line bullet with its source link. Empty sections use “No new features in this release.”, “No bugfixes in this release.”, “No other changes in this release.” and “No known issues are currently listed for this release.” Bugfixes and known issues link exact GitHub issue titles.
 
 ## Generate a candidate
 

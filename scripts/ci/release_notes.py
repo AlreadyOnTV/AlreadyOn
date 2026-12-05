@@ -220,7 +220,7 @@ def replace_changelog(body, changes):
     return prefix + START + '\n' + render_fragments([changes]) + '\n' + END + suffix
 
 
-def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_baseline=None):
+def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_baseline=None, windows_source=None):
     """Link this release’s APKs; hidden metadata preserves rerun/promotion identity."""
     changes = render_fragments([changes])
     section = None
@@ -238,10 +238,16 @@ def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_ba
     if candidate_tag:
         metadata += f'\nPromoted from: `{candidate_tag}`'
     url = f'https://github.com/{repo}/releases/download/{tag}'
+    source_link = ""
+    if windows_source is not None:
+        if not re.fullmatch(r"ffmpeg-[A-Za-z0-9.-]+-source\.tar\.xz", windows_source):
+            raise ValueError("Invalid Windows corresponding-source filename")
+        source_link = f'- [Windows FFmpeg sources and build recipe]({url}/{windows_source})\n'
     downloads = ('# Download Now\n\n'
                  f'- [Phone / tablet APK]({url}/alreadyon-android.apk)\n'
                  f'- [Google TV APK]({url}/alreadyon-tv.apk)\n'
-                 f'- [Windows x64 installer]({url}/AlreadyOn-{tag}-windows-x64.exe)\n'
+                 f'- [Windows x64 installer]({url}/AlreadyOn-{tag}-windows-x64.exe) (unsigned; Windows may warn about an unknown publisher)\n'
+                 f'{source_link}'
                  f'- [Ubuntu / Debian amd64 package]({url}/alreadyon_{tag}_amd64.deb)\n'
                  f'- [Fedora / RPM x86-64 package]({url}/alreadyon-{tag}.x86_64.rpm)\n\n')
     # Keep downloads outside changelog markers so promotions generate links to

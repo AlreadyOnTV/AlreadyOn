@@ -76,7 +76,9 @@ Var DataDir
 ; Stop the service and wait for the server and its FFmpeg children to exit so
 ; files can be replaced or removed.
 !macro StopServer
-  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -Command "if (Get-Service ${SERVICE} -ErrorAction SilentlyContinue) { Stop-Service ${SERVICE} -Force -ErrorAction Stop; (Get-Service ${SERVICE}).WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30)) }; Get-Process alreadyon-server -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction Stop"'
+  ; Enumerate before filtering: missing names are normal on first install, but
+  ; Get-Process -Name would leave PowerShell's command exit status unsuccessful.
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; $$service = Get-Service | Where-Object Name -eq ${SERVICE}; if ($$service) { $$service | Stop-Service -Force; $$service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30)) }; Get-Process | Where-Object ProcessName -eq alreadyon-server | Wait-Process -Timeout 30; exit 0"'
   Pop $0
   !insertmacro RequireSuccess "Could not stop the AlreadyOn server safely"
 !macroend

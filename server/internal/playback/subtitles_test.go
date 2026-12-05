@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
@@ -96,7 +97,8 @@ func TestExtractSubtitlesRealFFmpeg(t *testing.T) {
 	}
 	dir := t.TempDir()
 	srt := filepath.Join(dir, "en.srt")
-	if err := exec.Command("sh", "-c", `printf '1\n00:00:01,000 --> 00:00:02,500\nHello <i>world</i>\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n' > `+srt).Run(); err != nil {
+	// Keep the real-FFmpeg fixture portable to Windows without a shell.
+	if err := os.WriteFile(srt, []byte("1\n00:00:01,000 --> 00:00:02,500\nHello <i>world</i>\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	mkv := filepath.Join(dir, "with-subs.mkv")

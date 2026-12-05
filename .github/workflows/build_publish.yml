@@ -267,7 +267,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'nightly' && needs.select.outputs.existing != 'true'
     permissions:
       contents: read
-      id-token: write
     uses: ./.github/workflows/windows_release.yml
     with:
       revision: ${{ needs.select.outputs.revision }}
@@ -369,7 +368,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'stable'
     permissions:
       contents: read
-      id-token: write
     uses: ./.github/workflows/windows_release.yml
     with:
       revision: ${{ needs.stable_select.outputs.source_sha }}

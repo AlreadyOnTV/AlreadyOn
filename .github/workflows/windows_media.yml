@@ -1,0 +1,39 @@
+# Reusable source-built media bundle. No registry or release publication authority.
+name: Windows Media Runtime
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+    outputs:
+      artifact:
+        value: windows-media-${{ github.run_id }}-${{ github.run_attempt }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/cache@v5
+        id: media
+        with:
+          path: dist/windows-media
+          key: windows-media-v1-${{ hashFiles('packaging/windows/media/**') }}
+      - name: Build matched binaries and source when the recipe changes
+        if: steps.media.outputs.cache-hit != 'true'
+        run: python3 packaging/windows/media/windows_media.py build --engine docker
+      - name: Verify every restored or freshly built bundle
+        run: python3 packaging/windows/media/windows_media.py verify
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/windows-media/*
+          if-no-files-found: error
+          retention-days: 1

@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
 from windows_release import verify, digest
+import windows_media
 from scan import VERSION, evaluate_policy, counts
 from public_inventory import inventory, package_component
 
@@ -45,6 +46,17 @@ def verify_go_coverage(components, report):
         raise ValueError("Windows scan did not cover every embedded Go dependency and version")
 
 
+def verify_media_payload(payload, release_directory, document):
+    info = windows_media.verify_source(
+        release_directory / document["artifacts"]["source"]["file"],
+        document["ffmpeg"]["sha256"], windows_media.recipe_digest())
+    if set(info["executables"]) != {"ffmpeg.exe", "ffprobe.exe"}:
+        raise ValueError("Incomplete media executable source binding")
+    for name, checksum in info["executables"].items():
+        if digest(payload / name) != checksum:
+            raise ValueError(f"Installed media does not match corresponding source: {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
@@ -52,7 +64,7 @@ def main():
     parser.add_argument("--trivy", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    document = verify(args.directory, args.revision)
+    document = verify(args.directory, args.revision, release=True)
     version = json.loads(subprocess.check_output([args.trivy, "version", "--format", "json"], text=True))
     if version.get("Version") != VERSION:
         parser.error("Reviewed scanner version required")
@@ -66,6 +78,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="alreadyon-windows-scan-") as directory:
         subprocess.run([extractor, "x", "-y", f"-o{directory}", str(installer.resolve())], check=True,
                        stdout=subprocess.DEVNULL)
+        verify_media_payload(Path(directory), args.directory, document)
         binary = Path(directory) / "alreadyon-server.exe"
         if not binary.is_file():
             raise ValueError("NSIS extraction did not produce the server payload")

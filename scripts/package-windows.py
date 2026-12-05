@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import urllib.request
 import zipfile
 
 
@@ -23,15 +22,9 @@ _spec = importlib.util.spec_from_file_location("package_native", ROOT / "scripts
 native = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(native)
 
-# FFmpeg 9.1 includes the -readrate_initial_burst fix that Linux images patch
-# into 8.0.x. Gyan.dev builds are GPLv3; the license and the matching source
-# reference are copied beside the executables for redistribution.
-FFMPEG = {
-    "version": "9.1",
-    "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
-    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
-    "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
-}
+_media_spec = importlib.util.spec_from_file_location("windows_media", ROOT / "packaging/windows/media/windows_media.py")
+media = importlib.util.module_from_spec(_media_spec)
+_media_spec.loader.exec_module(media)
 SERVER = "alreadyon-server.exe"
 # Placeholders are resolved by config.ExpandPath at run time, so the install
 # directory can be chosen freely while data stays under %ProgramData%.
@@ -43,39 +36,24 @@ LINK_PATHS = {
 }
 
 
-def fetch_ffmpeg(cache):
-    """Download the pinned FFmpeg archive once and verify its SHA-256."""
-    cache.mkdir(parents=True, exist_ok=True)
-    archive = cache / Path(FFMPEG["url"]).name
-    if not archive.exists() or native.file_digest(archive) != FFMPEG["sha256"]:
-        partial = archive.with_suffix(".part")
-        with urllib.request.urlopen(FFMPEG["url"]) as response, partial.open("wb") as out:
-            shutil.copyfileobj(response, out)
-        partial.replace(archive)
-    digest = native.file_digest(archive)
-    if digest != FFMPEG["sha256"]:
-        archive.unlink()
-        raise RuntimeError(f"FFmpeg archive checksum mismatch: {digest}")
-    return archive
-
-
-def stage_ffmpeg(archive, root):
-    """Copy ffmpeg.exe, ffprobe.exe and their license into the payload."""
-    wanted = {"bin/ffmpeg.exe": root / "ffmpeg.exe", "bin/ffprobe.exe": root / "ffprobe.exe", "LICENSE": root / "licenses/FFmpeg-LICENSE.txt"}
-    with zipfile.ZipFile(archive) as bundle:
+def stage_ffmpeg(directory, root):
+    """Install verified self-built media binaries and their redistribution notices."""
+    document = media.verify(directory)
+    with zipfile.ZipFile(directory / document["binary"]["file"]) as bundle:
         for member in bundle.namelist():
-            _, _, inner = member.partition("/")
-            if inner in wanted:
-                target = wanted.pop(inner)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with bundle.open(member) as source, target.open("wb") as out:
-                    shutil.copyfileobj(source, out)
-    if wanted:
-        raise RuntimeError(f"FFmpeg archive is missing {sorted(wanted)}")
+            if (member not in ("ffmpeg.exe", "ffprobe.exe") and not member.startswith("licenses/")) or (
+                    ".." in Path(member).parts or "\\" in member):
+                raise ValueError(f"Unexpected Windows media payload member: {member}")
+            target = root / member
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(member) as source, target.open("wb") as out:
+                shutil.copyfileobj(source, out)
     (root / "licenses/FFmpeg-SOURCE.txt").write_text(
-        f"FFmpeg {FFMPEG['version']} (GPLv3 build from {FFMPEG['url']}).\n"
-        f"Corresponding source: {FFMPEG['source']}\n"
+        f"AlreadyOn Windows FFmpeg {document['version']} (GPLv3).\n"
+        f"Complete matching sources and build recipe: {document['source']['file']}\n"
+        "Available alongside the installer on the AlreadyOn GitHub release page.\n"
     )
+    return document
 
 
 def build_server(output, version, revision):
@@ -90,7 +68,7 @@ def build_server(output, version, revision):
     )
 
 
-def stage(root, version, revision, *, prebuilt, cache):
+def stage(root, version, revision, *, prebuilt, media_directory):
     """Create the Windows payload directory consumed by the installer."""
     if root.exists():
         shutil.rmtree(root)
@@ -111,14 +89,14 @@ def stage(root, version, revision, *, prebuilt, cache):
     shutil.copy2(ROOT / "api/openapi.yaml", root / "openapi.yaml")
     (root / "licenses").mkdir()
     shutil.copy2(ROOT / "LICENSE", root / "licenses/AlreadyOn-LICENSE.txt")
-    stage_ffmpeg(fetch_ffmpeg(cache), root)
+    document = stage_ffmpeg(media_directory, root)
     dirty = native.source_dirty()
-    stamp = {"source_revision": revision, "version": version, "source_dirty": dirty, "ffmpeg": FFMPEG["version"]}
+    stamp = {"source_revision": revision, "version": version, "source_dirty": dirty, "ffmpeg": document["version"]}
     (root / "build.json").write_text(json.dumps(stamp, indent=2) + "\n")
     return stamp
 
 
-def build_installer(payload, output, version, revision):
+def build_installer(payload, output, version, revision, media_directory):
     """Wrap the staged payload in the NSIS installer and record its digest."""
     numeric = ".".join(str(int(part)) for part in version.split("-")[0].split(".")) + ".0"
     installer = output / f"AlreadyOn-{version}-windows-x64.exe"
@@ -128,12 +106,18 @@ def build_installer(payload, output, version, revision):
         f"-DPAYLOAD={payload}", f"-DOUTFILE={installer}",
         str(ROOT / "packaging/windows/alreadyon.nsi"),
     ])
+    document = media.verify(media_directory)
+    source = document["source"]
+    shutil.copy2(media_directory / source["file"], output / source["file"])
     manifest = {
         "source_revision": revision,
         "version": version,
         "source_dirty": native.source_dirty(),
-        "ffmpeg": FFMPEG,
-        "artifacts": {"exe": {"file": installer.name, "sha256": native.file_digest(installer)}},
+        "signing": "unsigned",
+        "ffmpeg": {"version": document["version"], "sha256": document["binary"]["sha256"],
+                   "recipe_sha256": document["recipe_sha256"]},
+        "artifacts": {"exe": {"file": installer.name, "sha256": native.file_digest(installer)},
+                      "source": source},
     }
     (output / "windows-release.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return installer
@@ -148,6 +132,8 @@ def main():
     )
     parser.add_argument("--version")
     parser.add_argument("--output", type=Path, default=ROOT / "dist/windows")
+    parser.add_argument("--media-directory", type=Path, default=ROOT / "dist/windows-media",
+                        help="verified paired media bundle produced by make windows-media")
     parser.add_argument(
         "--prebuilt",
         action="store_true",
@@ -157,9 +143,10 @@ def main():
     version, revision = native.package_version(args.version)
     output = args.output.resolve()
     payload = output / "AlreadyOn"
-    stamp = stage(payload, version, revision, prebuilt=args.prebuilt, cache=output / "cache")
+    media.verify(args.media_directory)
+    stamp = stage(payload, version, revision, prebuilt=args.prebuilt, media_directory=args.media_directory)
     if args.target == "installer":
-        stamp["installer"] = str(build_installer(payload, output, version, revision))
+        stamp["installer"] = str(build_installer(payload, output, version, revision, args.media_directory))
     print(json.dumps(stamp))
 
 
