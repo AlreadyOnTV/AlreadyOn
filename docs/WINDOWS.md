@@ -2,7 +2,7 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-Windows is validated on Windows 11 x64, not yet published. The installer enforces Windows 10 build 18362 or later; other editions need acceptance testing. It bundles the server, web UI and source-built FFmpeg 9.1, with no prerequisite installations. Installers are currently unsigned; Windows may warn or organizational policies may block them. See [platforms](PLATFORMS.md) and [release gates](WINDOWS_RELEASES.md).
+Installers ship in Nightly releases from 26.12.04, validated on Windows 11 x64. The installer enforces Windows 10 build 18362 or later; other editions need acceptance testing. It bundles the server, web UI and source-built FFmpeg 9.1, with no prerequisite installations. Installers are currently unsigned; Windows may warn or organizational policies may block them. See [platforms](PLATFORMS.md) and [release gates](WINDOWS_RELEASES.md).
 
 ## Install
 

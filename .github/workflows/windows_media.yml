@@ -9,13 +9,16 @@ on:
         required: true
     outputs:
       artifact:
-        value: windows-media-${{ github.run_id }}-${{ github.run_attempt }}
+        value: ${{ jobs.build.outputs.artifact }}
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
+    # Partial reruns keep this job output but re-evaluate run_attempt, so callers must use it.
+    outputs:
+      artifact: windows-media-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:

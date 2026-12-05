@@ -14,7 +14,7 @@ Android uses its committed Gradle wrapper and the versions in its build files; s
 
 ## Validation caches
 
-A read-only main-branch workflow warms runtime layers and Gradle caches without signing or publishing; its daily runtime build bypasses the cache to refresh upstream packages. GitHub isolates PR caches by merge ref, while PRs may read default-branch caches. Gradle's build cache applies to unsigned APK assembly; unit tests and lint are not task-cached.
+A read-only main-branch workflow warms runtime layers and Gradle caches without signing or publishing; its daily runtime build bypasses the cache to refresh upstream packages. GitHub isolates PR caches by merge ref, while PRs may read default-branch caches. The warmer runs every PR Gradle task, so PR builds, unit tests and lint resolve dependencies from cache instead of Maven Central. Gradle's build cache applies to unsigned APK assembly; unit tests and lint are not task-cached.
 
 BuildKit invalidates layers against Dockerfiles, upstream images and copied inputs. Layer exports do not include `RUN --mount=type=cache` contents. CI and application images use the local Docker builder because the containerized BuildKit builder cannot see images loaded only into the host daemon. Go module and build caches are mounted into the source-test container; test results are cleared before each run. The CI image already supplies Chromium matched to the web lockfile.
 

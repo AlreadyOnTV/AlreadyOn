@@ -111,7 +111,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.tag }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
-          apps/android/gradlew -p apps/android --no-daemon :app:assembleRelease :tv:assembleRelease \
+          python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon :app:assembleRelease :tv:assembleRelease \
             "-PandroidVersionName=$VERSION_NAME" "-PandroidVersionCode=$VERSION_CODE"
       - name: Sign and verify release APK
         if: steps.version.outputs.existing != 'true'
@@ -264,7 +264,7 @@ jobs:
           VERSION_NAME: ${{ steps.plan.outputs.tag }}
           VERSION_CODE: ${{ steps.plan.outputs.version_code }}
         run: |
-          release-source/apps/android/gradlew -p release-source/apps/android --no-daemon :app:assembleRelease :tv:assembleRelease \
+          python3 scripts/ci/retry-android.py release-source/apps/android/gradlew -p release-source/apps/android --no-daemon :app:assembleRelease :tv:assembleRelease \
             "-PandroidVersionName=$VERSION_NAME" "-PandroidVersionCode=$VERSION_CODE"
       - name: Sign and verify release APK
         if: steps.plan.outputs.existing != 'true'

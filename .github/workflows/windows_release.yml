@@ -11,7 +11,7 @@ on:
         required: true
     outputs:
       artifact:
-        value: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+        value: ${{ jobs.prepare.outputs.artifact }}
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,9 @@ jobs:
     needs: validate
     if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-26.04
+    # Publication reruns keep this job output but re-evaluate run_attempt, so callers must use it.
+    outputs:
+      artifact: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
