@@ -68,6 +68,12 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.profile == null) { if (state.profile == null) fullscreen = false }
+    LaunchedEffect(state.playbackConnection) {
+        if (state.playbackConnection == PlaybackConnection.OFFLINE && fullscreen) {
+            fullscreen = false
+            returnToGuide()
+        }
+    }
     LaunchedEffect(fullscreen, controlsVisible) { if (fullscreen && !controlsVisible) focus.requestFocus() }
     val currentSettings by rememberUpdatedState(state.settings)
     LaunchedEffect(state.profile?.id) {
@@ -99,7 +105,12 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
                     // swallow the first Back. Popup Back still owns nested menu navigation.
                     Key.Back -> {
                         if (playerMenuOpen) false else {
-                            if (event.type == KeyEventType.KeyUp) playerActions.trySend(PlayerRemoteAction.Back)
+                            if (event.type == KeyEventType.KeyUp) {
+                                if (state.playback == null) {
+                                    fullscreen = false
+                                    returnToGuide()
+                                } else playerActions.trySend(PlayerRemoteAction.Back)
+                            }
                             true
                         }
                     }

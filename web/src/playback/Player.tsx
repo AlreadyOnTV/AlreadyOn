@@ -67,6 +67,7 @@ async function release(session: Authorization) {
   await apiFetch("/api/playback/sessions", {
     method: "DELETE",
     keepalive: true,
+    signal: AbortSignal.timeout(4000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(session),
   }).catch(() => {});
@@ -86,14 +87,16 @@ export function Player({
   channelId,
   large,
   onToggleLarge,
+  onClose,
 }: {
   channelId: number | null;
   large?: boolean;
   onToggleLarge?: () => void;
+  onClose: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const { viewportFullscreen, toggleFullscreen } = usePlayerFullscreen(
+  const { viewportFullscreen, toggleFullscreen, dismissFullscreen } = usePlayerFullscreen(
     stageRef,
     videoRef,
     channelId !== null,
@@ -102,6 +105,11 @@ export function Player({
   const [status, setStatus] = useState("Select a channel to watch");
   const [mode, setMode] = useState("");
   const [error, setError] = useState(false);
+  const [offlineChannel, setOfflineChannel] = useState<number | null>(null);
+  const offline = offlineChannel !== null && offlineChannel === channelId;
+  const retryConnection = useRef<(() => void) | null>(null);
+  // Successful health checks allow one fresh tune until playback starts.
+  const recoveredChannel = useRef<number | null>(null);
   const [codecError, setCodecError] = useState(false);
   const [nativeCodecError, setNativeCodecError] = useState(false);
   const [missingCodecs, setMissingCodecs] = useState<string[]>([]);
@@ -458,6 +466,9 @@ export function Player({
     const controller = new AbortController();
     const grants = new Map<string, Authorization>();
     let stopped = false;
+    let disposed = false;
+    let probing = false;
+    const connection = new AbortController();
     let current: Prepared | null = null;
     let next: Promise<Prepared | null> | null = null;
     let hls: Hls | null = null;
@@ -554,7 +565,9 @@ export function Player({
     ): Promise<T> => {
       const response = await apiFetch(path, {
         method: "POST",
-        signal: issuing ? AbortSignal.timeout(15000) : controller.signal,
+        signal: issuing ? AbortSignal.timeout(15000) :
+          path === "/api/playback/status" ? AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) :
+          controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
@@ -671,8 +684,49 @@ export function Player({
             current.value.sourceOffsetSeconds
         : null;
     };
+    const reconnect = async () => {
+      if (probing || disposed) return;
+      probing = true;
+      stopped = true;
+      unload();
+      setOfflineChannel(null);
+      setSession(null);
+      setError(false);
+      setStatus("Reconnecting to AlreadyOn…");
+      for (let attempt = 0; attempt < 5 && !connection.signal.aborted; attempt++) {
+        const startedAt = performance.now();
+        try {
+          const response = await fetch("/healthz", {
+            cache: "no-store",
+            signal: AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]),
+          });
+          if (response.ok && (await response.json()).status === "ok") {
+            if (connection.signal.aborted) return;
+            recoveredChannel.current = channelId;
+            setGeneration((value) => value + 1);
+            return;
+          }
+        } catch {
+          // A health probe can fail while the server is restarting.
+        }
+        if (attempt < 4 && !connection.signal.aborted)
+          await sleep(Math.max(0, 5000 - (performance.now() - startedAt)));
+      }
+      if (connection.signal.aborted) return;
+      probing = false;
+      setOfflineChannel(channelId);
+      setError(true);
+      setStatus("The AlreadyOn server is offline");
+    };
+    retryConnection.current = () => void reconnect();
     const fail = (reason: RequestError) => {
       if (stopped) return;
+      if (recoveredChannel.current !== channelId && (reason instanceof TypeError ||
+          reason.name === "TimeoutError" || reason.code === "playback_session_invalid" ||
+          (!reason.code && (reason.status === 502 || reason.status === 503 || reason.status === 504)))) {
+        void reconnect();
+        return;
+      }
       if (reason.code === "server_starting" || reason.code === "benchmark_running") {
         // Startup and manual transcoding tests pause playback, not the airing.
         setError(false);
@@ -912,6 +966,7 @@ export function Player({
       setPaused(false);
       clearTimeout(waiting);
       if (!stopped) {
+        recoveredChannel.current = null;
         setError(false);
         setStatus("");
       }
@@ -920,6 +975,10 @@ export function Player({
       if (stopped || moving) return;
       if (userPaused && started) {
         resumeFresh = true;
+        return;
+      }
+      if (video.error?.code === 2 && recoveredChannel.current !== channelId) {
+        void reconnect();
         return;
       }
       if (!forced(current?.value.entryStartsAt)) {
@@ -1226,7 +1285,10 @@ export function Player({
           }
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (data.fatal)
+          if (data.fatal && !stopped && !userPaused && data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+              recoveredChannel.current !== channelId) {
+            void reconnect();
+          } else if (data.fatal)
             failed(
               data.details ===
                 Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR ||
@@ -1424,6 +1486,7 @@ export function Player({
       }
     }
     async function start() {
+      setOfflineChannel(null);
       setStatus("Tuning…");
       setError(false);
       setCodecError(false);
@@ -1453,7 +1516,11 @@ export function Player({
     }
     void start();
     const shutdown = () => {
-      if (stopped) return;
+      if (disposed) return;
+      disposed = true;
+      connection.abort();
+      retryConnection.current = null;
+      const wasStopped = stopped;
       stopped = true;
       clearTimeout(activityTimer);
       activityRequest?.abort();
@@ -1474,7 +1541,7 @@ export function Player({
       video.removeEventListener("play", syncPaused);
       video.removeEventListener("pause", syncPaused);
       video.removeEventListener("progress", tryStart);
-      unload();
+      if (!wasStopped) unload();
     };
     // Full navigation/reload does not run React unmount cleanup. Release the
     // old worker immediately instead of occupying a slot until its lease expires.
@@ -1490,12 +1557,16 @@ export function Player({
     };
   }, [channelId, retry, generation, currentUserId, setMuted]);
 
+  useEffect(() => {
+    if (offline) dismissFullscreen();
+  }, [offline, dismissFullscreen]);
+
   const togglePlay = () => {
     if (paused) api.current?.resume();
     else api.current?.pause();
   };
   const fullscreen = () => {
-    if (toggleFullscreen()) setMuted(false);
+    if (!offline && toggleFullscreen()) setMuted(false);
   };
   // Leaving full screen first, so the large player (or small one) is actually shown.
   const toggleLarge =
@@ -1608,10 +1679,16 @@ export function Player({
           {caption}
         </div>
       )}
-      {status && (
-        <div className="playback-message" role={error ? "alert" : "status"}>
-          {status}
-          {error && codecError && (
+      {(channelId === null || status) && (
+        <div className="playback-message" role={channelId !== null && error ? "alert" : "status"}>
+          {channelId === null ? "Select a channel to watch" : status}
+          {offline && (
+            <>
+              <button type="button" onClick={() => retryConnection.current?.()}>Retry</button>
+              <button type="button" onClick={onClose}>Close</button>
+            </>
+          )}
+          {channelId !== null && error && codecError && (
             <button type="button" onClick={() => setShowCodecHelp(true)}>
               More Info
             </button>

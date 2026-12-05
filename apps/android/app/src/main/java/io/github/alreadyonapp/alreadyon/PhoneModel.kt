@@ -9,10 +9,14 @@ import android.os.SystemClock
 import android.view.Display
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.HttpDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -27,6 +31,7 @@ import java.util.UUID
 
 // Use one tag for both the log-level guard and playback timing messages.
 internal const val PLAYBACK_LOG_TAG = "AlreadyOnPlayback"
+internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE }
 
 /** Authorized media metadata is ephemeral and never saved in Android instance state. */
 internal data class PhonePlayback(val url: String, val title: String, val startMs: Long, val revision: Long, val hlsTargetMs: Long? = null, val capturedAt: Long = SystemClock.elapsedRealtime(), val requestedAt: Long = capturedAt,
@@ -39,6 +44,7 @@ internal data class PhoneState(
     val origin: String = "", val serverName: String = "AlreadyOn", val trustedCa: String? = null, val signedIn: Boolean = false, val busy: Boolean = false,
     val error: String? = null, val trustIssue: Boolean = false, val profiles: List<ViewerProfile> = emptyList(),
     val restoringConnection: Boolean = false, val playbackReady: Boolean = false,
+    val playbackConnection: PlaybackConnection = PlaybackConnection.CONNECTED,
     val profile: ViewerProfile? = null, val channels: List<GuideChannel> = emptyList(),
     val channel: GuideChannel? = null, val playback: PhonePlayback? = null, val pendingPlayback: PhonePlayback? = null,
     val quality: Int = 0, val subtitleIndex: Int? = null, val subtitleFileId: Long? = null, val audioIndex: Int? = null, val audioFileId: Long? = null,
@@ -57,6 +63,9 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private var client: ServerClient? = null
     private var action: Job? = null
     private var viewing: Job? = null
+    private var reconnecting: Job? = null
+    // A reachable server with a failing stream gets one fresh tune until playback starts.
+    private var recoveryTune = false
     private val autoStartHeight = if (BuildConfig.IS_TV) 720 else 480
     private val autoMinimumHeight = if (BuildConfig.IS_TV) 360 else 240
     private var autoHeight = autoStartHeight
@@ -535,12 +544,15 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         update { PhoneState(origin = it.origin, serverName = it.serverName, trustedCa = it.trustedCa) }
     }
 
-    fun watch(channel: GuideChannel, restart: Boolean = false) {
+    fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false) {
         // Opening an already playing channel must not tear down its lease and buffer again.
         if (!restart && state.value.channel?.id == channel.id && state.value.playback != null) return
         val api = client ?: return
         val profile = state.value.profile ?: return
         if (state.value.mustChangePassword || state.value.settings != null) return
+        reconnecting?.cancel()
+        reconnecting = null
+        recoveryTune = recovering
         if (state.value.channel?.id != channel.id) autoHeight = autoStartHeight
         adaptiveRequest = null
         autoCapacityPressure = false
@@ -550,7 +562,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         val viewerId = UUID.randomUUID().toString()
         val previous = viewing
         previous?.cancel()
-        update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false, error = null) }
+        update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false,
+            playbackConnection = PlaybackConnection.CONNECTED, error = null) }
         viewing = viewModelScope.launch {
             previous?.join()
             var activityStarted = false
@@ -695,8 +708,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 handleFailure(e)
-                update { it.copy(playback = null, error = safeError(e)) }
+                if (!recoveryTune && state.value.channel?.id == channel.id && playbackConnectionLost(e)) {
+                    reconnectPlayback()
+                } else update { it.copy(playback = null, error = safeError(e)) }
             } finally {
                 if (activityStarted) withContext(NonCancellable) { endActivity(api, viewerId) }
             }
@@ -715,21 +731,34 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun playbackStarted(revision: Long) {
-        if (state.value.playback?.revision == revision) update { it.copy(playbackReady = true) }
+        if (state.value.playback?.revision == revision) {
+            recoveryTune = false
+            update { it.copy(playbackReady = true) }
+        }
     }
 
     // Backgrounding releases the lease but retains channel choice for a fresh live tune on return.
     fun suspendWatching() {
         viewing?.cancel()
+        reconnecting?.cancel()
+        reconnecting = null
         update { it.copy(playback = null, pendingPlayback = null) }
     }
     fun resumeWatching() {
+        if (state.value.playbackConnection == PlaybackConnection.RECONNECTING) {
+            reconnectPlayback()
+            return
+        }
+        if (state.value.playbackConnection == PlaybackConnection.OFFLINE) return
         if (viewing?.isActive != true && state.value.profile != null && state.value.settings == null) enterGuide()
     }
 
     fun stopWatching() {
         viewing?.cancel()
-        update { it.copy(channel = null, playback = null, pendingPlayback = null, paused = false) }
+        reconnecting?.cancel()
+        reconnecting = null
+        update { it.copy(channel = null, playback = null, pendingPlayback = null, paused = false,
+            playbackConnection = PlaybackConnection.CONNECTED) }
     }
 
     fun togglePause() {
@@ -744,6 +773,48 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         watch(channel, restart = true)
     }
 
+    private fun playbackConnectionLost(error: Exception): Boolean = when (error) {
+        is ServerFailure -> error.code == "playback_session_invalid" ||
+            (error.code.isEmpty() && error.status in setOf(502, 503, 504))
+        is PlaybackException -> error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            // Media requests carry playback grants, which may be invalid after a server restart.
+            generateSequence(error.cause) { it.cause }.filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                .any { it.responseCode in setOf(401, 502, 503, 504) }
+        else -> error is java.net.SocketException || error is java.net.UnknownHostException || error is java.io.EOFException ||
+            error is java.io.InterruptedIOException
+    }
+
+    fun reconnectPlayback() {
+        if (reconnecting?.isActive == true) return
+        val channel = state.value.channel ?: return
+        val api = client ?: return
+        viewing?.cancel()
+        update { it.copy(playback = null, pendingPlayback = null, playbackReady = false, paused = false,
+            playbackConnection = PlaybackConnection.RECONNECTING, error = null) }
+        reconnecting = viewModelScope.launch {
+            repeat(5) { attempt ->
+                val startedAt = SystemClock.elapsedRealtime()
+                try {
+                    if (JSONObject(api.request("/healthz", timeoutMs = 4000)).optString("status") == "ok") {
+                        reconnecting = null
+                        watch(channel, restart = true, recovering = true)
+                        return@launch
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (isServerTrustFailure(e)) {
+                        handleFailure(e)
+                        return@launch
+                    }
+                }
+                if (attempt < 4) delay((5000 - (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0))
+            }
+            update { it.copy(playbackConnection = PlaybackConnection.OFFLINE) }
+        }
+    }
+
     // Physical phone buttons control output volume; the player controls only mute.
     // Deliberate fullscreen entry starts audible playback without toggling an already audible stream.
     fun unmute() = update { it.copy(muted = false) }
@@ -754,6 +825,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         if (error != null) {
             handleFailure(error)
             if (state.value.trustIssue) return
+            if (!recoveryTune && playbackConnectionLost(error)) {
+                reconnectPlayback()
+                return
+            }
         }
         if (keepChannel) {
             viewing?.cancel()
@@ -766,7 +841,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun status(api: ServerClient, channel: Long, token: String): JSONObject =
-        JSONObject(api.request("/api/playback/status", "POST", JSONObject().put("channelId", channel).put("token", token)))
+        JSONObject(api.request("/api/playback/status", "POST", JSONObject().put("channelId", channel).put("token", token), timeoutMs = 4000))
 
     private suspend fun reportActivity(api: ServerClient, viewerId: String, channel: Long, token: String,
         profileId: Long, paused: Boolean) {

@@ -998,6 +998,53 @@ const noWorkers = async (unreleased = () => 0) => {
     );
   }
 
+  async function serverReconnect() {
+    seed();
+    const { context, page } = await instrumented();
+    try {
+      await login(page);
+      await tune(page);
+      let online = false;
+      let probes = 0;
+      let restoreOnProbe = 2;
+      await page.route("**/healthz", (route) => {
+        probes++;
+        if (probes === restoreOnProbe) online = true;
+        return online ? route.continue() : route.abort("connectionrefused");
+      });
+      await page.route("**/api/playback/status", (route) =>
+        online ? route.continue() : route.abort("connectionrefused"),
+      );
+      await page.getByText("Reconnecting to AlreadyOn…", { exact: true }).waitFor();
+      await playing(page);
+      assert(probes === 2, `Expected automatic recovery on probe two, got ${probes}`);
+
+      await page.keyboard.press("f");
+      await page.waitForFunction(() => document.fullscreenElement !== null);
+      online = false;
+      restoreOnProbe = 0;
+      probes = 0;
+      await page.getByRole("alert").filter({ hasText: "The AlreadyOn server is offline" })
+        .waitFor({ timeout: 40000 });
+      assert(probes === 5, `Expected five offline probes, got ${probes}`);
+      await page.waitForFunction(() => document.fullscreenElement === null);
+      await page.getByRole("button", { name: "Close", exact: true }).waitFor();
+
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await page.waitForFunction(() =>
+        document.querySelector(".playback-message")?.textContent === "Reconnecting to AlreadyOn…",
+      );
+      online = true;
+      await playing(page);
+      assert(probes > 5 && probes <= 7, `Manual retry did not stop when the server returned (${probes} probes)`);
+      await leave(page);
+      await noWorkers(unreleased);
+    } finally {
+      await context.close();
+    }
+    console.log("PASS: automatic live recovery, five offline probes, fullscreen exit and manual retry");
+  }
+
   // Player controls: real episode length, a pause that sticks while new segments
   // arrive, arrow keys that still drive the guide, and subtitle language choice.
   async function controls() {
@@ -4265,6 +4312,7 @@ const noWorkers = async (unreleased = () => 0) => {
       await require("./codec-help.cjs")({ browser, login, assert });
     if (!only || only.includes("cache")) await cacheAndSwitching();
     if (!only || only.includes("recovery")) await recovery();
+    if (!only || only.includes("server-reconnect")) await serverReconnect();
     if (!only || only.includes("transitions")) await transitions();
     if (!only || only.includes("short")) await shortEntries();
     if (!only || only.includes("controls")) await controls();

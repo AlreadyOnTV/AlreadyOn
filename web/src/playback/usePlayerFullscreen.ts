@@ -91,5 +91,10 @@ export function usePlayerFullscreen(
       return true;
     }
   };
-  return { viewportFullscreen, toggleFullscreen };
+  const dismissFullscreen = useCallback(() => {
+    dismissed.current = true;
+    setViewportFullscreen(false);
+    exitNative();
+  }, [exitNative]);
+  return { viewportFullscreen, toggleFullscreen, dismissFullscreen };
 }

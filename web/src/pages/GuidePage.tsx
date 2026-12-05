@@ -1073,6 +1073,16 @@ export default function GuidePage() {
                   ?.channelId ?? null
               }
               large={playerLarge}
+              onClose={() => {
+                urlWantedRef.current = null;
+                setTuned(null);
+                setLargePlayer(false);
+                setSearchParams((previous) => {
+                  const next = new URLSearchParams(previous);
+                  next.delete("channel");
+                  return next;
+                }, { replace: true });
+              }}
               onToggleLarge={
                 mobilePlayer || touch
                   ? undefined

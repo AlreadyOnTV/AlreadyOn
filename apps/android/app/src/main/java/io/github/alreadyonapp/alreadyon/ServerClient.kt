@@ -62,7 +62,8 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
     fun clearSession() = cookies.clear()
     fun hasSession() = cookies.hasSession()
 
-    suspend fun request(path: String, method: String = "GET", body: JSONObject? = null, upload: ByteArray? = null): String =
+    suspend fun request(path: String, method: String = "GET", body: JSONObject? = null, upload: ByteArray? = null,
+        timeoutMs: Long? = null): String =
         withContext(Dispatchers.IO) {
             require((path.startsWith("/api/") && !path.startsWith("//")) || path == "/healthz")
             val url = base.resolve(path) ?: throw IOException("Invalid server route.")
@@ -74,6 +75,7 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
             val call = http.newCall(Request.Builder().url(url).method(method, payload)
                 .header("Origin", origin).header("Accept", "application/json")
                 .header("User-Agent", "AlreadyOn-Android/${if (BuildConfig.IS_TV) "TV" else "Mobile"}").build())
+            timeoutMs?.let { call.timeout().timeout(it, TimeUnit.MILLISECONDS) }
             val response = suspendCancellableCoroutine<Response> { continuation ->
                 continuation.invokeOnCancellation { call.cancel() }
                 call.enqueue(object : Callback {
