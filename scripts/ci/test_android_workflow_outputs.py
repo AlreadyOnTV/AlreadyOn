@@ -1,6 +1,7 @@
 """Verify the manual dev/main Nightly and main-only Stable workflow contract."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -68,6 +69,17 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertTrue(build['with']['pull'])
         self.assertEqual(build['with']['no-cache'], "${{ github.event_name == 'schedule' }}")
         self.assertNotIn('secrets.', str(warmer))
+
+    def test_cache_warmer_resolves_every_pr_gradle_task(self):
+        def gradle_tasks(steps):
+            runs = [step.get('run', '') for step in steps if 'gradlew' in step.get('run', '')]
+            return {task for run in runs for task in re.findall(r'(?<!\S)(:\w+:\w+|securityInventory)(?!\S)', run)}
+
+        pr = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())['jobs']
+        warmer = yaml.safe_load((ROOT / '.github/workflows/validation_cache.yml').read_text())['jobs']
+        needed = gradle_tasks(pr['android']['steps']) | gradle_tasks(pr['android_candidate']['steps'])
+        self.assertIn(':app:testDebugUnitTest', needed)
+        self.assertLessEqual(needed, gradle_tasks(warmer['android']['steps']))
 
     def test_source_action_mounts_go_caches_only_when_requested(self):
         action = yaml.safe_load((ROOT / '.github/actions/test-source/action.yml').read_text())

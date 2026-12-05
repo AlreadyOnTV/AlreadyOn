@@ -59,8 +59,11 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
-      - name: Warm unsigned release dependencies
+      # PR Android jobs restore this cache read-only; warming their exact tasks keeps test and lint
+      # dependencies off rate-limited Maven Central.
+      - name: Warm unsigned release, unit-test and lint dependencies
         run: |
           python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon --build-cache :app:assembleRelease :tv:assembleRelease
+          python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon :app:testDebugUnitTest :tv:testDebugUnitTest :app:lintRelease :tv:lintRelease
           python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon -I "$GITHUB_WORKSPACE/scripts/security/android-inventory.gradle" \
             -PsecurityInventoryDirectory="$RUNNER_TEMP/android-runtime" securityInventory
