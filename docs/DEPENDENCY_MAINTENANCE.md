@@ -4,7 +4,7 @@ Dependabot groups weekly Go, npm, Android/Gradle and GitHub Actions updates ever
 
 Install the private routing GitHub App only on this repository with pull-request write and mandatory metadata read permissions. Configure repository variable `DEPENDABOT_ROUTER_APP_ID` and Actions secret `DEPENDABOT_ROUTER_PRIVATE_KEY`; never copy the key into Dependabot secrets or PR jobs. The router uses a short-lived repository-scoped token and fresh metadata to change eligible bases. It never checks out PR code or consumes workflow artifacts; existing PR gates perform merges. Routing activates after the workflow reaches `main`; missing credentials fail.
 
-Dependency pin/lock changes need no prose unless they change a public contract; action pins may retain inline version comments; other source changes retain documentation requirements. Android PR tasks retry repository HTTP 429 throttling up to three attempts with 20- and 40-second delays; other failures stop immediately.
+Dependency pin/lock changes need no prose unless they change a public contract; action pins may retain inline version comments; other source changes retain documentation requirements. CI Gradle builds use [`retry-android.py`](../scripts/ci/retry-android.py): five attempts, doubling 30-second backoff on HTTP 429/5xx, plugin causes via `--dry-run --info`; other failures stop.
 
 For npm tooling advisories, use reviewed package-scoped overrides when parent ranges require a vulnerable major. Regenerate the lock through npm, verify the installed override versions, run `npm audit`, and build the CI base; do not hand-edit nested lock entries.
 

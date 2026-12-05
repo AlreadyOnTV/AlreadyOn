@@ -2,7 +2,7 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-AlreadyOn maintains one server for three targets, intended to share a commit, version and release cycle. Docker and Linux packages are published; Windows is in local validation and must pass [Windows release gates](WINDOWS_RELEASES.md) before publication.
+AlreadyOn maintains one server for three targets, intended to share a commit, version and release cycle. Docker and Linux packages are published in Nightly and Stable releases. Windows installers are published in Nightly releases from 26.12.04 and must pass [Windows release gates](WINDOWS_RELEASES.md) in every release.
 
 | Target | Artifact | Packaging source | Guide |
 | --- | --- | --- | --- |

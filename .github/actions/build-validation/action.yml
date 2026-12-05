@@ -62,12 +62,12 @@ runs:
     - name: Build minified unsigned phone and TV release APKs
       if: inputs.image-only != 'true'
       shell: bash
-      run: apps/android/gradlew -p apps/android --no-daemon :app:assembleRelease :tv:assembleRelease
+      run: python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon :app:assembleRelease :tv:assembleRelease
     - name: Export release-runtime dependency locks
       if: inputs.image-only != 'true'
       shell: bash
       run: |
-        apps/android/gradlew -p apps/android --no-daemon -I "$GITHUB_WORKSPACE/scripts/security/android-inventory.gradle" \
+        python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon -I "$GITHUB_WORKSPACE/scripts/security/android-inventory.gradle" \
           -PsecurityInventoryDirectory="$RUNNER_TEMP/android-runtime" securityInventory
     - name: Package exact image and runtime dependencies
       shell: bash

@@ -61,6 +61,6 @@ jobs:
           packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
       - name: Warm unsigned release dependencies
         run: |
-          apps/android/gradlew -p apps/android --no-daemon --build-cache :app:assembleRelease :tv:assembleRelease
-          apps/android/gradlew -p apps/android --no-daemon -I "$GITHUB_WORKSPACE/scripts/security/android-inventory.gradle" \
+          python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon --build-cache :app:assembleRelease :tv:assembleRelease
+          python3 scripts/ci/retry-android.py apps/android/gradlew -p apps/android --no-daemon -I "$GITHUB_WORKSPACE/scripts/security/android-inventory.gradle" \
             -PsecurityInventoryDirectory="$RUNNER_TEMP/android-runtime" securityInventory
