@@ -10,7 +10,18 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_windows_sources_are_linked_from_the_actual_artifact_name(self):
         body = release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
                             windows_source='ffmpeg-9.1-recipe-source.tar.xz')
-        self.assertIn('/26.12.04-nightly/ffmpeg-9.1-recipe-source.tar.xz', body)
+        downloads, source_note = body.split('\n\n', 2)[1:]
+        url = 'https://github.com/owner/repo/releases/download/26.12.04-nightly'
+        self.assertEqual(downloads.splitlines(), [
+            f'- [Windows Installer]({url}/AlreadyOn-26.12.04-nightly-windows-x64.exe) '
+            '(unsigned; Windows may warn about an unknown publisher)',
+            f'- [Linux .deb Installer]({url}/alreadyon_26.12.04-nightly_amd64.deb)',
+            f'- [Linux .rpm Installer]({url}/alreadyon-26.12.04-nightly.x86_64.rpm)',
+            f'- [Android Phone APK]({url}/alreadyon-android.apk)',
+            f'- [Android TV APK]({url}/alreadyon-tv.apk)',
+        ])
+        self.assertTrue(source_note.startswith('The Windows installer includes FFmpeg and FFprobe.'))
+        self.assertIn(f'/26.12.04-nightly/ffmpeg-9.1-recipe-source.tar.xz) are available as an optional download.', source_note)
         with self.assertRaisesRegex(ValueError, "corresponding-source"):
             release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
                          windows_source='../unverified.tar.xz')
