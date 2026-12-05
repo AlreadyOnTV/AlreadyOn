@@ -241,41 +241,29 @@ module.exports = async ({ browser, login, assert }) => {
       }
     }
     await page.unroute("**/api/channels/*/tune");
-    for (const code of [3, 4, 2]) {
+    const waitForPlayback = () =>
+      page.waitForFunction(() => {
+        const video = document.querySelector("video");
+        return video?.currentTime > 1 && !video.paused && video.readyState >= 2;
+      });
+    const mediaError = (code) =>
+      page.evaluate((code) => {
+        const video = document.querySelector("video");
+        Object.defineProperty(video, "error", {
+          configurable: true,
+          value: { code },
+        });
+        video.dispatchEvent(new Event("error"));
+        delete video.error;
+      }, code);
+
+    for (const code of [3, 4]) {
       await retry();
-      await page.waitForFunction(
-        () => {
-          const video = document.querySelector("video");
-          return (
-            video?.currentTime > 1 && !video.paused && video.readyState >= 2
-          );
-        },
-        null,
-        { timeout: 30000 },
-      );
+      await waitForPlayback();
       // Exercise both the automatic fallback and its final diagnostic.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        await page.evaluate((code) => {
-          const video = document.querySelector("video");
-          Object.defineProperty(video, "error", {
-            configurable: true,
-            value: { code },
-          });
-          video.dispatchEvent(new Event("error"));
-          delete video.error;
-        }, code);
-        if (attempt === 0)
-          await page.waitForFunction(
-            () => {
-              const video = document.querySelector("video");
-              return (
-                video?.currentTime > 1 && !video.paused && video.readyState >= 2
-              );
-            },
-            null,
-            { timeout: 30000 },
-          );
-      }
+      await mediaError(code);
+      await waitForPlayback();
+      await mediaError(code);
       await page.getByRole("alert").waitFor();
       assert(
         (await help.count()) === (code === 4 ? 1 : 0),
@@ -288,8 +276,22 @@ module.exports = async ({ browser, login, assert }) => {
         "Final errors must not offer conversion retries",
       );
     }
+    await retry();
+    await waitForPlayback();
+    const health = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/healthz",
+    );
+    const retune = page.waitForResponse((response) =>
+      /\/api\/channels\/[^/]+\/tune$/.test(new URL(response.url()).pathname),
+    );
+    await mediaError(2);
+    assert((await health).ok(), "Media network errors must probe server health");
+    assert((await retune).ok(), "Media network recovery must retune the channel");
+    await waitForPlayback();
+    assert((await help.count()) === 0, "Media network recovery must not show codec advice");
+
     console.log(
-      "PASS: codec message and More Info, no conversion retry, ordered OS instructions, <=100-word introduction, focus/Escape/Close, server/network/budget/missing/capacity separation and sign-in retention, decode/format/network media errors",
+      "PASS: codec message and More Info, no conversion retry, ordered OS instructions, <=100-word introduction, focus/Escape/Close, server/network/budget/missing/capacity separation and sign-in retention, decode/format diagnostics and network media recovery",
     );
   } finally {
     await context.close();
