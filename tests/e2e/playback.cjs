@@ -4181,10 +4181,9 @@ const noWorkers = async (unreleased = () => 0) => {
       "Activity includes video and audio reasons",
     );
     const sessionCard = dashboard.locator(".activity-session").first();
-    assert(await sessionCard.locator("dt").last().textContent() === "Last Quality Change", "Session quality reason is the last field");
     assert(
       (await sessionCard.locator("dt").allTextContents()).join("|") ===
-        "User|Profile|App Version|Client Device|Playback Time|Client IP|Bandwidth|Transcoding",
+        "User|Profile|App Version|Client Device|Playback Time|Client IP|Bandwidth|Transcoding|Last Quality Change",
       "Activity metadata follows the identity and playback row order",
     );
     assert(
