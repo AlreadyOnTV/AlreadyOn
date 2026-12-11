@@ -11,6 +11,38 @@ concurrency:
   group: validation-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' && github.event.changes.base.ref == null && 'metadata' || 'candidate' }}
   cancel-in-progress: true
 jobs:
+  release_notes:
+    name: Validate PR release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      body_hash: ${{ steps.notes.outputs.body_hash }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate the current PR body
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          # The trusted router authors Dependabot's section after CodeQL.
+          deadline=$((SECONDS + 480))
+          body="$RUNNER_TEMP/pr-release-notes"
+          while true; do
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' > "$body"
+            if [[ "$PR_AUTHOR" != 'dependabot[bot]' ]] || grep -qx '## Release Notes' "$body" || (( SECONDS >= deadline )); then
+              break
+            fi
+            sleep 10
+          done
+          python3 scripts/ci/release_notes.py "$PR_NUMBER" < "$body"
+          printf 'body_hash=%s\n' "$(sha256sum < "$body" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
   build_candidate:
     if: github.event.action != 'edited' || github.event.changes.base.ref != null
     name: Build unpublished release candidate
@@ -250,6 +282,7 @@ jobs:
     if: github.event_name == 'pull_request'
       && !github.event.pull_request.draft
       && (github.event.pull_request.user.login != 'dependabot[bot]' || github.event.pull_request.base.ref == 'dev')
+      && needs.release_notes.result == 'success'
       && needs.build_candidate.result == 'success'
       && needs.quality.result == 'success'
       && needs.android.result == 'success'
@@ -261,6 +294,7 @@ jobs:
       && needs.dependency_review.result == 'success'
     needs:
       [
+        release_notes,
         build_candidate,
         quality,
         android,
@@ -308,7 +342,15 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: gh pr merge "$PR_NUMBER" --repo "$REPOSITORY" --squash --match-head-commit "$HEAD_SHA"
+          VALIDATED_BODY: ${{ needs.release_notes.outputs.body_hash }}
+        run: |
+          set -o pipefail
+          current_body=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""' | sha256sum | cut -d' ' -f1)
+          if [[ "$current_body" != "$VALIDATED_BODY" ]]; then
+            echo "::error::PR body changed after release-note validation. Rerun all PR checks."
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$REPOSITORY" --squash --match-head-commit "$HEAD_SHA"
       # GITHUB_TOKEN merges suppress pull_request events; dispatch explicitly.
       - name: Publish Nightly after merging dev into main
         if: github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository

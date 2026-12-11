@@ -3,40 +3,78 @@ import re
 import json
 import subprocess
 
-SECTIONS = ('New Features', 'Bugfixes', 'Other Changes', 'Known Issues')
+CHANGES = '## Changes'
+KNOWN = '# Known Issues'
+NOTE_HEADING = '## Release Notes'
+PREFIXES = {'New Features': '[Feature] ', 'Bugfixes': '[Bugfix] ', 'Other Changes': '', 'Changes': '', 'Known Issues': ''}
 ALIASES = {'Features': 'New Features', 'Improvements': 'New Features', 'Bug fixes': 'Bugfixes'}
 EMPTY = {'New Features': 'No new features in this release.',
          'Bugfixes': 'No bugfixes in this release.',
          'Other Changes': 'No other changes in this release.',
+         'Changes': 'No changes in this release.',
          'Known Issues': 'No known issues are currently listed for this release.'}
 START = '<!-- end-user-changelog:start -->'
 END = '<!-- end-user-changelog:end -->'
-ANDROID_RELEASE_MARKER = '<!-- android-release -->'
+
+
+def render_changes(changes, known):
+    return (CHANGES + '\n\n' + '\n'.join(changes or ['- ' + EMPTY['Changes']]) +
+            '\n\n' + KNOWN + '\n\n' + '\n'.join(known or ['- ' + EMPTY['Known Issues']]))
 
 
 def render_fragments(fragments):
-    """Accept historical fragment headings while always emitting the public schema."""
-    groups = {section: [] for section in SECTIONS}
+    """Normalize published legacy snapshots using only their explicit headings."""
+    changes, known = [], []
     for fragment in fragments:
         section = None
         for line in fragment.splitlines():
-            heading = re.fullmatch(r'#{1,2} (.+)', line)
-            if not line.strip() or line.strip() == ANDROID_RELEASE_MARKER:
+            if not line.strip() or line.strip() == '<!-- android-release -->':
                 continue
+            heading = re.fullmatch(r'#{1,2} (.+)', line)
             if heading:
                 section = ALIASES.get(heading[1], heading[1])
-                if section not in groups:
+                if section not in PREFIXES:
                     raise ValueError('Release notes require supported headings')
-            elif section and line in {EMPTY[section], '- ' + EMPTY[section]}:
                 continue
-            elif line.startswith('- ') and section:
-                if line not in groups[section]:
-                    groups[section].append(line)
-            else:
+            if section and line in {EMPTY[section], '- ' + EMPTY[section]}:
+                continue
+            if not section or not re.fullmatch(r'- \S.*', line):
                 raise ValueError('Release notes require supported headings and single-line bullet entries')
-    return '\n\n'.join('# ' + section + '\n\n' +
-                         ('\n'.join(entries) if entries else '- ' + EMPTY[section])
-                         for section, entries in groups.items())
+            if section == 'Known Issues':
+                known.append(line)
+            else:
+                changes.append('- ' + PREFIXES[section] + line[2:])
+    return render_changes(changes, known)
+
+
+def pr_notes(body, number):
+    """Read one top-level, unfenced section of single-line Markdown bullets."""
+    section_count = 0
+    bullets = []
+    in_notes = False
+    fence = None
+    for line in (body or '').splitlines():
+        match = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', line)
+        if fence:
+            if match and match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
+                fence = None
+            continue
+        if match and not in_notes:
+            fence = match[1]
+            continue
+        if re.match(r'^#{1,2} +', line):
+            in_notes = line.rstrip() == NOTE_HEADING
+            section_count += in_notes
+            continue
+        if not in_notes or not line.strip():
+            continue
+        bullet = re.fullmatch(r'- (\S.*)', line)
+        if not bullet or bullet[1].strip() in {'[Feature]', '[Bugfix]'} or START in line or END in line:
+            raise ValueError(f'PR #{number}: {NOTE_HEADING} requires nonempty, single-line "- " bullets')
+        bullets.append(line)
+    if section_count != 1 or not bullets:
+        raise ValueError(f'PR #{number}: add exactly one {NOTE_HEADING} section with at least one bullet')
+    return bullets
 
 
 def promotion_changes(body, changes=None):
@@ -44,9 +82,9 @@ def promotion_changes(body, changes=None):
     notes = render_fragments([published_changelog(body)])
     if changes is None:
         return notes
-    known = notes.split('# Known Issues\n\n', 1)[1]
-    changes = render_fragments([changes]).split('# Known Issues\n\n', 1)[0]
-    return render_fragments([changes + '# Known Issues\n\n' + known])
+    known = notes.split('\n\n' + KNOWN, 1)[1]
+    changes = render_fragments([changes]).split('\n\n' + KNOWN, 1)[0]
+    return changes + '\n\n' + KNOWN + known
 
 
 def github_json(*args):
@@ -81,15 +119,6 @@ def issue_line(issue):
     return f"- [{title}]({issue['html_url']})"
 
 
-def summary_line(title, url):
-    """Turn commit/PR subjects into plain one-line summaries without CI directives."""
-    title = re.sub(r'\s*\[skip ci\]', '', ' '.join(title.split()), flags=re.IGNORECASE)
-    title = re.sub(r'^(?:feat|fix|chore|ci|docs|style|refactor|test|build|perf|security)(?:\([^)]*\))?!?:\s*',
-                   '', title, flags=re.IGNORECASE)
-    title = title[:1].upper() + title[1:]
-    return f'- [{title}]({url})'
-
-
 def priority(issue):
     names = labels(issue)
     for rank, aliases in enumerate([{'p0', 'priority:critical', 'critical'},
@@ -111,77 +140,26 @@ def source_commits(sha, baseline_tag):
 def generated_changes(repo, sha, baseline_tag):
     commits = source_commits(sha, baseline_tag)
     commit_set = set(commits)
-    prs = {}
-    associated = {}
+    prs = set()
     for commit in commits:
-        associated[commit] = set()
         for pr in github_pages(f'repos/{repo}/commits/{commit}/pulls?per_page=100'):
             if pr.get('merged_at') and pr.get('merge_commit_sha') in commit_set:
-                prs[pr['number']] = pr
-                associated[commit].add(pr['number'])
-    groups = {section: [] for section in SECTIONS}
+                prs.add(pr['number'])
+    changes, known = [], []
     fixed = set()
-    emitted = set()
     for number in sorted(prs):
         pr = github_json('pr', 'view', str(number), '--repo', repo,
-                         '--json', 'number,title,url,labels,closingIssuesReferences')
-        # Explicit exclusions remain honored; maintenance belongs in Other Changes.
-        if 'release:skip' in labels(pr):
-            continue
-        if labels(pr) & {'dependencies', 'documentation', 'chore', 'ci'}:
-            groups['Other Changes'].append(summary_line(pr['title'], pr['url']))
-            continue
-        linked_features = False
-        linked_bug = False
-        for ref in pr.get('closingIssuesReferences', []):
-            # Cross-repository issues cannot be fetched using a local issue number.
-            url = ref['url']
-            if not re.fullmatch(r'https://github\.com/' + re.escape(repo) + r'/issues/\d+', url):
-                continue
-            issue = github_json('api', f"repos/{repo}/issues/{ref['number']}")
-            section = kind(issue)
-            if section == 'Bugfixes':
-                fixed.add(issue['number'])
-                linked_bug = True
-            if section == 'New Features':
-                linked_features = True
-            if section and issue['number'] not in emitted:
-                groups[section].append(issue_line(issue))
-                emitted.add(issue['number'])
-        section = kind(pr)
-        if section == 'Bugfixes' and not linked_bug:
-            raise ValueError(f'Bugfix PR #{number} must link a closing bug issue for release notes')
-        if section == 'New Features' and not linked_features:
-            groups[section].append(summary_line(pr['title'], pr['url']))
-        if not section and not linked_features and not linked_bug:
-            groups['Other Changes'].append(summary_line(pr['title'], pr['url']))
-    for commit in commits:
-        if associated[commit]:
-            continue
-        # Integration merges duplicate their underlying commits; summarize direct work once.
-        parents, subject = subprocess.check_output(
-            ['git', 'show', '--no-patch', '--format=%P%x00%s', commit], text=True).strip().split('\0', 1)
-        if len(parents.split()) > 1:
-            continue
-        groups['Other Changes'].append(summary_line(subject, f'https://github.com/{repo}/commit/{commit}'))
-    if not any(groups[section] for section in SECTIONS if section != 'Known Issues'):
-        if not commits:
-            comparison = (f' since [{baseline_tag}](https://github.com/{repo}/releases/tag/{baseline_tag})'
-                          if baseline_tag else '')
-            groups['Other Changes'].append(f'- No source changes{comparison}.')
-        else:
-            groups['Other Changes'].append(
-                f'- [Review source changes](https://github.com/{repo}/compare/{baseline_tag}...{sha}).'
-                if baseline_tag else f'- [Initial source snapshot](https://github.com/{repo}/tree/{sha}).')
+                         '--json', 'body,closingIssuesReferences')
+        changes.extend(pr_notes(pr.get('body'), number))
+        fixed.update(ref['url'] for ref in pr.get('closingIssuesReferences', []))
     issues = github_pages(f'repos/{repo}/issues?state=open&per_page=100')
     for issue in sorted(issues, key=priority):
-        if 'pull_request' in issue or kind(issue) != 'Bugfixes' or issue['number'] in fixed:
+        if 'pull_request' in issue or kind(issue) != 'Bugfixes' or issue['html_url'] in fixed:
             continue
         if labels(issue) & {'duplicate', 'invalid', 'wontfix', 'release:skip'}:
             continue
-        groups['Known Issues'].append(issue_line(issue))
-    return render_fragments(['# ' + section + '\n\n' + '\n'.join(lines)
-                             for section, lines in groups.items()])
+        known.append(issue_line(issue))
+    return render_changes(changes, known)
 
 
 def candidate_changes(repo, entries, tag, sha, baseline_tag, *, allow_source_replacement=False):
@@ -215,21 +193,16 @@ def replace_changelog(body, changes):
     published_changelog(body)
     prefix, rest = body.split(START, 1)
     _, suffix = rest.split(END, 1)
-    # Older manually reviewed descriptions placed this now-stale claim above the snapshot.
-    prefix = re.sub(r'This Nightly contains no user-facing changes since [^\n]+\.\n\n', '', prefix)
     return prefix + START + '\n' + render_fragments([changes]) + '\n' + END + suffix
 
 
 def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_baseline=None, windows_source=None):
     """Link this release’s installers and sources and preserve rerun/promotion identity."""
     changes = render_fragments([changes])
-    section = None
-    for line in changes.splitlines():
-        if line.startswith('# '):
-            section = line[2:]
-        elif line.startswith('- ') and section in {'Bugfixes', 'Known Issues'} and line != '- ' + EMPTY[section]:
-            if not re.fullmatch(r'- \[.+\]\(https://github\.com/[^/]+/[^/]+/issues/\d+\)(?:: .+)?', line):
-                raise ValueError(f'{section} entries must link a GitHub issue using its title')
+    for line in changes.split('\n\n' + KNOWN + '\n\n', 1)[1].splitlines():
+        if line != '- ' + EMPTY['Known Issues'] and not re.fullmatch(
+                r'- \[.+\]\(https://github\.com/[^/]+/[^/]+/issues/\d+\)(?:: .+)?', line):
+            raise ValueError('Known Issues entries must link a GitHub issue using its title')
     # Legacy readers rely on these labels. Keep them invisible without moving or
     # replacing signed assets, and continue to verify asset provenance separately.
     metadata = f'Source commit: `{sha}`\nAndroid versionCode: `{code}`'
@@ -255,3 +228,13 @@ def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_ba
     # Keep downloads outside changelog markers so promotions generate links to
     # their own tag rather than inheriting a candidate’s asset URLs.
     return downloads + START + '\n' + changes + '\n' + END + '\n\n<!--\n' + metadata + '\n-->\n'
+
+
+
+if __name__ == '__main__':
+    import sys
+
+    try:
+        pr_notes(sys.stdin.read(), int(sys.argv[1]))
+    except ValueError as error:
+        sys.exit(str(error))

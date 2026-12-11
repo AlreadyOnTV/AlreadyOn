@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 import subprocess
 
-from release_notes import candidate_changes, generated_changes, source_commits, published_changelog, release_body, render_fragments, promotion_changes, replace_changelog, summary_line
+from release_notes import candidate_changes, generated_changes, source_commits, published_changelog, release_body, render_fragments, promotion_changes, replace_changelog, pr_notes
 
 
 class ReleaseNotesTests(unittest.TestCase):
@@ -26,19 +26,24 @@ class ReleaseNotesTests(unittest.TestCase):
             release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
                          windows_source='../unverified.tar.xz')
 
-    def test_change_summary_is_one_plain_line(self):
-        result = summary_line('fix(ci): restore\n  release planning [skip ci]', 'https://example.com/source')
-        self.assertEqual(result, '- [Restore release planning](https://example.com/source)')
-
-    def test_categories_and_duplicate_entries(self):
+    def test_legacy_conversion_preserves_wording_and_explicit_categories(self):
         result = render_fragments(['## Features\n\n- Discover servers.\n',
                                    '## Bug fixes\n\n- Keep mute settings.\n',
-                                   '## Features\n\n- Discover servers.\n'])
-        self.assertEqual(result.count('- Discover servers.'), 1)
-        self.assertIn('# Bugfixes', result)
-        self.assertNotIn('## Improvements', result)
-        with self.assertRaises(ValueError):
-            render_fragments(['## Internals\n\n- A commit subject.'])
+                                   '# Other Changes\n\n- Updated dependencies.'])
+        self.assertEqual(result.split('\n\n', 2)[:2],
+                         ['## Changes', '- [Feature] Discover servers.\n- [Bugfix] Keep mute settings.\n- Updated dependencies.'])
+        self.assertEqual(render_fragments([result]), result)
+
+    def test_pr_notes_rejects_missing_empty_duplicate_and_malformed_sections(self):
+        for body in ('', '## Release Notes\n- ', '## Release Notes\n- [Feature]',
+                     '## Release Notes\n* No.', '## Release Notes\n- Valid.\n  wrapped',
+                     '## Release Notes\n- One.\n## Release Notes\n- Two.',
+                     '```md\n## Release Notes\n- Example.\n```'):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, 'PR #42'):
+                pr_notes(body, 42)
+        self.assertEqual(pr_notes('## Release Notes\r\n\r\n- [Bugfix] Fix.\r\n'
+                                  '- General.\r\n## Validation\r\n- Skipped.', 42),
+                         ['- [Bugfix] Fix.', '- General.'])
 
     def test_stable_preserves_tested_notes(self):
         changes = '## Features\n\n- Watch on TV.'
@@ -59,7 +64,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertNotIn('/26.10.09-rc3/', stable)
         self.assertNotIn('Download Now', published_changelog(stable))
         self.assertEqual([line for line in stable.splitlines() if line.startswith('# ')],
-                         ['# Download Now', '# New Features', '# Bugfixes', '# Other Changes', '# Known Issues'])
+                         ['# Download Now', '# Known Issues'])
         self.assertIn('<!--\nSource commit:', stable)
         self.assertIn('Source commit: `' + 'a' * 40 + '`', stable)
         with self.assertRaises(ValueError):
@@ -76,20 +81,12 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn('Tested issue', result)
         self.assertNotIn('Newer issue', result)
 
-    def test_direct_commits_are_summarized_without_integration_merge_noise(self):
-        with patch('release_notes.source_commits', return_value=['direct', 'merge']), \
-                patch('release_notes.github_pages', side_effect=[[], [], []]), \
-                patch('release_notes.subprocess.check_output', side_effect=[
-                    'parent\0Preserve playback sessions\n', 'left right\0Merge dev\n']):
-            result = generated_changes('owner/repo', 'sha', 'baseline')
-        self.assertIn('[Preserve playback sessions](https://github.com/owner/repo/commit/direct)', result)
-        self.assertNotIn('Merge dev', result)
-
-    def test_source_identical_release_has_an_explicit_bullet(self):
-        with patch('release_notes.source_commits', return_value=[]), \
-                patch('release_notes.github_pages', return_value=[]):
-            result = generated_changes('owner/repo', 'sha', 'baseline')
-        self.assertIn('- No source changes since [baseline]', result)
+    def test_direct_commits_and_unchanged_sources_do_not_invent_notes(self):
+        for commits in ([], ['direct', 'merge']):
+            with patch('release_notes.source_commits', return_value=commits), \
+                    patch('release_notes.github_pages', return_value=[]):
+                result = generated_changes('owner/repo', 'sha', 'baseline')
+            self.assertIn('- No changes in this release.', result)
 
     def test_backfill_preserves_downloads_and_provenance(self):
         body = release_body('owner/repo', '26.11.15-stable', 'a' * 40, 123,
@@ -107,28 +104,14 @@ class ReleaseNotesTests(unittest.TestCase):
                             changelog_baseline='26.10.09-rc3')
         self.assertIn('Changelog baseline: `26.10.09-rc3`', body)
 
-    def test_three_sections_and_empty_placeholders(self):
+    def test_empty_sections_and_known_issue_links(self):
         result = render_fragments([])
-        self.assertEqual([line for line in result.splitlines() if line.startswith('# ')],
-                         ['# New Features', '# Bugfixes', '# Other Changes', '# Known Issues'])
-        self.assertIn('No new features in this release.', result)
-        self.assertIn('No bugfixes in this release.', result)
-        self.assertEqual(render_fragments([result]), result)
-
-    def test_bug_and_known_issue_links_are_required(self):
-        for section in ['Bugfixes', 'Known Issues']:
-            with self.assertRaisesRegex(ValueError, 'GitHub issue'):
-                release_body('owner/repo', '26.10.18-alpha2', 'a' * 40, 123,
-                             f'# {section}\n\n- An untracked fix.')
-        release_body('owner/repo', '26.10.18-alpha2', 'a' * 40, 123,
-                     '# Bugfixes\n\n- [Issue title](https://github.com/owner/repo/issues/1)')
-        described = release_body(
-            'owner/repo', '26.10.18-alpha2', 'a' * 40, 123,
-            '# Bugfixes\n\n- [[Bug][TV] Fix guide focus](https://github.com/owner/repo/issues/62): Restore focus after returning to the guide.')
-        self.assertIn(
-            '- [[Bug][TV] Fix guide focus](https://github.com/owner/repo/issues/62): Restore focus after returning to the guide.',
-            described,
-        )
+        self.assertEqual([line for line in result.splitlines() if line.startswith('#')],
+                         ['## Changes', '# Known Issues'])
+        self.assertIn('No changes in this release.', result)
+        with self.assertRaisesRegex(ValueError, 'GitHub issue'):
+            release_body('owner/repo', '26.10.18-nightly', 'a' * 40, 123,
+                         '# Known Issues\n\n- An untracked issue.')
 
     def test_identical_artifact_promotion_preserves_tested_notes(self):
         body = release_body('owner/repo', '26.10.18-alpha2', 'a' * 40, 123,
@@ -142,56 +125,38 @@ class ReleaseNotesTests(unittest.TestCase):
         return {'number': number, 'title': title, 'html_url': f'https://github.com/owner/repo/issues/{number}',
                 'labels': [{'name': label}], 'created_at': '2026-10-01T00:00:00Z'}
 
-    def test_generated_notes_scope_deduplicate_and_prioritize_issues(self):
+    def test_generated_notes_preserve_order_scope_and_wording(self):
         bug = self.issue(2, title='[Bug] Fix guide')
         remaining = self.issue(3)
         high = {**self.issue(4), 'labels': [{'name': 'bug'}, {'name': 'priority:high'}]}
-        excluded = {**self.issue(5), 'labels': [{'name': 'bug'}, {'name': 'duplicate'}]}
-        pr = {'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}
-        pages = [[pr, {**pr, 'number': 11, 'merge_commit_sha': 'future'}], [pr],
-                 [bug, remaining, high, excluded, self.issue(6, 'enhancement'), self.issue(7, 'bug', 'Feature Request: A new option')]]
-        detail = {'number': 10, 'title': 'Fix guide', 'labels': [], 'url': 'https://github.com/owner/repo/pull/10',
-                  'closingIssuesReferences': [{'number': 2, 'url': bug['html_url']}]}
+        first = {'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}
+        second = {'number': 11, 'merged_at': 'date', 'merge_commit_sha': 'b'}
+        pages = [[second, first, {**first, 'number': 12, 'merge_commit_sha': 'future'}],
+                 [first, second], [bug, remaining, high, self.issue(6, 'enhancement')]]
+        details = [{'body': '## Release Notes\n- [Bugfix] Keep guide focus.\n- [Feature] Add captions.',
+                    'closingIssuesReferences': [{'url': bug['html_url']}]},
+                   {'body': '## Release Notes\n- Updated dependencies.'}]
         with patch('release_notes.source_commits', return_value=['a', 'b']), \
              patch('release_notes.github_pages', side_effect=pages), \
-             patch('release_notes.github_json', side_effect=[detail, bug]), \
-             patch('release_notes.subprocess.check_output', return_value='2026-10-15T00:00:00+00:00'):
+             patch('release_notes.github_json', side_effect=details) as detail:
             notes = generated_changes('owner/repo', 'sha', 'baseline')
-        self.assertEqual(notes.count('[Bug] Fix guide'), 1)
-        self.assertIn('/issues/3', notes)
+        self.assertEqual([call.args[2] for call in detail.call_args_list], ['10', '11'])
+        self.assertEqual(notes.split('\n\n')[1],
+                         '- [Bugfix] Keep guide focus.\n- [Feature] Add captions.\n- Updated dependencies.')
         self.assertLess(notes.index('/issues/4'), notes.index('/issues/3'))
-        self.assertNotIn('/issues/5', notes)
+        self.assertNotIn('/issues/2', notes)
         self.assertNotIn('/issues/6', notes)
-        self.assertNotIn('/issues/7', notes)
-        self.assertNotIn('Fix guide', notes.split('# Known Issues')[1])
 
-    def test_features_and_internal_prs(self):
-        detail = {'title': 'Add captions', 'url': 'https://github.com/owner/repo/pull/10',
-                  'labels': [{'name': 'enhancement'}], 'closingIssuesReferences': []}
-        for label, expected in [('enhancement', True), ('documentation', True), ('dependencies', True), ('release:skip', False)]:
-            with patch('release_notes.source_commits', return_value=['a']), \
-                 patch('release_notes.github_pages', side_effect=[[{'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}], []]), \
-                 patch('release_notes.github_json', return_value={**detail, 'labels': [{'name': label}]}), \
-                 patch('release_notes.subprocess.check_output', return_value='2026-10-15T00:00:00+00:00'):
-                self.assertEqual('Add captions' in generated_changes('owner/repo', 'sha', None), expected)
-
-    def test_internal_fix_uses_change_summary_without_requiring_a_product_bug(self):
-        detail = {'title': 'fix(ci): grant date tag write permission',
-                  'url': 'https://github.com/owner/repo/pull/10',
-                  'labels': [{'name': 'ci'}], 'closingIssuesReferences': []}
+    def test_missing_pr_notes_and_api_errors_fail_closed(self):
+        pr = {'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}
         with patch('release_notes.source_commits', return_value=['a']), \
-                patch('release_notes.github_pages', side_effect=[
-                    [{'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}], []]), \
-                patch('release_notes.github_json', return_value=detail):
-            result = generated_changes('owner/repo', 'sha', None)
-        self.assertIn('Grant date tag write permission', result.split('# Other Changes')[1])
-        self.assertIn('- No bugfixes in this release.', result)
-
-    def test_bug_pr_without_issue_and_api_errors_fail_closed(self):
+             patch('release_notes.github_pages', side_effect=[[pr], []]), \
+             patch('release_notes.github_json', return_value={'body': '## Release Notes\n- A change.'}):
+            self.assertIn('## Changes\n\n- A change.', generated_changes('owner/repo', 'sha', None))
         with patch('release_notes.source_commits', return_value=['a']), \
-             patch('release_notes.github_pages', return_value=[{'number': 10, 'merged_at': 'date', 'merge_commit_sha': 'a'}]), \
-             patch('release_notes.github_json', return_value={'labels': [{'name': 'bug'}], 'closingIssuesReferences': []}):
-            with self.assertRaisesRegex(ValueError, 'closing bug issue'):
+             patch('release_notes.github_pages', return_value=[pr]), \
+             patch('release_notes.github_json', return_value={'body': 'No notes.'}):
+            with self.assertRaisesRegex(ValueError, 'PR #10'):
                 generated_changes('owner/repo', 'sha', None)
         with patch('release_notes.source_commits', return_value=['a']), \
              patch('release_notes.github_pages', side_effect=subprocess.CalledProcessError(1, 'gh')):
