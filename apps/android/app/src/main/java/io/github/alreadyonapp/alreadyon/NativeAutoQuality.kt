@@ -48,7 +48,6 @@ internal class NativeAutoQuality {
         minimum: Int = 360, droppedFrames: Int = 0, frameRate: Float = 24f): Int? {
         val prior = previousBuffer ?: bufferedMs
         previousBuffer = bufferedMs
-        val draining = prior - bufferedMs > 2000
         val framePressure = droppedFrames >= maxOf(6, kotlin.math.ceil(frameRate * 0.25).toInt())
         stalls = if (buffering) stalls + 1 else 0
         frameLoss = if (!buffering && framePressure) frameLoss + 1 else 0
@@ -57,7 +56,10 @@ internal class NativeAutoQuality {
             frameLoss >= 3 -> "dropped_frames"
             else -> null
         }
-        healthy = if (!buffering && !framePressure && bufferedMs >= 3000 && !draining) healthy + 1 else 0
+        // Load control starts refilling below 3 seconds. A periodic sample can
+        // land before a 2-second HLS segment arrives even during smooth playback.
+        val hasSegmentBuffered = bufferedMs >= 2000
+        healthy = if (!buffering && !framePressure && hasSegmentBuffered) healthy + 1 else 0
         if (reason != null) {
             stalls = 0
             frameLoss = 0

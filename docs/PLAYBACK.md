@@ -34,6 +34,8 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 
 Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Auto stops probing at 1080p. Manually select 4K when the device and source support it. Compatible HDR can direct-play.
 
+Android samples every five seconds. An upgrade needs consecutive samples with at least two seconds buffered and no buffering or significant frame drops.
+
 Manual quality is a ceiling carried across channel changes. The quality menu lists presets supported by the device and current source. In manual mode it marks the stream's output, which can be lower than the requested ceiling.
 
 Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding](VIDEO_PROCESSING.md) for Quick and Full calibration.
