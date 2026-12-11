@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /** Drives the existing player and lease across programme boundaries even when Compose stops drawing. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -25,7 +26,7 @@ internal class PhonePlaybackRuntime(
     private val isVisible: () -> Boolean,
     private val inPip: () -> Boolean,
 ) {
-    private class Stream(val player: ExoPlayer, val dropped: IntArray, val rendered: () -> Boolean)
+    private class Stream(val player: ExoPlayer, val dropped: IntArray, val frames: AtomicLong)
 
     private val streams = mutableMapOf<Long, Stream>()
     private val mutablePlayers = MutableStateFlow<Map<Long, ExoPlayer>>(emptyMap())
@@ -47,7 +48,16 @@ internal class PhonePlaybackRuntime(
         scope.launch {
             model.state.map { it.pendingPlayback?.revision }.distinctUntilChanged().collectLatest { revision ->
                 if (revision == null) return@collectLatest
-                while (!checkStagedStream(revision)) delay(100)
+                val pending = model.state.value.pendingPlayback ?: return@collectLatest
+                if (pending.revision != revision) return@collectLatest
+                while (streams[revision] == null) delay(50)
+                val stream = streams.getValue(revision)
+                warmNativeReplacement(stream.player, pending, stream.frames::get) {
+                    val active = model.state.value.playback
+                    val outgoing = active?.let { streams[it.revision]?.player }
+                    if (active == null || outgoing == null) null
+                    else nativeSourceOffsetMs(outgoing, active)?.plus(outgoing.currentPosition)
+                }
                 model.adaptivePrepared(revision)
             }
         }
@@ -95,28 +105,23 @@ internal class PhonePlaybackRuntime(
             val volume = if (state.muted || staged) 0f else 1f
             val stream = streams.getOrPut(media.revision) {
                 val dropped = intArrayOf(0)
-                var rendered = false
+                val frames = AtomicLong()
                 val player = createNativePlayer(context, media, model, state.quality == 0, paused, volume,
-                    dropped, ::isStaged, inPip, onRendered = { rendered = true })
-                Stream(player, dropped, rendered = { rendered })
+                    dropped, ::isStaged, inPip, onVideoFrame = { frames.incrementAndGet() })
+                Stream(player, dropped, frames)
             }
-            stream.player.playWhenReady = !paused
+            if (!staged) stream.player.playWhenReady = !paused
             stream.player.volume = volume
         }
         mutablePlayers.value = streams.mapValues { it.value.player }
-    }
-
-    private fun checkStagedStream(revision: Long): Boolean {
-        val stream = streams[revision] ?: return false
-        return stream.rendered() && stream.player.playbackState == Player.STATE_READY &&
-            stream.player.totalBufferedDuration >= 1800
     }
 
     private fun sampleQuality(revision: Long) {
         val stream = streams[revision] ?: return
         if (isVisible()) {
             model.sampleAutoQuality(revision, stream.player.totalBufferedDuration,
-                stream.player.playbackState == Player.STATE_BUFFERING, stream.dropped[0])
+                stream.player.playbackState == Player.STATE_BUFFERING, stream.dropped[0],
+                stream.player.videoFormat?.frameRate?.takeIf { it > 0 } ?: 24f)
         }
         stream.dropped[0] = 0
     }

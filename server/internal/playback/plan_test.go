@@ -375,7 +375,11 @@ func TestHomeTheaterDirectAndFallback(t *testing.T) {
 			t.Fatalf("fallback must safely convert HDR and Atmos: %+v", p)
 		}
 	}
-	assertDirect(true)
+	caps.AutoMaxHeight = 720
+	assertDirect(true) // Compatible HDR is delivered on initial Auto tune.
+	caps.AutoReplacement = true
+	assertDirect(false) // A measured downshift respects the replacement rung.
+	caps.AutoReplacement = false
 	caps.Audio[1].Spatial = false
 	assertDirect(false)
 	caps.Audio[1].Spatial = true
@@ -472,12 +476,18 @@ func TestClientQualityRanges(t *testing.T) {
 		caps                  Capabilities
 		floor, start, ceiling int
 	}{
-		{"phone", Capabilities{ClientKind: "phone"}, 240, 480, 720},
-		{"web", Capabilities{ClientKind: "web"}, 360, 720, 1080},
-		{"HD TV", Capabilities{ClientKind: "tv"}, 360, 720, 1080},
-		{"UHD TV", Capabilities{ClientKind: "tv", Video: []VideoCapability{
-			{Codec: "h264", Width: 3840, Height: UHDHeight, Level: 52},
+		{"phone UHD", Capabilities{ClientKind: "phone", Video: []VideoCapability{
+			{Width: 3840, Height: UHDHeight},
+		}}, 240, 480, UHDHeight},
+		{"web UHD", Capabilities{ClientKind: "web", Video: []VideoCapability{
+			{Width: 3840, Height: UHDHeight},
 		}}, 360, 720, UHDHeight},
+		{"HD TV", Capabilities{ClientKind: "tv", Video: []VideoCapability{
+			{Width: 1920, Height: 1080},
+		}}, 360, 720, 1080},
+		{"limited phone", Capabilities{ClientKind: "phone", Video: []VideoCapability{
+			{Width: 640, Height: 360},
+		}}, 240, 360, 360},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			floor, start, ceiling := tc.caps.ClientQuality()

@@ -28,7 +28,9 @@ class NativeAutoQualityTest {
     @Test fun bufferedSamplesStepDownFasterThanTheyStepUp() {
         val auto = NativeAutoQuality()
         assertNull(auto.observe(1000, false, 360, 720, minimum = 240))
-        assertEquals(240, auto.observe(1000, false, 360, 720, minimum = 240))
+        assertNull(auto.observe(1000, false, 360, 720, minimum = 240))
+        assertNull(auto.observe(0, true, 360, 720, minimum = 240))
+        assertEquals(240, auto.observe(0, true, 360, 720, minimum = 240))
         auto.reset()
         repeat(11) { assertNull(auto.observe(5000, false, 360, 2160)) }
         assertEquals(480, auto.observe(5000, false, 360, 2160))
@@ -38,6 +40,7 @@ class NativeAutoQualityTest {
     @Test fun distinguishesBufferingFromDroppedFrames() {
         val auto = NativeAutoQuality()
         assertNull(auto.observe(4000, false, 720, 1080, droppedFrames = 8))
+        assertNull(auto.observe(4000, false, 720, 1080, droppedFrames = 9))
         assertEquals(480, auto.observe(4000, false, 720, 1080, droppedFrames = 9))
         assertEquals("dropped_frames", auto.decision?.reason)
         assertEquals(9, auto.decision?.droppedFrames)
@@ -47,14 +50,10 @@ class NativeAutoQualityTest {
         assertEquals("buffering", auto.decision?.reason)
     }
 
-    @Test fun sharedCeilingLetsLowerViewersClimbThenStopsUpgrades() {
+    @Test fun upgradeRetriesWaitForRecovery() {
         val auto = NativeAutoQuality()
-        assertNull(auto.observe(5000, false, 1080, 1080, serverCeiling = 720))
-        assertEquals(720, auto.observe(5000, false, 1080, 1080, serverCeiling = 720))
-        auto.reset()
-        repeat(11) { assertNull(auto.observe(5000, false, 480, 1080, serverCeiling = 720)) }
-        assertEquals(720, auto.observe(5000, false, 480, 1080, serverCeiling = 720))
-        repeat(6) { assertNull(auto.observe(5000, false, 720, 1080, serverCeiling = 720)) }
-        assertEquals(1080, auto.observe(5000, false, 720, 1080, serverCeiling = 1080))
+        auto.upgradeFailed()
+        repeat(11) { assertNull(auto.observe(5000, false, 1080, 2160)) }
+        assertEquals(2160, auto.observe(5000, false, 1080, 2160))
     }
 }

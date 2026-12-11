@@ -31,9 +31,7 @@ type ManagedStream struct {
 }
 
 type streamLease struct {
-	expires           time.Time
-	autoMax           int
-	oldKey, oldViewer string
+	expires time.Time
 }
 
 type managed struct {
@@ -50,21 +48,18 @@ type managed struct {
 // Manager owns private output, workers and viewer leases. Its clock and worker
 // are injectable; Sweep can be called deterministically without timer sleeps.
 type Manager struct {
-	mu                  sync.Mutex
-	root                string
-	unlock              func() error
-	clock               schedule.Clock
-	worker              Worker
-	admission           AdmissionPolicy
-	settings            Settings
-	streams             map[string]*managed
-	active              int
-	activeCost          int
-	autoPressureUntil   time.Time
-	autoCeiling         int
-	autoPressureViewers int
-	closed              bool
-	wg                  sync.WaitGroup
+	mu         sync.Mutex
+	root       string
+	unlock     func() error
+	clock      schedule.Clock
+	worker     Worker
+	admission  AdmissionPolicy
+	settings   Settings
+	streams    map[string]*managed
+	active     int
+	activeCost int
+	closed     bool
+	wg         sync.WaitGroup
 }
 
 func NewManager(root string, clock schedule.Clock, worker Worker, settings Settings) (*Manager, error) {
@@ -149,7 +144,7 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 	if key == "" || viewer == "" {
 		return ManagedStream{}, errors.New("playback: empty stream/session key")
 	}
-	lease := streamLease{expires: m.clock.Now().Add(m.settings.Lease()), autoMax: job.AutoQualityMax, oldKey: oldKey, oldViewer: oldViewer}
+	lease := streamLease{expires: m.clock.Now().Add(m.settings.Lease())}
 	if s := m.streams[key]; s != nil {
 		if s.closing || s.Err != nil {
 			return ManagedStream{}, ErrBusy
@@ -176,7 +171,7 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		}
 	}
 	if renditions >= m.settings.MaxRenditions || viewers >= m.settings.MaxViewers || (cost > 0 && occupiedCost+cost > m.settings.MaxProcesses) {
-		if job.AutoQualityMax > 0 && oldViewer != "" {
+		if job.AutoQuality && oldViewer != "" {
 			logging.Info("auto quality admission: session=%s reason=manager_limit slots=%d+%d/%d viewers=%d/%d renditions=%d/%d replacement_credit=%t",
 				viewer[:min(8, len(viewer))], occupiedCost, cost, m.settings.MaxProcesses, viewers, m.settings.MaxViewers, renditions, m.settings.MaxRenditions, replaced != nil)
 		}
@@ -200,7 +195,7 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 			}
 		}
 		if err := m.admission(active, job); err != nil {
-			if job.AutoQualityMax > 0 && oldViewer != "" {
+			if job.AutoQuality && oldViewer != "" {
 				logging.Info("auto quality admission: session=%s reason=capacity_model active_workers=%d replacement_credit=%t",
 					viewer[:min(8, len(viewer))], len(active), replaced != nil)
 			}
@@ -418,139 +413,6 @@ func (m *Manager) PauseAll(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
-}
-
-// MarkAutoCapacityPressure asks higher Auto renditions to give up one rung
-// when a lower request cannot fit alongside them. The cohort can probe upward
-// again after a viewer leaves or the settling window ends.
-func (m *Manager) MarkAutoCapacityPressure(requested, floor int) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ceiling := m.autoQualityCeilingLocked()
-	highest := 0
-	for _, stream := range m.streams {
-		// A staged replacement temporarily uses resources from both jobs.
-		// Clients retry against the settled workload after the old job exits.
-		if stream.replaces != nil && !stream.closing && !stream.Done && !stream.replaces.closing && !stream.replaces.Done {
-			logging.Info("auto quality ceiling: unchanged=%d reason=replacement_overlap requested=%d", ceiling, requested)
-			return
-		}
-		if stream.closing || stream.Job.Plan.VideoCopy {
-			continue
-		}
-		for _, lease := range stream.leases {
-			if lease.autoMax > 0 {
-				highest = max(highest, PlanQualityHeight(stream.Job.Plan))
-				break
-			}
-		}
-	}
-	if ceiling > 0 {
-		// Give clients time to poll and stage the current downshift before
-		// retries can request another one.
-		if m.clock.Now().Before(m.autoPressureUntil.Add(-45 * time.Second)) {
-			return
-		}
-		highest = min(ceiling, highest)
-	}
-	if highest < requested {
-		return // An unsuccessful probe above the cohort needs no downgrade.
-	}
-	for i := len(QualityHeights) - 1; i >= 0; i-- {
-		h := QualityHeights[i]
-		if h < highest && h >= floor {
-			m.setAutoQualityCeiling(h, "admission_pressure")
-			return
-		}
-	}
-}
-
-// ObserveAutoDownshift shares a player's sustained buffer or decode pressure
-// with the other Auto viewers after a lower replacement has been admitted.
-func (m *Manager) ObserveAutoDownshift(oldKey, oldViewer, key, viewer string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	old, next := m.streams[oldKey], m.streams[key]
-	if old == nil || next == nil || old.closing || next.closing ||
-		old.leases[oldViewer].autoMax == 0 || next.leases[viewer].autoMax == 0 ||
-		old.Job.Plan.VideoCopy || next.Job.Plan.VideoCopy ||
-		old.Job.Entry.MediaFileID != next.Job.Entry.MediaFileID || !old.Job.Entry.StartsAt.Equal(next.Job.Entry.StartsAt) {
-		return
-	}
-	height := PlanQualityHeight(next.Job.Plan)
-	if !ValidAutoHeight(height) || height >= PlanQualityHeight(old.Job.Plan) {
-		return
-	}
-	if ceiling := m.autoQualityCeilingLocked(); ceiling > 0 && height >= ceiling {
-		return
-	}
-	for _, stream := range m.streams {
-		if stream.closing || stream.Job.Plan.VideoCopy {
-			continue
-		}
-		for id, lease := range stream.leases {
-			if id != oldViewer && id != viewer && lease.autoMax > 0 {
-				m.setAutoQualityCeiling(height, "client_downshift")
-				return
-			}
-		}
-	}
-}
-
-func (m *Manager) setAutoQualityCeiling(height int, reason string) {
-	previous := m.autoCeiling
-	m.autoCeiling = height
-	m.autoPressureViewers = m.settledViewerCount()
-	m.autoPressureUntil = m.clock.Now().Add(time.Minute)
-	logging.Info("auto quality ceiling: from=%d to=%d reason=%s viewers=%d", previous, height, reason, m.autoPressureViewers)
-}
-
-func (m *Manager) settledViewerCount() int {
-	count := m.viewerCount()
-	for _, stream := range m.streams {
-		for _, lease := range stream.leases {
-			if previous := m.streams[lease.oldKey]; previous != nil {
-				if _, stillPlaying := previous.leases[lease.oldViewer]; stillPlaying {
-					count--
-				}
-			}
-		}
-	}
-	return count
-}
-
-func (m *Manager) autoQualityCeilingLocked() int {
-	if m.autoCeiling == 0 {
-		return 0
-	}
-	reason := ""
-	if m.settledViewerCount() < m.autoPressureViewers {
-		reason = "viewer_left"
-	} else if !m.clock.Now().Before(m.autoPressureUntil) {
-		reason = "settling_elapsed"
-	}
-	if reason != "" {
-		logging.Info("auto quality ceiling: from=%d to=0 reason=%s", m.autoCeiling, reason)
-		m.autoCeiling = 0
-	}
-	return m.autoCeiling
-}
-
-func (m *Manager) AutoQualityCeiling() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ceiling := m.autoQualityCeilingLocked()
-	for _, stream := range m.streams {
-		if stream.closing || stream.Job.Plan.VideoCopy {
-			continue
-		}
-		for _, lease := range stream.leases {
-			if lease.autoMax > 0 && (ceiling == 0 || lease.autoMax < ceiling) {
-				ceiling = lease.autoMax
-			}
-		}
-	}
-	return ceiling
 }
 
 // TranscodeSlots reports active encode resource slots and the manager's current

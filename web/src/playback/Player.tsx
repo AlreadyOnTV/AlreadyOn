@@ -404,7 +404,9 @@ export function Player({
     profileId: number;
     value: number;
   } | null>(null);
-  const quality = Math.min(1080, chosen?.profileId === currentUserId ? chosen.value : stored);
+  const [clientQualityMax, setClientQualityMax] = useState(1080);
+  const clientQualityMaxRef = useRef(clientQualityMax);
+  const quality = chosen?.profileId === currentUserId ? chosen.value : stored;
   const qualityRef = useRef(quality);
   const appliedQuality = useRef(quality);
   const autoQualityHeight = useRef(720);
@@ -844,9 +846,10 @@ export function Player({
           nowMs: performance.now(),
           bufferedSeconds: active ? bufferedAt(video.currentTime) : 0,
           outputHeight: output ? qualityRungHeight(output.width, output.height) : (active?.value.sourceHeight ?? 360),
-          maxHeight: Math.min(source ? qualityRungHeight(source.width, source.height) : (active?.value.sourceHeight ?? 1080), 1080),
-          serverPressure: active?.value.autoCapacityPressure,
-          serverCeiling: active?.value.autoQualityCeiling,
+          maxHeight: Math.min(source ? qualityRungHeight(source.width, source.height) :
+            (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current),
+          stalled: video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
+          positionSeconds: video.currentTime,
           droppedVideoFrames: frameQuality?.droppedVideoFrames,
           totalVideoFrames: frameQuality?.totalVideoFrames,
         },
@@ -854,7 +857,7 @@ export function Player({
           qualityRef.current === 0 &&
           !userPaused &&
           !video.paused &&
-          !active.value.plan.videoCopy &&
+          !video.seeking &&
           started &&
           !moving &&
           !swapping,
@@ -1104,6 +1107,11 @@ export function Player({
     } = {}): Promise<Prepared | null> {
       const requestedAt = performance.now();
       const capabilities = await clientCapabilities();
+      if (stopped) return null;
+      const maximum = Math.max(360, ...capabilities.video.map(({ width, height }) =>
+        Math.min(height, Math.floor(width * 9 / 16))));
+      clientQualityMaxRef.current = maximum;
+      setClientQualityMax(maximum);
       for (let attempt = 0; attempt < attempts; attempt++) {
         if (stopped) return null;
         const maxHeight = qualityRef.current;
@@ -1349,6 +1357,7 @@ export function Player({
       const oldAutoHeight = autoQualityHeight.current;
       if (adaptiveHeight !== undefined) autoQualityHeight.current = adaptiveHeight;
       let released = false;
+      let adopted = false;
       try {
         let fresh: Prepared | null;
         try {
@@ -1445,6 +1454,7 @@ export function Player({
           }
           freeze();
           attach(fresh, true, resumePosition);
+          adopted = true;
           if (old) void drop(old.value.token);
         }
       } catch (e) {
@@ -1471,6 +1481,7 @@ export function Player({
         }
         return;
       } finally {
+        if (decision?.reason === "healthy" && !adopted) qualityAdapter.upgradeFailed();
         swapping = false;
         if (pendingManualQuality) void requality();
       }
@@ -1758,8 +1769,9 @@ export function Player({
           quality={quality}
           qualities={QUALITY_HEIGHTS.filter(
             (h) =>
-              (h >= 360 && h <= 1080) &&
-              (!session.sourceHeight || h <= session.sourceHeight),
+              (h >= 360 && h <= clientQualityMax) &&
+              (!session.details?.sourceVideo || h <= qualityRungHeight(
+                session.details.sourceVideo.width, session.details.sourceVideo.height)),
           )}
           tracks={session.subtitles ?? []}
           audioTracks={session.audioTracks ?? []}

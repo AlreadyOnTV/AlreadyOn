@@ -149,11 +149,11 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 		t.Fatalf("initial reason = %q", first[0].LastQualityChange)
 	}
 	for _, test := range []struct{ code, label string }{
-		{"server_ceiling", "Shared Auto quality limit"},
+		{"server_ceiling", "Cause undetermined"},
 		{"low_buffer", "Low playback buffer"},
 		{"draining_buffer", "Playback buffer draining"},
-		{"dropped_frames", "Dropped video frames"},
-		{"buffering", "Player buffering"},
+		{"dropped_frames", "Sustained dropped frames"},
+		{"buffering", "Persistent buffering"},
 		{"undetermined", "Cause undetermined"},
 		{"increased", "Quality successfully increased"},
 		{"user", "User changed"},

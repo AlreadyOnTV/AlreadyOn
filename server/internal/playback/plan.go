@@ -66,21 +66,22 @@ func ValidAutoHeight(height int) bool {
 
 // ClientQuality returns the requested rung range for an adaptive client.
 func (c Capabilities) ClientQuality() (floor, start, ceiling int) {
-	switch c.ClientKind {
-	case "phone":
-		return 240, 480, 720
-	case "web":
-		return 360, 720, 1080
-	case "tv":
-		for _, video := range c.Video {
-			if video.Codec == "h264" && video.Width >= 3840 && video.Height >= UHDHeight && video.Level >= 50 {
-				return 360, 720, UHDHeight
+	floor, start = 360, AutoStartHeight
+	if c.ClientKind == "phone" {
+		floor, start = 240, 480
+	}
+	ceiling = floor
+	for _, video := range c.Video {
+		for _, rung := range QualityHeights {
+			if video.Width >= (rung*16/9)&^1 && video.Height >= rung {
+				ceiling = max(ceiling, rung)
 			}
 		}
-		return 360, 720, 1080
-	default:
+	}
+	if c.ClientKind == "" {
 		return AutoMinHeight, AutoStartHeight, UHDHeight
 	}
+	return floor, min(start, ceiling), ceiling
 }
 
 // PlanQualityHeight identifies the 16:9 box a wide source fills.
@@ -361,7 +362,10 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 			directAudio = true
 		}
 	}
-	if allowDirect && !caps.SelectAudio && !forceEncode && containerOK && videoOK && audioOK && directVideo && directAudio && fits {
+	// Preserve capable clients' HDR/UHD source on initial Auto playback. A
+	// later replacement must respect its requested rung, even for direct media.
+	sourceQuality := caps.MaxHeight == 0 && !caps.AutoReplacement && (hdr || v.Height >= UHDHeight)
+	if allowDirect && !caps.SelectAudio && !forceEncode && containerOK && (videoOK || sourceQuality) && audioOK && directVideo && directAudio && fits {
 		return Plan{AudioTrackIndex: a.Index, Mode: "direct", VideoCopy: true, AudioCopy: true, Reason: "source supported within bandwidth budget"}, nil
 	}
 	// Profile 5 has no HDR10-compatible base layer. Never feed it through the
@@ -455,7 +459,7 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 		if profile == "" {
 			continue
 		}
-		// 4K only on request and only with a hardware encoder.
+		// UHD conversion requires a hardware encoder and a compatible decoder.
 		maxW, maxH, rateCap := 1920, 1080, int64(12000000)
 		if caps.Encoder != "" && requestedHeight >= UHDHeight && c.Level >= 50 {
 			maxW, maxH, rateCap = 3840, UHDHeight, 25000000

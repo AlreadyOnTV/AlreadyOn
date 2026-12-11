@@ -26,13 +26,13 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 
 ## Auto quality
 
-| Device | Minimum | Start | Maximum |
-| --- | ---: | ---: | ---: |
-| Android phone or tablet | 240p | 480p | 720p |
-| Browser | 360p | 720p | 1080p |
-| Android TV | 360p | 720p | 1080p, or 2160p with compatible display, decoder and server |
+| Device | Minimum | Auto start |
+| --- | ---: | ---: |
+| Android phone or tablet | 240p | 480p |
+| Browser | 360p | 720p |
+| Android TV | 360p | 720p |
 
-Auto conversions share a ceiling. Admission pressure, repeated buffering or dropped frames can lower it. Healthy players can upgrade after 30 seconds, or a minute after a downshift. A departure or one-minute settling window clears temporary pressure. Source, device, connection and measured pipeline limits apply.
+Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Verified decoder, source, bandwidth and server capacity determine the output. Compatible HDR can direct-play.
 
 Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding](VIDEO_PROCESSING.md) for Quick and Full calibration.
 

@@ -87,15 +87,15 @@ func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 	case "increased":
 		qualityChange = "Quality successfully increased"
 	case "server_ceiling":
-		qualityChange = "Shared Auto quality limit"
+		qualityChange = "Cause undetermined" // Compatibility with older clients.
 	case "low_buffer":
 		qualityChange = "Low playback buffer"
 	case "draining_buffer":
 		qualityChange = "Playback buffer draining"
 	case "dropped_frames":
-		qualityChange = "Dropped video frames"
+		qualityChange = "Sustained dropped frames"
 	case "buffering":
-		qualityChange = "Player buffering"
+		qualityChange = "Persistent buffering"
 	case "undetermined":
 		qualityChange = "Cause undetermined"
 	default:
@@ -156,7 +156,7 @@ func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "activity capacity reached")
 		return
 	}
-	if stream.Job.AutoQualityMax > 0 && exists && v.channelID == b.ChannelID && v.sessionID != s.ID {
+	if stream.Job.AutoQuality && exists && v.channelID == b.ChannelID && v.sessionID != s.ID {
 		logging.Info("auto quality active: channel=%d previous_session=%s session=%s output=%d",
 			b.ChannelID, v.sessionID[:min(8, len(v.sessionID))], s.ID[:min(8, len(s.ID))], playback.PlanQualityHeight(stream.Job.Plan))
 	}

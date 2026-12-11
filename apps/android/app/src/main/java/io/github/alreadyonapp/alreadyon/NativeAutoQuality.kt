@@ -14,15 +14,16 @@ internal fun qualityRungHeight(width: Int, height: Int): Int {
 }
 
 internal data class NativeAutoDecision(val reason: String, val bufferMs: Long, val bufferDropMs: Long,
-    val droppedFrames: Int, val serverCeiling: Int) {
+    val droppedFrames: Int) {
     fun toJson(): JSONObject = JSONObject().put("reason", reason).put("bufferMs", bufferMs)
-        .put("bufferDropMs", bufferDropMs).put("droppedFrames", droppedFrames).put("serverCeiling", serverCeiling)
+        .put("bufferDropMs", bufferDropMs).put("droppedFrames", droppedFrames)
 }
 
 /** Called every five seconds for an active Auto transcode. */
 internal class NativeAutoQuality {
     private var previousBuffer: Long? = null
-    private var struggling = 0
+    private var stalls = 0
+    private var frameLoss = 0
     private var healthy = 0
     private var recovering = false
     var decision: NativeAutoDecision? = null
@@ -32,41 +33,46 @@ internal class NativeAutoQuality {
         if (newWatch) recovering = false
         decision = null
         previousBuffer = null
-        struggling = 0
+        stalls = 0
+        frameLoss = 0
         healthy = 0
     }
 
-    fun observe(bufferedMs: Long, buffering: Boolean, height: Int, maximum: Int, serverPressure: Boolean = false, minimum: Int = 360, serverCeiling: Int = 0, droppedFrames: Int = 0): Int? {
+    fun upgradeFailed() {
+        healthy = 0
+        recovering = true
+    }
+
+    fun observe(bufferedMs: Long, buffering: Boolean, height: Int, maximum: Int,
+        minimum: Int = 360, droppedFrames: Int = 0, frameRate: Float = 24f): Int? {
         val prior = previousBuffer ?: bufferedMs
         previousBuffer = bufferedMs
-        val draining = prior - bufferedMs > 2000 // Ignore normal two-second HLS segment fluctuations.
-        val ceiling = if (serverCeiling > 0) maxOf(minimum, serverCeiling) else Int.MAX_VALUE
-        val constrained = if (serverCeiling > 0) height > ceiling else serverPressure
+        val draining = prior - bufferedMs > 2000
+        val framePressure = droppedFrames >= maxOf(6, kotlin.math.ceil(frameRate * 0.25).toInt())
+        stalls = if (buffering) stalls + 1 else 0
+        frameLoss = if (!buffering && framePressure) frameLoss + 1 else 0
         val reason = when {
-            constrained && height > minimum -> "server_ceiling"
-            buffering -> "buffering"
-            bufferedMs < 2000 -> "low_buffer"
-            bufferedMs < 3000 && draining -> "draining_buffer"
-            droppedFrames >= 6 -> "dropped_frames"
+            stalls >= 2 -> "buffering"
+            frameLoss >= 3 -> "dropped_frames"
             else -> null
         }
-        struggling = if (reason != null) struggling + 1 else 0
-        healthy = if (reason == null && !constrained && bufferedMs >= 3000 && !draining) healthy + 1 else 0
-        if (reason != null && struggling >= 2) {
-            struggling = 0
+        healthy = if (!buffering && !framePressure && bufferedMs >= 3000 && !draining) healthy + 1 else 0
+        if (reason != null) {
+            stalls = 0
+            frameLoss = 0
             val next = autoQualityHeights.lastOrNull { it < height && it >= minimum }
             if (next != null) {
                 recovering = true
-                decision = NativeAutoDecision(reason, bufferedMs, prior - bufferedMs, droppedFrames, serverCeiling)
+                decision = NativeAutoDecision(reason, bufferedMs, prior - bufferedMs, droppedFrames)
             }
             return next
         }
         if (healthy >= (if (recovering) 12 else 6)) {
-            val next = autoQualityHeights.firstOrNull { it > height && it <= minOf(maximum, ceiling) }
+            val next = autoQualityHeights.firstOrNull { it > height && it <= maximum }
             if (next != null) {
                 healthy = 0
                 recovering = false
-                decision = NativeAutoDecision("healthy", bufferedMs, prior - bufferedMs, droppedFrames, serverCeiling)
+                decision = NativeAutoDecision("healthy", bufferedMs, prior - bufferedMs, droppedFrames)
             }
             return next
         }
