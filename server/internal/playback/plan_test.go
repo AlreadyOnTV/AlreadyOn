@@ -375,11 +375,12 @@ func TestHomeTheaterDirectAndFallback(t *testing.T) {
 			t.Fatalf("fallback must safely convert HDR and Atmos: %+v", p)
 		}
 	}
-	caps.AutoMaxHeight = 720
-	assertDirect(true) // Compatible HDR is delivered on initial Auto tune.
-	caps.AutoReplacement = true
-	assertDirect(false) // A measured downshift respects the replacement rung.
-	caps.AutoReplacement = false
+	assertDirect(false) // The UHD source cannot direct-play in Auto.
+	caps.AutoMaxHeight = UHDHeight
+	assertDirect(false) // Even a legacy client requesting UHD in Auto is capped.
+	caps.AutoMaxHeight = 0
+	caps.MaxHeight = UHDHeight
+	assertDirect(true) // Manual UHD preserves compatible HDR.
 	caps.Audio[1].Spatial = false
 	assertDirect(false)
 	caps.Audio[1].Spatial = true

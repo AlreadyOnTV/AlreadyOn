@@ -50,13 +50,14 @@ type Capabilities struct {
 }
 
 // QualityHeights are the quality ceilings a viewer can choose. 2160 (4K) is
-// honored only while a hardware encoder is in use; otherwise streams stay at 1080.
+// manual-only. Conversion at 4K requires a hardware encoder.
 var QualityHeights = []int{240, 360, 480, 720, 1080, UHDHeight}
 
 // UHDHeight is the 4K picture height, offered with hardware encoding.
 const UHDHeight = 2160
 
 const AutoStartHeight = 720
+const AutoMaxQualityHeight = 1080
 const AutoCapacityHeight = 360
 const AutoMinHeight = 240
 
@@ -309,11 +310,14 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 		return Plan{}, ErrUnsupported
 	}
 	requestedHeight := caps.MaxHeight
-	if requestedHeight == 0 && caps.AutoMaxHeight > 0 {
-		if !ValidAutoHeight(caps.AutoMaxHeight) {
-			return Plan{}, ErrUnsupported
+	if requestedHeight == 0 {
+		requestedHeight = AutoMaxQualityHeight
+		if caps.AutoMaxHeight > 0 {
+			if !ValidAutoHeight(caps.AutoMaxHeight) {
+				return Plan{}, ErrUnsupported
+			}
+			requestedHeight = min(caps.AutoMaxHeight, AutoMaxQualityHeight)
 		}
-		requestedHeight = caps.AutoMaxHeight
 	}
 	// Preserve HDR only for a matching, explicitly reported client configuration.
 	hdr := IsHDRTransfer(v.ColorTransfer)
@@ -362,9 +366,9 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 			directAudio = true
 		}
 	}
-	// Preserve capable clients' HDR/UHD source on initial Auto playback. A
-	// later replacement must respect its requested rung, even for direct media.
-	sourceQuality := caps.MaxHeight == 0 && !caps.AutoReplacement && (hdr || v.Height >= UHDHeight)
+	// Preserve compatible HDR at initial tune only within the Auto quality box.
+	sourceQuality := caps.MaxHeight == 0 && !caps.AutoReplacement && hdr &&
+		v.Height <= AutoMaxQualityHeight && v.Width <= AutoMaxQualityHeight*16/9
 	if allowDirect && !caps.SelectAudio && !forceEncode && containerOK && (videoOK || sourceQuality) && audioOK && directVideo && directAudio && fits {
 		return Plan{AudioTrackIndex: a.Index, Mode: "direct", VideoCopy: true, AudioCopy: true, Reason: "source supported within bandwidth budget"}, nil
 	}

@@ -5,12 +5,13 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val autoQualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
+private val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
+private val autoQualityHeights = qualityHeights.dropLast(1)
 
 // A wide film fills the 16:9 quality box horizontally before filling its height.
 internal fun qualityRungHeight(width: Int, height: Int): Int {
     val fittedHeight = maxOf(height, (width * 9.0 / 16).roundToInt())
-    return autoQualityHeights.firstOrNull { abs(it - fittedHeight) <= 2 } ?: fittedHeight
+    return qualityHeights.firstOrNull { abs(it - fittedHeight) <= 2 } ?: fittedHeight
 }
 
 internal data class NativeAutoDecision(val reason: String, val bufferMs: Long, val bufferDropMs: Long,

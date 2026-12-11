@@ -2956,7 +2956,7 @@ paths:
                   type: integer
                   enum: [0, 240, 360, 480, 720, 1080, 2160]
                   default: 0
-                  description: Viewer's quality ceiling in lines. 0 is automatic. A source outside the requested 16:9 quality box is converted; the plan's bitrate is capped for the chosen height. 2160 (4K) is planned only while a hardware encoder is in use and the client reports 4K H.264 decoding; otherwise the stream stays at 1080p.
+                  description: Viewer's quality ceiling in lines. 0 is Auto, capped at 1080p. A source outside the requested 16:9 quality box is converted. Manual 2160 can direct-play on a compatible client. 4K conversion also requires a hardware encoder and 4K H.264 decoding.
       responses:
         "201":
           description: Scoped media URL and authoritative timeline; poll status until ready
@@ -3856,7 +3856,7 @@ components:
         autoMaxHeight:
           type: integer
           enum: [0, 240, 360, 480, 720, 1080, 2160]
-          description: Temporary per-player Auto target. Phones start at up to 480p, web and TV at up to 720p. Higher rungs, including 2160p, depend on the reported decoder capabilities and available delivery path.
+          description: Temporary per-player Auto target. Phones start at up to 480p, web and TV at up to 720p. Auto stops probing at 1080p. 2160p requires an explicit maxHeight selection.
         autoReplacement:
           type: boolean
           description: Identifies an Auto rendition replacement. Provide replacementToken so the active rendition's lease can be substituted during admission while it continues playing.
@@ -3931,8 +3931,7 @@ components:
             uhd:
               {
                 type: boolean,
-                description: True while a hardware encoder is in use,
-                so the Quality menu may offer 2160 (4K).,
+                description: True when the server has a working hardware encoder for 4K conversion.,
               }
             sourceOffsetSeconds: { type: number }
             streamOffsetSeconds: { type: number }

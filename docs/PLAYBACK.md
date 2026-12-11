@@ -32,7 +32,7 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 | Browser | 360p | 720p |
 | Android TV | 360p | 720p |
 
-Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Verified decoder, source, bandwidth and server capacity determine the output. Compatible HDR can direct-play.
+Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Auto stops probing at 1080p. Manually select 4K when the device and source support it. Compatible HDR can direct-play.
 
 Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding](VIDEO_PROCESSING.md) for Quick and Full calibration.
 

@@ -19,7 +19,7 @@ export interface AutoDecision {
   totalFrames?: number;
 }
 
-const QUALITY_HEIGHTS = [240, 360, 480, 720, 1080, 2160];
+const AUTO_HEIGHTS = [240, 360, 480, 720, 1080];
 const SAMPLE_WINDOW_MS = 4_500;
 const HEALTHY_WINDOWS_FOR_UPGRADE = 6;
 const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
@@ -28,7 +28,7 @@ const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
 // fill the box horizontally while its actual height remains below the rung.
 export function qualityRungHeight(width: number, height: number): number {
   const fittedHeight = Math.max(height, Math.round(width * 9 / 16));
-  return QUALITY_HEIGHTS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;
+  return AUTO_HEIGHTS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;
 }
 
 export class AutoQualityAdapter {
@@ -98,7 +98,7 @@ export class AutoQualityAdapter {
     if (reason) {
       this.stallWindows = 0;
       this.droppedFrameWindows = 0;
-      const next = [...QUALITY_HEIGHTS].reverse().find(height => height < sample.outputHeight && height >= minimum);
+      const next = [...AUTO_HEIGHTS].reverse().find(height => height < sample.outputHeight && height >= minimum);
       if (next !== undefined) {
         this.recovering = true;
         recordDecision(reason);
@@ -108,7 +108,7 @@ export class AutoQualityAdapter {
     const required = this.recovering ? HEALTHY_WINDOWS_AFTER_DOWNSHIFT : HEALTHY_WINDOWS_FOR_UPGRADE;
     if (this.healthyWindows >= required) {
       const maximum = sample.maxHeight ?? sample.outputHeight;
-      const next = QUALITY_HEIGHTS.find(height => height > sample.outputHeight && height <= maximum);
+      const next = AUTO_HEIGHTS.find(height => height > sample.outputHeight && height <= maximum);
       if (next !== undefined) {
         this.healthyWindows = 0;
         this.recovering = false;

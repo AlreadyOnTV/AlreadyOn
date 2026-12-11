@@ -78,13 +78,20 @@ test('a wide film steps up from its fitted quality rung', () => {
   assert.equal(sample(30_000), 1080);
 });
 
-test('a failed upgrade waits a full recovery window and a 4K client may retry 4K', () => {
+test('a failed upgrade waits for recovery and Auto never probes above 1080p', () => {
   const adapter = new AutoQualityAdapter();
   adapter.upgradeFailed();
   const sample = (nowMs: number) =>
-    adapter.observe({ nowMs, outputHeight: 1080, maxHeight: 2160, bufferedSeconds: 5 }, true);
+    adapter.observe({ nowMs, outputHeight: 720, maxHeight: 2160, bufferedSeconds: 5 }, true);
   for (let i = 1; i < 12; i++) assert.equal(sample(i * 5_000), null);
-  assert.equal(sample(60_000), 2160);
+  assert.equal(sample(60_000), 1080);
+  adapter.reset();
+  for (let i = 13; i < 30; i++) {
+    assert.equal(adapter.observe({
+      nowMs: i * 5_000, outputHeight: 1080, maxHeight: 2160, bufferedSeconds: 5,
+    }, true), null);
+    assert.equal(adapter.decision, undefined);
+  }
 });
 
 test('a steady shallow buffer holds quality without prompting an upgrade or downgrade', () => {

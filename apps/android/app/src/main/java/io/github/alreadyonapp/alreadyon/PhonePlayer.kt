@@ -342,7 +342,7 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                             addAll(listOf(2160, 1080, 720, 480, 360).filter { it <= maximum })
                                             if (!tv) add(240)
                                         }
-                                        (listOf(0) + (heights + state.quality).distinct().sortedDescending().filter { it == 0 || it <= (state.playback?.sourceHeight ?: 720) || it == state.quality }).forEach { height ->
+                                        (listOf(0) + (heights + state.quality).distinct().sortedDescending().filter { it == 0 || it <= (state.playback?.sourceRungHeight ?: 720) || it == state.quality }).forEach { height ->
                                             PlayerMenuItem(text = { Text((if (height == state.quality) "✓ " else "") + if (height == 0) "Auto" else if (height == 2160) "4K" else "${height}p") },
                                                 onClick = { menu = false; interact { model.setQuality(height) } }, autofocus = tv && height == state.quality)
                                         }
