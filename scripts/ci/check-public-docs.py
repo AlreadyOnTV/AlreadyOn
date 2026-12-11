@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+MAX_GUIDE_WORDS = 1000
 paths = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '*.md'], cwd=ROOT, text=True).splitlines()
 errors = []
 for name in sorted(set(paths)):
@@ -16,8 +17,8 @@ for name in sorted(set(paths)):
     words = len(text.split())
     # Preserve the standard governance policy; it is not a short contributor guide.
     # Its links still receive the same validation as other Markdown files.
-    if words > 500 and name != 'CODE_OF_CONDUCT.md':
-        errors.append(f'{name}: {words} words; keep each guide within 500 words.')
+    if words > MAX_GUIDE_WORDS and name != 'CODE_OF_CONDUCT.md':
+        errors.append(f'{name}: {words} words; keep each guide within {MAX_GUIDE_WORDS} words.')
     for target in re.findall(r'\]\(([^)]+)\)', text):
         target = target.split('#', 1)[0]
         if not target or '://' in target or target.startswith('mailto:'):

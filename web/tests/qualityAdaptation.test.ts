@@ -58,12 +58,12 @@ test('normal segment variation within the live buffer target permits an upgrade'
   const adapter = new AutoQualityAdapter();
   const sample = (nowMs: number, bufferedSeconds: number) =>
     adapter.observe({ nowMs, bufferedSeconds, outputHeight: 720, maxHeight: 1080 }, true);
-  assert.equal(sample(5_000, 4.9), null);
-  assert.equal(sample(10_000, 3.2), null);
-  assert.equal(sample(15_000, 4.1), null);
-  assert.equal(sample(20_000, 4.9), null);
-  assert.equal(sample(25_000, 3.2), null);
-  assert.equal(sample(30_000, 4.1), 1080);
+  assert.equal(sample(5_000, 4.8), null);
+  assert.equal(sample(10_000, 2.6), null);
+  assert.equal(sample(15_000, 4.7), null);
+  assert.equal(sample(20_000, 2.5), null);
+  assert.equal(sample(25_000, 4.6), null);
+  assert.equal(sample(30_000, 2.4), 1080);
 });
 
 
@@ -73,12 +73,13 @@ test('a wide film steps up from its fitted quality rung', () => {
   assert.equal(outputHeight, 720);
   assert.equal(qualityRungHeight(1920, 800), 1080);
   assert.equal(qualityRungHeight(854, 356), 480);
+  assert.equal(qualityRungHeight(3838, 1600), 2160);
   const sample = (nowMs: number) => adapter.observe({ nowMs, bufferedSeconds: 4, outputHeight, maxHeight: 1080 }, true);
   for (let i = 1; i < 6; i++) assert.equal(sample(i * 5_000), null);
   assert.equal(sample(30_000), 1080);
 });
 
-test('a failed upgrade waits for recovery and Auto never probes above 1080p', () => {
+test('a failed upgrade waits for recovery and Auto can advance to 4K', () => {
   const adapter = new AutoQualityAdapter();
   adapter.upgradeFailed();
   const sample = (nowMs: number) =>
@@ -86,10 +87,14 @@ test('a failed upgrade waits for recovery and Auto never probes above 1080p', ()
   for (let i = 1; i < 12; i++) assert.equal(sample(i * 5_000), null);
   assert.equal(sample(60_000), 1080);
   adapter.reset();
-  for (let i = 13; i < 30; i++) {
-    assert.equal(adapter.observe({
-      nowMs: i * 5_000, outputHeight: 1080, maxHeight: 2160, bufferedSeconds: 5,
-    }, true), null);
+  const sample1080 = (i: number, maxHeight: number) => adapter.observe({
+    nowMs: i * 5_000, outputHeight: 1080, maxHeight, bufferedSeconds: 5,
+  }, true);
+  for (let i = 13; i < 18; i++) assert.equal(sample1080(i, 2160), null);
+  assert.equal(sample1080(18, 2160), 2160);
+  adapter.reset();
+  for (let i = 19; i < 30; i++) {
+    assert.equal(sample1080(i, 1080), null);
     assert.equal(adapter.decision, undefined);
   }
 });
@@ -98,7 +103,7 @@ test('a steady shallow buffer holds quality without prompting an upgrade or down
   const adapter = new AutoQualityAdapter();
   for (let i = 0; i < 12; i++) {
     assert.equal(adapter.observe({
-      nowMs: i * 5_000, outputHeight: 720, bufferedSeconds: 2.5,
+      nowMs: i * 5_000, outputHeight: 720, maxHeight: 1080, bufferedSeconds: 1.9,
     }, true), null);
   }
 });

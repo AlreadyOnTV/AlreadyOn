@@ -407,6 +407,13 @@ export function Player({
   const [clientQualityMax, setClientQualityMax] = useState(1080);
   const clientQualityMaxRef = useRef(clientQualityMax);
   const quality = chosen?.profileId === currentUserId ? chosen.value : stored;
+  const qualitySession = session?.channelId === channelId ? session : undefined;
+  const sourceVideo = qualitySession?.details?.sourceVideo;
+  const outputVideo = qualitySession?.details?.outputVideo;
+  const sourceQuality = sourceVideo ? qualityRungHeight(sourceVideo.width, sourceVideo.height) :
+    (qualitySession?.sourceHeight ?? 720);
+  const displayedQuality = quality === 0 ? 0 : outputVideo ?
+    qualityRungHeight(outputVideo.width, outputVideo.height) : Math.min(quality, sourceQuality);
   const qualityRef = useRef(quality);
   const appliedQuality = useRef(quality);
   const autoQualityHeight = useRef(720);
@@ -1420,6 +1427,7 @@ export function Player({
             return;
           }
         }
+        if (manual) qualityAdapter.reset(true);
         if (
           !released &&
           old &&
@@ -1760,18 +1768,15 @@ export function Player({
             setControlsDismissed(true);
             setIdle(true);
           }}
-          session={session.channelId === channelId ? session : undefined}
+          session={qualitySession}
           paused={paused}
           time={clock.time}
           duration={clock.duration}
           volume={volume}
           muted={muted}
-          quality={quality}
+          quality={displayedQuality}
           qualities={QUALITY_HEIGHTS.filter(
-            (h) =>
-              (h >= 360 && h <= clientQualityMax) &&
-              (!session.details?.sourceVideo || h <= qualityRungHeight(
-                session.details.sourceVideo.width, session.details.sourceVideo.height)),
+            (h) => h >= 360 && h <= Math.min(clientQualityMax, sourceQuality),
           )}
           tracks={session.subtitles ?? []}
           audioTracks={session.audioTracks ?? []}

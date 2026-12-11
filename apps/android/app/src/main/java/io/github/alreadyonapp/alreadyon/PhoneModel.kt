@@ -6,6 +6,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.SystemClock
+import android.util.Log
 import android.view.Display
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -97,8 +98,13 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             adaptiveRequest = null
             return
         }
+        val maximum = minOf(media.sourceRungHeight, maximumQuality())
         val height = autoQuality.observe(bufferedMs, buffering, media.outputRungHeight,
-            minOf(media.sourceRungHeight, maximumQuality()), autoMinimumHeight, droppedFrames, frameRate)
+            maximum, autoMinimumHeight, droppedFrames, frameRate)
+        if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
+            Log.d(PLAYBACK_LOG_TAG, "Auto sample revision=$revision output=${media.outputRungHeight} ceiling=$maximum " +
+                "bufferMs=$bufferedMs buffering=$buffering droppedFrames=$droppedFrames requested=$height")
+        }
         val decision = autoQuality.decision
         if (height != null && decision != null) adaptiveRequest = height to decision
     }
@@ -672,6 +678,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             pendingManualQuality = media.revision
                         }
                         compareManualQuality = false
+                        autoQuality.reset()
+                        adaptiveRequest = null
                         update { it.copy(playback = media, playbackReady = false, profile = it.profile?.copy(lastChannel = channel.id),
                             subtitleIndex = selectedSubtitle(media, state.value.profile ?: profile),
                             subtitleFileId = media.mediaFileId) }
@@ -729,6 +737,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                                 }
                                             }
                                         } else release(nextToken)
+                                    }
+                                    if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
+                                        Log.d(PLAYBACK_LOG_TAG, "Auto replacement requested=$nextHeight " +
+                                            "reason=${decision.reason} candidate=${next?.second?.outputRungHeight} adopted=$adopted")
                                     }
                                     if (decision.reason == "healthy" && !adopted) autoQuality.upgradeFailed()
                                 }

@@ -4,6 +4,24 @@ package io.github.alreadyonapp.alreadyon
 
 import java.util.Locale
 
+// Keep the requested ceiling for the next tune and show the current output in the menu.
+internal fun displayedQuality(state: PhoneState): Int {
+    if (state.quality == 0) return 0
+    val media = state.playback ?: return state.quality
+    return media.outputRungHeight.takeIf { it > 0 } ?: minOf(state.quality, media.sourceRungHeight)
+}
+
+internal fun manualQualityChoices(state: PhoneState, minimum: Int, maximum: Int): List<Int> {
+    val ceiling = minOf(maximum, state.playback?.sourceRungHeight ?: 720)
+    return qualityHeights.asReversed().filter { it in minimum..ceiling }
+}
+
+internal fun qualityLabel(height: Int): String = when (height) {
+    0 -> "Auto"
+    2160 -> "4K"
+    else -> "${height}p"
+}
+
 /** Only detected language codes belong in status rows; names and und are unknown. */
 internal fun playerLanguage(code: String?): String {
     val language = code.orEmpty().trim().lowercase(Locale.ROOT).replace('_', '-').substringBefore('-')
@@ -13,7 +31,7 @@ internal fun playerLanguage(code: String?): String {
 internal fun playerMenuLabel(label: String, state: PhoneState): String {
     val playback = state.playback
     val status = when (label) {
-        "Quality" -> if (state.quality == 0) "auto" else if (state.quality == 2160) "4K" else "${state.quality}p"
+        "Quality" -> displayedQuality(state).let { if (it == 0) "auto" else qualityLabel(it) }
         "Audio Tracks" -> playerLanguage(playback?.audioTracks?.find { it.index == playback.selectedAudioIndex }?.language)
         "Subtitles" -> if (state.subtitleIndex != null && state.subtitleFileId == playback?.mediaFileId &&
             playback?.subtitleTracks?.any { it.index == state.subtitleIndex } == true) "on" else "off"

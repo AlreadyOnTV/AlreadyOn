@@ -2,27 +2,27 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-Clients show “Tuning” while opening the saved channel’s current airing via direct play, remux or bounded transcoding. Browsers probe hls.js and native HLS. [Startup benchmarks](BACKGROUND_JOBS.md) gate playback.
+Clients show “Tuning” while starting direct play, remux or transcoding. Browsers probe hls.js and native HLS. [Startup benchmarks](BACKGROUND_JOBS.md) gate playback.
 
 ## Controls
 
-WebUI saves volume per profile and browser, including zero. Guide loads and profile switches start muted. The mute button, `m` or entering fullscreen restores volume. Clearing site data resets it.
+WebUI saves volume per profile and browser, including zero. Guide loads and profile switches start muted. Unmute with the mute button, `m` or fullscreen. Clearing site data resets volume.
 
-Web channel metadata starts the overlay timer, which persists across programmes on that channel. Changing profile or preferred audio language clears manual subtitles.
+The web overlay timer persists across programmes on the same channel. Changing profile or preferred audio language clears manual subtitles.
 
-Tablets have a large portrait player, a compact landscape player and manual fullscreen. Rotating to portrait restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
+Tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
 
-On Android phones and tablets, the guide and picture-in-picture keep the display awake. Playback continues when hidden, respecting mute, the power button and screen timeout. Pausing, exiting playback or dismissing the task ends background playback.
+Android mobile guide and picture-in-picture keep the display awake. Background playback respects mute, power and screen timeout. Pausing, exiting playback or dismissing the task ends it.
 
-Device settings control brightness and typography. Clients ignore legacy `fontLevel` and `brightnessLevel` fields. See [channel navigation](CHANNEL_NAVIGATION.md).
+Device settings control brightness and typography. Legacy `fontLevel` and `brightnessLevel` fields are ignored. See [channel navigation](CHANNEL_NAVIGATION.md).
 
 ## Sessions
 
-Tunes use scoped credentials and leases. Token revocation is idempotent and scoped to the principal and channel. Dashboard programme times include commercials when available. See [OpenAPI](../api/openapi.yaml).
+Tune leases and idempotent token revocation are scoped to the principal and channel. Dashboard programme times include commercials when available. See [OpenAPI](../api/openapi.yaml).
 
-Android and WebUI players check server health up to five times, five seconds apart. Recovery rejoins the same live channel. If every check fails, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain their own messages.
+Android and WebUI check server health up to five times, five seconds apart. Recovery rejoins the channel. If checks fail, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain distinct messages.
 
-Schedules use UTC. Playback runs eight seconds behind the server clock. Clients can prepare airings eight seconds early, respect retry hints and cancel obsolete work on channel changes. See [scheduling](SCHEDULING.md).
+Schedules use UTC. Playback runs eight seconds behind the server clock. Clients can prepare airings eight seconds early, honor retry hints and cancel obsolete tunes. See [scheduling](SCHEDULING.md).
 
 ## Auto quality
 
@@ -32,16 +32,20 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 | Browser | 360p | 720p |
 | Android TV | 360p | 720p |
 
-Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Auto stops probing at 1080p. Manually select 4K when the device and source support it. Compatible HDR can direct-play.
+All clients sample every five seconds. Upgrades need six consecutive samples with at least two seconds buffered and no stall or significant frame loss. After a downshift or failed upgrade, twelve healthy samples are required. Two consecutive stall samples or three with significant frame loss can trigger a downshift.
 
-Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding](VIDEO_PROCESSING.md) for Quick and Full calibration.
+Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
+
+The manual ceiling carries across channels. The menu lists presets within source and device limits and marks the current output in manual mode.
+
+Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding calibration](VIDEO_PROCESSING.md).
 
 ## Processing and validation
 
 FFmpeg uses bounded workers and can pause competing background work for expensive HDR conversions. MPEG-TS HLS converts 7.1 audio to 5.1 AAC. Direct play can preserve supported layouts.
 
-At airing boundaries, unmeasured conversions can use the single-rendition fallback within CPU, memory and slot budgets. Measured-unsustainable pipelines are blocked. HDR requires a matching conversion pipeline.
+At airing boundaries, unmeasured conversions can fall back to one rendition within CPU, memory and slot budgets. Unsustainable pipelines are blocked. HDR requires a matching pipeline.
 
-Keep media mounts read-only and restrict writers. FFmpeg reopens validated paths, so root confinement alone cannot eliminate pathname races.
+Keep media mounts read-only and restrict writers. FFmpeg reopens validated paths, leaving a risk of pathname races.
 
-Use synthetic fixtures for tuning, seeking, transitions, lease cleanup and concurrency. Test direct play, remux, transcode and GPU hardware. See [runtime tests](../tests/integration/README.md) and [TLS](TLS.md).
+Use synthetic fixtures for tuning, seeking, transitions, lease cleanup and concurrency. Cover direct play, remux, transcode and GPU. See [runtime tests](../tests/integration/README.md) and [TLS](TLS.md).

@@ -25,6 +25,22 @@ class NativeAutoQualityTest {
         assertEquals(1080, auto.observe(4100, false, 720, 1080))
     }
 
+    @Test fun healthyLiveBufferCanDipBelowLoadControlsRefillTarget() {
+        val auto = NativeAutoQuality()
+        for (buffer in listOf(4800L, 2600, 4700, 2500, 4600)) {
+            assertNull(auto.observe(buffer, false, 720, 1080))
+        }
+        assertEquals(1080, auto.observe(2400, false, 720, 1080))
+    }
+
+    @Test fun shallowBufferResetsTheUpgradeWindow() {
+        val auto = NativeAutoQuality()
+        repeat(5) { assertNull(auto.observe(4000, false, 720, 1080)) }
+        assertNull(auto.observe(1900, false, 720, 1080))
+        repeat(5) { assertNull(auto.observe(4000, false, 720, 1080)) }
+        assertEquals(1080, auto.observe(4000, false, 720, 1080))
+    }
+
     @Test fun bufferedSamplesStepDownFasterThanTheyStepUp() {
         val auto = NativeAutoQuality()
         assertNull(auto.observe(1000, false, 360, 720, minimum = 240))
@@ -56,8 +72,11 @@ class NativeAutoQualityTest {
         repeat(11) { assertNull(auto.observe(5000, false, 720, 2160)) }
         assertEquals(1080, auto.observe(5000, false, 720, 2160))
         auto.reset()
+        repeat(5) { assertNull(auto.observe(5000, false, 1080, 2160)) }
+        assertEquals(2160, auto.observe(5000, false, 1080, 2160))
+        auto.reset()
         repeat(20) {
-            assertNull(auto.observe(5000, false, 1080, 2160))
+            assertNull(auto.observe(5000, false, 1080, 1080))
             assertNull(auto.decision)
         }
     }

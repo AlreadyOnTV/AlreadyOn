@@ -5,8 +5,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
-private val autoQualityHeights = qualityHeights.dropLast(1)
+internal val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
 
 // A wide film fills the 16:9 quality box horizontally before filling its height.
 internal fun qualityRungHeight(width: Int, height: Int): Int {
@@ -48,7 +47,6 @@ internal class NativeAutoQuality {
         minimum: Int = 360, droppedFrames: Int = 0, frameRate: Float = 24f): Int? {
         val prior = previousBuffer ?: bufferedMs
         previousBuffer = bufferedMs
-        val draining = prior - bufferedMs > 2000
         val framePressure = droppedFrames >= maxOf(6, kotlin.math.ceil(frameRate * 0.25).toInt())
         stalls = if (buffering) stalls + 1 else 0
         frameLoss = if (!buffering && framePressure) frameLoss + 1 else 0
@@ -57,11 +55,14 @@ internal class NativeAutoQuality {
             frameLoss >= 3 -> "dropped_frames"
             else -> null
         }
-        healthy = if (!buffering && !framePressure && bufferedMs >= 3000 && !draining) healthy + 1 else 0
+        // Load control starts refilling below 3 seconds. A periodic sample can
+        // land before a 2-second HLS segment arrives even during smooth playback.
+        val hasSegmentBuffered = bufferedMs >= 2000
+        healthy = if (!buffering && !framePressure && hasSegmentBuffered) healthy + 1 else 0
         if (reason != null) {
             stalls = 0
             frameLoss = 0
-            val next = autoQualityHeights.lastOrNull { it < height && it >= minimum }
+            val next = qualityHeights.lastOrNull { it < height && it >= minimum }
             if (next != null) {
                 recovering = true
                 decision = NativeAutoDecision(reason, bufferedMs, prior - bufferedMs, droppedFrames)
@@ -69,7 +70,7 @@ internal class NativeAutoQuality {
             return next
         }
         if (healthy >= (if (recovering) 12 else 6)) {
-            val next = autoQualityHeights.firstOrNull { it > height && it <= maximum }
+            val next = qualityHeights.firstOrNull { it > height && it <= maximum }
             if (next != null) {
                 healthy = 0
                 recovering = false

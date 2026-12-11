@@ -24,7 +24,7 @@ export interface ControlsProps {
   duration: number;
   volume: number;
   muted: boolean;
-  // The viewer's quality ceiling (0 = automatic) and the heights the source can offer.
+  // The active output (0 = automatic) and the presets the source can offer.
   quality: number;
   qualities: number[];
   tracks: SubtitleTrack[];
@@ -326,12 +326,13 @@ export function PlayerControls(p: ControlsProps) {
             ‹ Quality
           </button>
           <div className="playback-menu-list">
-            {[0, ...p.qualities].map((h) => (
+            {[0, ...new Set([...p.qualities, p.quality].filter((h) => h > 0))].map((h) => (
               <button
                 {...noFocus}
                 key={h}
                 role="menuitemradio"
                 aria-checked={p.quality === h}
+                disabled={h !== 0 && !p.qualities.includes(h)}
                 onClick={() => {
                   p.onQuality(h);
                   setMenu(null);
