@@ -15,6 +15,7 @@ export interface PlaybackSession {
   details?: StreamDetails;
   runtime?: { cpuUtil?: number };
   autoCapacityPressure?: boolean;
+  reportsQualityChange?: boolean;
   autoQualityCeiling?: number;
 }
 export interface VideoDetails { codec: string; profile?: string; width: number; height: number; fps: number; bitrate: number; pixelFormat?: string; dynamicRange: string; method: string }

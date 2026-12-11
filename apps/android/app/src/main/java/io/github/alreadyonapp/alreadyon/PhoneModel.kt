@@ -37,7 +37,7 @@ internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE }
 internal data class PhonePlayback(val url: String, val title: String, val startMs: Long, val revision: Long, val hlsTargetMs: Long? = null, val capturedAt: Long = SystemClock.elapsedRealtime(), val requestedAt: Long = capturedAt,
     val seriesTitle: String = "", val episodeLabel: String = "", val mediaFileId: Long = -1, val sourceHeight: Int = 720, val uhd: Boolean = false,
     val selectedAudioIndex: Int? = null, val audioTracks: List<PhoneTrack> = emptyList(), val subtitleTracks: List<PhoneTrack> = emptyList(),
-    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null)
+    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null, val reportsQualityChange: Boolean = false)
 internal data class PhoneState(
     val username: String = "", val role: String = "viewer", val mustChangePassword: Boolean = false,
     val passwordLocked: Boolean = true, val settings: String? = null, val notice: String? = null,
@@ -427,9 +427,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setQuality(height: Int) {
+        val previous = state.value.playback
         if (height == 0) autoHeight = autoStartHeight
         update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality(it.playback?.uhd == true))) }
-        state.value.channel?.let { watch(it, restart = true) }
+        state.value.channel?.let { watch(it, restart = true, manualFrom = previous) }
     }
     fun setAudio(track: PhoneTrack) {
         if (state.value.profile?.subtitleMode == "other_audio") {
@@ -544,7 +545,12 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         update { PhoneState(origin = it.origin, serverName = it.serverName, trustedCa = it.trustedCa) }
     }
 
-    fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false) {
+    private var activityViewerId: String? = null
+    private var activityWatch = 0L
+    private var lastQualityChange: String? = null
+    private var pendingManualQuality: Long? = null
+
+    fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false, manualFrom: PhonePlayback? = null) {
         // Opening an already playing channel must not tear down its lease and buffer again.
         if (!restart && state.value.channel?.id == channel.id && state.value.playback != null) return
         val api = client ?: return
@@ -559,7 +565,13 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         autoQualityCeiling = 0
         autoQuality.reset(newWatch = true)
         val requestedAt = SystemClock.elapsedRealtime()
-        val viewerId = UUID.randomUUID().toString()
+        if (state.value.channel?.id != channel.id || viewing?.isActive != true) {
+            activityViewerId = null
+            lastQualityChange = null
+        }
+        val viewerId = activityViewerId ?: UUID.randomUUID().toString().also { activityViewerId = it }
+        val watchId = ++activityWatch
+        pendingManualQuality = null
         val previous = viewing
         previous?.cancel()
         update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false,
@@ -627,7 +639,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                 qualityRungHeight(it.optInt("width"), it.optInt("height"))
                             } ?: 0,
                             streamOffsetSeconds = if (direct) 0.0 else tune.optDouble("streamOffsetSeconds"),
-                            entryStartsAt = tune.getString("entryStartsAt"),
+                            entryStartsAt = tune.getString("entryStartsAt"), reportsQualityChange = tune.optBoolean("reportsQualityChange"),
                             trustedCa = state.value.trustedCa, hlsOriginMs = tune.optString("hlsOrigin").takeIf { it.isNotBlank() }?.let { Instant.parse(it).toEpochMilli() })
                         ready = true
                         return Triple(token, media, remainingMs)
@@ -635,6 +647,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                         if (!ready) token?.let { release(it) }
                     }
                 }
+                var compareManualQuality = manualFrom != null
                 while (true) {
                     val capacityDeadline = SystemClock.elapsedRealtime() + 45_000
                     val initial = whileCapacityBusy(capacityDeadline) { prepare(autoHeight, 90_000) }
@@ -642,18 +655,25 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     var token = initialToken
                     var media = initialMedia
                     try {
+                        if (compareManualQuality && manualFrom != null && manualFrom.entryStartsAt == media.entryStartsAt &&
+                            manualFrom.mediaFileId == media.mediaFileId &&
+                            (manualFrom.outputRungHeight.takeIf { it > 0 } ?: manualFrom.sourceRungHeight) !=
+                            (media.outputRungHeight.takeIf { it > 0 } ?: media.sourceRungHeight)) {
+                            pendingManualQuality = media.revision
+                        }
+                        compareManualQuality = false
                         update { it.copy(playback = media, playbackReady = false, profile = it.profile?.copy(lastChannel = channel.id),
                             subtitleIndex = selectedSubtitle(media, state.value.profile ?: profile),
                             subtitleFileId = media.mediaFileId) }
                         activityStarted = true
-                        reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused)
+                        reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused, lastQualityChange.takeIf { media.reportsQualityChange })
                         val boundary = SystemClock.elapsedRealtime() + remainingMs
                         var lastStatusAt = SystemClock.elapsedRealtime()
                         while (SystemClock.elapsedRealtime() < boundary) {
                             delay(minOf(5_000, (boundary - SystemClock.elapsedRealtime()).coerceAtLeast(1)))
                             val elapsed = SystemClock.elapsedRealtime()
                             if (elapsed < boundary) {
-                                reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused)
+                                reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused, lastQualityChange.takeIf { media.reportsQualityChange })
                                 val adaptive = adaptiveRequest
                                 adaptiveRequest = null
                                 if (adaptive != null && state.value.quality == 0 && !state.value.paused) {
@@ -676,6 +696,12 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                                 if (prepared && !state.value.paused && state.value.quality == 0) {
                                                     val oldToken = token
                                                     token = nextToken
+                                                    val raised = nextMedia.outputRungHeight > media.outputRungHeight
+                                                    lastQualityChange = when {
+                                                        raised && decision.reason == "healthy" -> "increased"
+                                                        !raised && decision.reason != "healthy" -> decision.reason
+                                                        else -> "undetermined"
+                                                    }
                                                     media = nextMedia
                                                     autoHeight = nextHeight
                                                     autoQuality.reset()
@@ -714,7 +740,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     reconnectPlayback()
                 } else update { it.copy(playback = null, error = safeError(e)) }
             } finally {
-                if (activityStarted) withContext(NonCancellable) { endActivity(api, viewerId) }
+                // A same-channel restart retains the activity row and its history.
+                if (activityStarted && (activityWatch == watchId || activityViewerId != viewerId)) {
+                    withContext(NonCancellable) { endActivity(api, viewerId) }
+                }
             }
         }
     }
@@ -733,6 +762,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     fun playbackStarted(revision: Long) {
         if (state.value.playback?.revision == revision) {
             recoveryTune = false
+            if (pendingManualQuality == revision) {
+                lastQualityChange = "user"
+                pendingManualQuality = null
+            }
             update { it.copy(playbackReady = true) }
         }
     }
@@ -844,13 +877,13 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         JSONObject(api.request("/api/playback/status", "POST", JSONObject().put("channelId", channel).put("token", token), timeoutMs = 4000))
 
     private suspend fun reportActivity(api: ServerClient, viewerId: String, channel: Long, token: String,
-        profileId: Long, paused: Boolean) {
+        profileId: Long, paused: Boolean, qualityChange: String?) {
         withTimeoutOrNull(4000) {
             try {
                 api.request("/api/playback/activity", "POST", JSONObject()
                     .put("viewerId", viewerId).put("channelId", channel).put("token", token)
                     .put("profileId", profileId).put("paused", paused)
-                    .put("appVersion", BuildConfig.VERSION_NAME))
+                    .put("appVersion", BuildConfig.VERSION_NAME).put("qualityChange", qualityChange))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

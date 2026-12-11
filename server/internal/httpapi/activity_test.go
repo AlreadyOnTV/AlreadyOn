@@ -116,11 +116,15 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 		return token
 	}
 	clientVersion := ""
+	qualityChange := ""
 	report := func(token, viewer, credential string, intend int) {
 		t.Helper()
 		versionField := ""
 		if clientVersion != "" {
 			versionField = fmt.Sprintf(`,"appVersion":%q`, clientVersion)
+		}
+		if qualityChange != "" {
+			versionField += fmt.Sprintf(`,"qualityChange":%q`, qualityChange)
 		}
 		w := call("POST", "/api/playback/activity", fmt.Sprintf(`{"viewerId":%q,"channelId":999,"token":%q,"profileId":1,"latencyMs":12%s}`, viewer, token, versionField), credential)
 		if w.Code != intend {
@@ -141,6 +145,31 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	if len(first) != 1 || first[0].User != "owner" || first[0].Profile != "Admin" || first[0].Channel != "CH 999 - Synthetic" || first[0].Program != "Mayday (2026)" || first[0].SourceIP != "192.0.2.10" || first[0].BandwidthMbps != nil || first[0].AppVersion != "" || !first[0].StartedAt.Equal(clock.now) || first[0].PlaybackPositionSeconds == nil || *first[0].PlaybackPositionSeconds != 900 {
 		t.Fatalf("first=%+v", first)
 	}
+	if first[0].LastQualityChange != "Initial session quality" {
+		t.Fatalf("initial reason = %q", first[0].LastQualityChange)
+	}
+	for _, test := range []struct{ code, label string }{
+		{"server_ceiling", "Shared Auto quality limit"},
+		{"low_buffer", "Low playback buffer"},
+		{"draining_buffer", "Playback buffer draining"},
+		{"dropped_frames", "Dropped video frames"},
+		{"buffering", "Player buffering"},
+		{"undetermined", "Cause undetermined"},
+		{"increased", "Quality successfully increased"},
+		{"user", "User changed"},
+	} {
+		qualityChange = test.code
+		report(token, viewer, raw, 204)
+		qualityChange = ""
+		report(token, viewer, raw, 204)
+		if got := snapshot()[0].LastQualityChange; got != test.label {
+			t.Fatalf("quality reason = %q, want %q", got, test.label)
+		}
+	}
+	qualityChange = "unsupported"
+	report(token, viewer, raw, 400)
+	qualityChange = ""
+	report(token, viewer, raw, 204)
 	if first[0].PlaybackDurationSeconds == nil || *first[0].PlaybackDurationSeconds != 1320 {
 		t.Fatalf("program duration=%v, want 1320 seconds", first[0].PlaybackDurationSeconds)
 	}
@@ -195,6 +224,13 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	versions := map[string]bool{}
 	for _, row := range concurrent {
 		versions[row.AppVersion] = true
+		want := "Initial session quality"
+		if row.AppVersion == "web-fixture_1234567" {
+			want = "User changed"
+		}
+		if row.LastQualityChange != want {
+			t.Fatalf("client quality reasons mixed: %+v", concurrent)
+		}
 	}
 	if !versions["web-fixture_1234567"] || !versions["26.10.25-alpha1"] {
 		t.Fatalf("client versions mixed: %+v", concurrent)

@@ -1464,6 +1464,18 @@ const noWorkers = async (unreleased = () => 0) => {
       (await height()) === 720,
       `Expected Auto to start at 720p, got ${await height()}p`,
     );
+    const waitForQualityReason = (height, reason) => page.waitForFunction(
+      async ({ height, reason }) => {
+        const response = await fetch("/api/server/activity", { cache: "no-store" });
+        if (!response.ok) return false;
+        const { sessions } = await response.json();
+        return sessions.some(session => session.outputVideo.height === height &&
+          session.lastQualityChange === reason);
+      },
+      { height, reason },
+      { polling: 1000, timeout: 15000 },
+    );
+    await waitForQualityReason(720, "Initial session quality");
     // The Settings menu order; Playback Details puts the live panel in the top left corner.
     await page.locator(".playback-player").hover();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -1583,6 +1595,7 @@ const noWorkers = async (unreleased = () => 0) => {
       null,
       { timeout: 30000 },
     );
+    await waitForQualityReason(480, "User changed");
     const after = await page.evaluate(() =>
       Number(document.querySelector("video").dataset.scheduleTime),
     );
@@ -4168,6 +4181,7 @@ const noWorkers = async (unreleased = () => 0) => {
       "Activity includes video and audio reasons",
     );
     const sessionCard = dashboard.locator(".activity-session").first();
+    assert(await sessionCard.locator("dt").last().textContent() === "Last Quality Change", "Session quality reason is the last field");
     assert(
       (await sessionCard.locator("dt").allTextContents()).join("|") ===
         "User|Profile|App Version|Client Device|Playback Time|Client IP|Bandwidth|Transcoding",

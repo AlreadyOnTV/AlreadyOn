@@ -36,8 +36,10 @@ import type { AudioTrack, PlaybackSession, SubtitleTrack } from "./types";
 import "./Player.css";
 
 type Authorization = Pick<PlaybackSession, "token" | "channelId">;
+type QualityChange = "user" | "increased" | "undetermined" | Exclude<AutoDecision["reason"], "healthy">;
 // quality is the ceiling this stream was requested with (0 = automatic).
 type Prepared = {
+  qualityChange?: QualityChange;
   value: PlaybackSession;
   receivedAt: number;
   requestedAt: number;
@@ -77,7 +79,7 @@ interface PlayerApi {
   sourceTime: () => number | null;
   pause: () => void;
   resume: () => void;
-  requality: () => Promise<void>;
+  requality: (manual?: boolean) => Promise<void>;
 }
 
 const CONTROLS_IDLE_MS = 3000;
@@ -406,19 +408,23 @@ export function Player({
   const qualityRef = useRef(quality);
   const appliedQuality = useRef(quality);
   const autoQualityHeight = useRef(720);
+  const manualQuality = useRef<number | null>(null);
   const chooseQuality = (height: number) => {
     const resetAuto = height === 0 && autoQualityHeight.current !== 720;
     if (height === 0) autoQualityHeight.current = 720;
     writeQuality(currentUserId, height);
     setChosen({ profileId: currentUserId, value: height });
-    if (resetAuto && qualityRef.current === 0) void api.current?.requality();
+    if (height !== qualityRef.current) manualQuality.current = height;
+    if (resetAuto && qualityRef.current === 0) void api.current?.requality(true);
   };
 
   useEffect(() => {
     qualityRef.current = quality;
     if (appliedQuality.current === quality) return;
     appliedQuality.current = quality;
-    void api.current?.requality();
+    const manual = manualQuality.current === quality;
+    manualQuality.current = null;
+    void api.current?.requality(manual);
   }, [quality]);
 
   useEffect(() => {
@@ -483,6 +489,7 @@ export function Player({
     let bufferTimer: ReturnType<typeof setTimeout> | undefined;
     let moving = false;
     let swapping = false;
+    let pendingManualQuality = false;
     // Only the viewer's own pause counts: a paused player stays paused when new
     // data arrives or the next program starts.
     let userPaused = false;
@@ -496,6 +503,7 @@ export function Player({
     let activityRequest: AbortController | undefined;
     let reportingActivity = false;
     let activityChanged = false;
+    let lastQualityChange: QualityChange | undefined;
     async function reportActivity() {
       if (stopped) return;
       if (reportingActivity) {
@@ -537,6 +545,7 @@ export function Player({
               profileId: currentUserId,
               latencyMs,
               appVersion: APP_VERSION,
+              qualityChange: s.reportsQualityChange ? lastQualityChange : undefined,
               paused: userPaused,
             }),
           });
@@ -957,6 +966,11 @@ export function Player({
       void video.play().catch(refused);
     };
     const playing = () => {
+      if (current?.qualityChange) {
+        lastQualityChange = current.qualityChange;
+        current.qualityChange = undefined;
+        void reportActivity();
+      }
       if (!video.dataset.firstPictureMs && video.dataset.startupStartedAt) {
         video.dataset.firstPictureMs = String(
           performance.now() - Number(video.dataset.startupStartedAt),
@@ -1047,7 +1061,7 @@ export function Player({
         video.pause();
         setPaused(true);
       },
-      requality: () => requality(),
+      requality: (manual) => requality(undefined, undefined, manual),
       resume: () => {
         userPaused = false;
         if (resumeFresh) {
@@ -1186,6 +1200,7 @@ export function Player({
           requestedAt: active.requestedAt,
           quality: active.quality,
           autoMaxHeight: active.autoMaxHeight,
+          qualityChange: active.qualityChange,
           audio: active.audio,
         };
         setSession(value);
@@ -1323,9 +1338,14 @@ export function Player({
     // Switches the airing entry to the newly chosen quality. The new stream is
     // prepared while the old one keeps playing; only then is the picture
     // swapped, holding the last frame for the moment the new stream needs.
-    async function requality(adaptiveHeight?: number, decision?: AutoDecision) {
-      if (stopped || moving || swapping || !current) return;
+    async function requality(adaptiveHeight?: number, decision?: AutoDecision, manual = false) {
+      if (stopped) return;
+      if (manual) pendingManualQuality = true;
+      if (moving || swapping || !current) return;
+      manual = pendingManualQuality;
+      pendingManualQuality = false;
       swapping = true;
+      const previous = current;
       const oldAutoHeight = autoQualityHeight.current;
       if (adaptiveHeight !== undefined) autoQualityHeight.current = adaptiveHeight;
       let released = false;
@@ -1373,6 +1393,11 @@ export function Player({
         }
         const old = current;
         if (stopped) return;
+        if (adaptiveHeight !== undefined && pendingManualQuality) {
+          if (qualityRef.current === 0 && autoQualityHeight.current === adaptiveHeight) autoQualityHeight.current = 720;
+          await drop(fresh.value.token);
+          return;
+        }
         if (adaptiveHeight !== undefined && old) {
           const oldOutput = old.value.details?.outputVideo;
           const newOutput = fresh.value.details?.outputVideo;
@@ -1404,6 +1429,20 @@ export function Player({
           next = null;
           void pending?.then((p) => (p ? drop(p.value.token) : undefined));
           const resumePosition = adaptiveHeight === undefined ? undefined : (scheduleTime() ?? undefined);
+          const before = previous.value.details?.outputVideo;
+          const after = fresh.value.details?.outputVideo;
+          if (before && after && previous.value.entryStartsAt === fresh.value.entryStartsAt &&
+              previous.value.mediaFileId === fresh.value.mediaFileId &&
+              (before.width !== after.width || before.height !== after.height)) {
+            if (manual) fresh.qualityChange = "user";
+            else if (decision) {
+              const raised = qualityRungHeight(after.width, after.height) >
+                qualityRungHeight(before.width, before.height);
+              fresh.qualityChange = raised
+                ? (decision.reason === "healthy" ? "increased" : "undetermined")
+                : (decision.reason === "healthy" ? "undetermined" : decision.reason);
+            }
+          }
           freeze();
           attach(fresh, true, resumePosition);
           if (old) void drop(old.value.token);
@@ -1433,6 +1472,7 @@ export function Player({
         return;
       } finally {
         swapping = false;
+        if (pendingManualQuality) void requality();
       }
       if (
         !stopped &&

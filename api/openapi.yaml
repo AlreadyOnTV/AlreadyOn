@@ -3503,6 +3503,10 @@ paths:
                   type: string
                   maxLength: 100
                   description: Client application build version, not the server version. Optional for older clients; omit when unknown. Control characters are rejected.
+                qualityChange:
+                  type: string
+                  enum: [user, increased, server_ceiling, low_buffer, draining_buffer, dropped_frames, buffering, undetermined]
+                  description: Last confirmed rendition change in this player session. Omit until a change is adopted and on servers without reportsQualityChange.
                 paused: { type: boolean }
       responses:
         "204": { description: Activity accepted }
@@ -3722,6 +3726,7 @@ components:
           encoder,
           bandwidthMbps,
           latencyMs,
+          lastQualityChange,
           appVersion,
           commercial,
           paused,
@@ -3771,6 +3776,10 @@ components:
         appVersion:
           type: string
           description: Client-reported application version; empty when unknown. Dashboards display Unknown for absent or empty values. Never inferred from the server version.
+        lastQualityChange:
+          type: string
+          enum: [Initial session quality, Quality successfully increased, User changed, Shared Auto quality limit, Low playback buffer, Playback buffer draining, Dropped video frames, Player buffering, Cause undetermined]
+          description: Client-confirmed reason for the last rendition change in this active session.
         playbackPositionSeconds:
           type: number
           minimum: 0
@@ -3939,6 +3948,9 @@ components:
             autoCapacityPressure:
               type: boolean
               description: Current output exceeds the shared Auto ceiling. Included for older clients.
+            reportsQualityChange:
+              type: boolean
+              description: Whether this server accepts qualityChange in playback activity reports.
             autoQualityCeiling:
               type: integer
               description: Shared ceiling for Auto video conversions, omitted when inactive. Clients may continue stepping upward below this ceiling and stop probing above it.

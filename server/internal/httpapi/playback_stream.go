@@ -62,6 +62,7 @@ type tuneResponse struct {
 	UHD                  bool `json:"uhd"`
 	AutoCapacityPressure bool `json:"autoCapacityPressure,omitempty"`
 	AutoQualityCeiling   int  `json:"autoQualityCeiling,omitempty"`
+	ReportsQualityChange bool `json:"reportsQualityChange"`
 	// Subtitles are the text tracks that can be fetched from the media listener.
 	AudioTracks []playback.AudioTrack    `json:"audioTracks"`
 	Subtitles   []playback.SubtitleTrack `json:"subtitles"`
@@ -582,7 +583,7 @@ func (p *PlaybackHTTP) tuneResult(r *http.Request, s playback.Session, token str
 	if !j.Plan.VideoCopy {
 		ceiling = p.Manager.AutoQualityCeiling()
 	}
-	return tuneResponse{ChannelNumber: c.Number, ChannelName: c.Name, Program: program, Session: s, Token: token, MediaURL: fmt.Sprintf("%s/media/%d", base, s.ChannelID), URL: fmt.Sprintf("%s/media/%d/%s?token=%s", base, s.ChannelID, name, url.QueryEscape(token)), HLSOrigin: origin, Plan: j.Plan, Ready: ready, ServerTime: p.Clock.Now(), EntryStartsAt: j.Entry.StartsAt, EntryEndsAt: j.Entry.EndsAt, SourceOffsetSeconds: j.Entry.SourceOffsetSeconds, StreamOffsetSeconds: j.Offset.Seconds(), MediaFileID: j.Entry.MediaFileID, Kind: string(j.Entry.Kind), PresentationDelaySeconds: playback.PresentationDelay.Seconds(), DurationSeconds: j.Source.DurationSeconds, SourceHeight: sourceHeight(j.Source), UHD: p.hardwareEncoderWorks(r.Context()), AudioTracks: playback.AudioTracks(j.Source), Subtitles: playback.SourceSubtitles(r.Context(), p.DB, j.Path, j.Source), Details: j.Details, Runtime: stream.Runtime, AutoCapacityPressure: ceiling > 0 && playback.PlanQualityHeight(j.Plan) > ceiling, AutoQualityCeiling: ceiling}, nil
+	return tuneResponse{ChannelNumber: c.Number, ChannelName: c.Name, Program: program, Session: s, Token: token, MediaURL: fmt.Sprintf("%s/media/%d", base, s.ChannelID), URL: fmt.Sprintf("%s/media/%d/%s?token=%s", base, s.ChannelID, name, url.QueryEscape(token)), HLSOrigin: origin, Plan: j.Plan, Ready: ready, ServerTime: p.Clock.Now(), EntryStartsAt: j.Entry.StartsAt, EntryEndsAt: j.Entry.EndsAt, SourceOffsetSeconds: j.Entry.SourceOffsetSeconds, StreamOffsetSeconds: j.Offset.Seconds(), MediaFileID: j.Entry.MediaFileID, Kind: string(j.Entry.Kind), PresentationDelaySeconds: playback.PresentationDelay.Seconds(), DurationSeconds: j.Source.DurationSeconds, SourceHeight: sourceHeight(j.Source), UHD: p.hardwareEncoderWorks(r.Context()), AudioTracks: playback.AudioTracks(j.Source), Subtitles: playback.SourceSubtitles(r.Context(), p.DB, j.Path, j.Source), Details: j.Details, Runtime: stream.Runtime, AutoCapacityPressure: ceiling > 0 && playback.PlanQualityHeight(j.Plan) > ceiling, AutoQualityCeiling: ceiling, ReportsQualityChange: true}, nil
 }
 
 func sourceHeight(src library.ProbeResult) int {
