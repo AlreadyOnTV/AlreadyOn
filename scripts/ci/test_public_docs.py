@@ -21,26 +21,26 @@ class PublicDocumentationPolicy(unittest.TestCase):
         return subprocess.run([sys.executable, str(self.checker)],
                               capture_output=True, text=True)
 
-    def test_exactly_500_words_pass(self):
-        (self.root / 'guide.md').write_text('word ' * 500)
+    def test_exactly_1000_words_pass(self):
+        (self.root / 'guide.md').write_text('word ' * 1000)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_501_words_fail_with_correct_limit(self):
-        (self.root / 'guide.md').write_text('word ' * 501)
+    def test_1001_words_fail_with_correct_limit(self):
+        (self.root / 'guide.md').write_text('word ' * 1001)
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('guide.md: 501 words; keep each guide within 500 words.', result.stderr)
+        self.assertIn('guide.md: 1001 words; keep each guide within 1000 words.', result.stderr)
 
     def test_governance_exception_still_checks_links(self):
         policy = self.root / 'CODE_OF_CONDUCT.md'
-        policy.write_text('word ' * 501)
+        policy.write_text('word ' * 1001)
         self.assertEqual(self.check().returncode, 0)
-        policy.write_text('word ' * 501 + '[missing](missing.md)')
+        policy.write_text('word ' * 1001 + '[missing](missing.md)')
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('CODE_OF_CONDUCT.md: missing local link missing.md', result.stderr)
-        self.assertNotIn('within 500 words', result.stderr)
+        self.assertNotIn('within 1000 words', result.stderr)
 
 
 if __name__ == '__main__':
