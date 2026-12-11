@@ -19,8 +19,7 @@ export interface AutoDecision {
   totalFrames?: number;
 }
 
-const AUTO_HEIGHTS = [240, 360, 480, 720, 1080];
-const QUALITY_RUNGS = [...AUTO_HEIGHTS, 2160];
+const QUALITY_RUNGS = [240, 360, 480, 720, 1080, 2160];
 const SAMPLE_WINDOW_MS = 4_500;
 const HEALTHY_WINDOWS_FOR_UPGRADE = 6;
 const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
@@ -40,7 +39,8 @@ export class AutoQualityAdapter {
   private recovering = false;
   decision?: AutoDecision;
 
-  reset() {
+  reset(newWatch = false) {
+    if (newWatch) this.recovering = false;
     this.lastSample = undefined;
     this.decision = undefined;
     this.stallWindows = 0;
@@ -72,16 +72,17 @@ export class AutoQualityAdapter {
       ? sample.totalVideoFrames! - previous.totalVideoFrames!
       : 0;
     const dropped = hasFrameDelta ? sample.droppedVideoFrames! - previous.droppedVideoFrames! : 0;
-    const framePressure = frameCount >= 30 && dropped / frameCount > 0.05;
-    const draining = previous !== undefined && previous.bufferedSeconds - sample.bufferedSeconds > 2;
+    // Native playback estimates this count from the stream frame rate and sample interval.
+    const framePressure = hasFrameDelta && dropped >= Math.max(6, Math.ceil(frameCount * 0.05));
     const minimum = sample.minHeight ?? 360;
     const position = sample.positionSeconds;
     const priorPosition = previous?.positionSeconds;
-    const stalled = sample.stalled === true && (position === undefined ||
-      (priorPosition !== undefined && Math.abs(position - priorPosition) < 0.25));
+    const stalled = sample.stalled === true && (position === undefined || priorPosition === undefined ||
+      Math.abs(position - priorPosition) < 0.25);
     this.stallWindows = stalled ? this.stallWindows + 1 : 0;
     this.droppedFrameWindows = !stalled && framePressure ? this.droppedFrameWindows + 1 : 0;
-    const healthy = !stalled && sample.bufferedSeconds >= 3 && !draining && !framePressure;
+    // A live segment refill can briefly leave less than three seconds buffered.
+    const healthy = !stalled && sample.bufferedSeconds >= 2 && !framePressure;
     this.healthyWindows = healthy ? this.healthyWindows + 1 : 0;
     this.lastSample = sample;
     const recordDecision = (cause: AutoDecision["reason"]) => {
@@ -99,7 +100,7 @@ export class AutoQualityAdapter {
     if (reason) {
       this.stallWindows = 0;
       this.droppedFrameWindows = 0;
-      const next = [...AUTO_HEIGHTS].reverse().find(height => height < sample.outputHeight && height >= minimum);
+      const next = [...QUALITY_RUNGS].reverse().find(height => height < sample.outputHeight && height >= minimum);
       if (next !== undefined) {
         this.recovering = true;
         recordDecision(reason);
@@ -109,7 +110,7 @@ export class AutoQualityAdapter {
     const required = this.recovering ? HEALTHY_WINDOWS_AFTER_DOWNSHIFT : HEALTHY_WINDOWS_FOR_UPGRADE;
     if (this.healthyWindows >= required) {
       const maximum = sample.maxHeight ?? sample.outputHeight;
-      const next = AUTO_HEIGHTS.find(height => height > sample.outputHeight && height <= maximum);
+      const next = QUALITY_RUNGS.find(height => height > sample.outputHeight && height <= maximum);
       if (next !== undefined) {
         this.healthyWindows = 0;
         this.recovering = false;

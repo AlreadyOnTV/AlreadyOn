@@ -270,37 +270,38 @@ func TestArgumentsBuildATwoRungLadder(t *testing.T) {
 	}
 }
 
-func TestChoosePlansFourKOnlyOnRequestWithAHardwareEncoder(t *testing.T) {
+func TestChoosePlansFourKForManualAndAutoWithAHardwareEncoder(t *testing.T) {
 	src, caps := detailsFixture() // 2160p HEVC HDR10
 	caps.Video = []VideoCapability{
 		{Codec: "h264", Profile: "High", Level: 42, Width: 1920, Height: 1080, FPS: 60, Bitrate: 20000000, PixelFormat: "yuv420p"},
 		{Codec: "h264", Profile: "High", Level: 51, Width: 3840, Height: 2160, FPS: 30, Bitrate: 25000000, PixelFormat: "yuv420p"},
 	}
 	caps.Mbps = 200
-	plan := func(encoder string, ceiling int) Plan {
+	plan := func(encoder string, ceiling, autoCeiling int) Plan {
 		c := caps
-		c.Encoder, c.MaxHeight = encoder, ceiling
+		c.Encoder, c.MaxHeight, c.AutoMaxHeight = encoder, ceiling, autoCeiling
+		c.AutoReplacement = autoCeiling == UHDHeight
 		p, err := Choose(src, c, false, true)
 		if err != nil {
 			t.Fatalf("%q %d: %v", encoder, ceiling, err)
 		}
 		return p
 	}
-	if p := plan(EncoderIntelVAAPI, UHDHeight); p.Height != 2160 || p.Width != 3840 || p.VideoBitrate != 25000000 {
+	if p := plan(EncoderIntelVAAPI, UHDHeight, 0); p.Height != 2160 || p.Width != 3840 || p.VideoBitrate != 25000000 {
 		t.Errorf("4K with a hardware encoder: %dx%d at %d", p.Width, p.Height, p.VideoBitrate)
 	}
-	if p := plan(EncoderIntelVAAPI, 0); p.Height > 1080 {
-		t.Errorf("automatic must stay at 1080p: %dx%d", p.Width, p.Height)
+	if p := plan(EncoderIntelVAAPI, 0, UHDHeight); p.Height != 2160 || p.Width != 3840 {
+		t.Errorf("Auto can upgrade to 4K: %dx%d", p.Width, p.Height)
 	}
-	if p := plan(EncoderIntelVAAPI, 1080); p.Height != 1080 {
-		t.Errorf("a 1080p ceiling: %dx%d", p.Width, p.Height)
+	if p := plan(EncoderIntelVAAPI, 0, AutoStartHeight); p.Height != 720 {
+		t.Errorf("Auto starts at 720p for this client: %dx%d", p.Width, p.Height)
 	}
-	if p := plan("", UHDHeight); p.Height > 1080 {
+	if p := plan("", 0, UHDHeight); p.Height > 1080 {
 		t.Errorf("software encoding never plans 4K: %dx%d", p.Width, p.Height)
 	}
 	// A client that reports no 4K decode gets the most it can play.
 	caps.Video = caps.Video[:1]
-	if p := plan(EncoderIntelVAAPI, UHDHeight); p.Height > 1080 {
+	if p := plan(EncoderIntelVAAPI, 0, UHDHeight); p.Height > 1080 {
 		t.Errorf("no 4K capability: %dx%d", p.Width, p.Height)
 	}
 }
@@ -375,10 +376,12 @@ func TestHomeTheaterDirectAndFallback(t *testing.T) {
 			t.Fatalf("fallback must safely convert HDR and Atmos: %+v", p)
 		}
 	}
-	assertDirect(false) // The UHD source cannot direct-play in Auto.
+	assertDirect(true) // Compatible HDR can direct-play at source quality.
 	caps.AutoMaxHeight = UHDHeight
-	assertDirect(false) // Even a legacy client requesting UHD in Auto is capped.
+	caps.AutoReplacement = true
+	assertDirect(true) // A 4K Auto replacement can direct-play as well.
 	caps.AutoMaxHeight = 0
+	caps.AutoReplacement = false
 	caps.MaxHeight = UHDHeight
 	assertDirect(true) // Manual UHD preserves compatible HDR.
 	caps.Audio[1].Spatial = false

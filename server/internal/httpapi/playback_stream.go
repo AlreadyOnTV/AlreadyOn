@@ -167,7 +167,6 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 			body.Capabilities.AutoMaxHeight = min(maximum, max(floor, body.Capabilities.AutoMaxHeight))
 		}
 	}
-	body.Capabilities.AutoMaxHeight = min(body.Capabilities.AutoMaxHeight, playback.AutoMaxQualityHeight)
 	adaptive := body.MaxHeight == 0 && body.Capabilities.AutoMaxHeight > 0
 	requestedAutoHeight := body.Capabilities.AutoMaxHeight
 	if len(body.AudioLanguage) > 32 {

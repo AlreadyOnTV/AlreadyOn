@@ -49,15 +49,14 @@ type Capabilities struct {
 	HDRMeasured bool `json:"-"`
 }
 
-// QualityHeights are the quality ceilings a viewer can choose. 2160 (4K) is
-// manual-only. Conversion at 4K requires a hardware encoder.
+// QualityHeights are the quality ceilings for manual and adaptive playback.
+// Conversion at 4K requires a hardware encoder.
 var QualityHeights = []int{240, 360, 480, 720, 1080, UHDHeight}
 
 // UHDHeight is the 4K picture height, offered with hardware encoding.
 const UHDHeight = 2160
 
 const AutoStartHeight = 720
-const AutoMaxQualityHeight = 1080
 const AutoCapacityHeight = 360
 const AutoMinHeight = 240
 
@@ -311,12 +310,12 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 	}
 	requestedHeight := caps.MaxHeight
 	if requestedHeight == 0 {
-		requestedHeight = AutoMaxQualityHeight
+		requestedHeight = UHDHeight
 		if caps.AutoMaxHeight > 0 {
 			if !ValidAutoHeight(caps.AutoMaxHeight) {
 				return Plan{}, ErrUnsupported
 			}
-			requestedHeight = min(caps.AutoMaxHeight, AutoMaxQualityHeight)
+			requestedHeight = caps.AutoMaxHeight
 		}
 	}
 	// Preserve HDR only for a matching, explicitly reported client configuration.
@@ -366,9 +365,9 @@ func choose(source library.ProbeResult, caps Capabilities, allowDirect, forceEnc
 			directAudio = true
 		}
 	}
-	// Preserve compatible HDR at initial tune only within the Auto quality box.
+	// Preserve compatible HDR at initial tune, including UHD on capable clients.
 	sourceQuality := caps.MaxHeight == 0 && !caps.AutoReplacement && hdr &&
-		v.Height <= AutoMaxQualityHeight && v.Width <= AutoMaxQualityHeight*16/9
+		v.Height <= UHDHeight && v.Width <= UHDHeight*16/9
 	if allowDirect && !caps.SelectAudio && !forceEncode && containerOK && (videoOK || sourceQuality) && audioOK && directVideo && directAudio && fits {
 		return Plan{AudioTrackIndex: a.Index, Mode: "direct", VideoCopy: true, AudioCopy: true, Reason: "source supported within bandwidth budget"}, nil
 	}

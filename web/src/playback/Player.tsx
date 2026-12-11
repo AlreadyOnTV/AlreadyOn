@@ -1427,6 +1427,7 @@ export function Player({
             return;
           }
         }
+        if (manual) qualityAdapter.reset(true);
         if (
           !released &&
           old &&

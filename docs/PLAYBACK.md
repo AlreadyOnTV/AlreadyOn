@@ -32,9 +32,9 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 | Browser | 360p | 720p |
 | Android TV | 360p | 720p |
 
-Auto responds to each player's own persistent stall or frame loss. Healthy playback can probe upward after 30 seconds, or a minute after a downshift or failed probe. Auto stops probing at 1080p. Manually select 4K when the device and source support it. Compatible HDR can direct-play.
+Web, Android phones and Android TV sample every five seconds. An upgrade needs six consecutive samples with at least two seconds buffered and no stalls or significant frame drops. After a downshift or failed upgrade, it needs twelve healthy samples. Two consecutive stall samples or three consecutive samples with significant frame loss can trigger a downshift.
 
-Android samples every five seconds. An upgrade needs consecutive samples with at least two seconds buffered and no buffering or significant frame drops.
+Auto can step up to 4K when the source and client support it and the server can deliver it within the bandwidth and capacity limits. 4K conversion requires a hardware encoder and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on the initial tune.
 
 Manual quality is a ceiling carried across channel changes. The quality menu lists presets supported by the device and current source. In manual mode it marks the stream's output, which can be lower than the requested ceiling.
 

@@ -6,7 +6,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
-private val autoQualityHeights = qualityHeights.dropLast(1)
 
 // A wide film fills the 16:9 quality box horizontally before filling its height.
 internal fun qualityRungHeight(width: Int, height: Int): Int {
@@ -63,7 +62,7 @@ internal class NativeAutoQuality {
         if (reason != null) {
             stalls = 0
             frameLoss = 0
-            val next = autoQualityHeights.lastOrNull { it < height && it >= minimum }
+            val next = qualityHeights.lastOrNull { it < height && it >= minimum }
             if (next != null) {
                 recovering = true
                 decision = NativeAutoDecision(reason, bufferedMs, prior - bufferedMs, droppedFrames)
@@ -71,7 +70,7 @@ internal class NativeAutoQuality {
             return next
         }
         if (healthy >= (if (recovering) 12 else 6)) {
-            val next = autoQualityHeights.firstOrNull { it > height && it <= maximum }
+            val next = qualityHeights.firstOrNull { it > height && it <= maximum }
             if (next != null) {
                 healthy = 0
                 recovering = false

@@ -678,6 +678,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             pendingManualQuality = media.revision
                         }
                         compareManualQuality = false
+                        autoQuality.reset()
+                        adaptiveRequest = null
                         update { it.copy(playback = media, playbackReady = false, profile = it.profile?.copy(lastChannel = channel.id),
                             subtitleIndex = selectedSubtitle(media, state.value.profile ?: profile),
                             subtitleFileId = media.mediaFileId) }

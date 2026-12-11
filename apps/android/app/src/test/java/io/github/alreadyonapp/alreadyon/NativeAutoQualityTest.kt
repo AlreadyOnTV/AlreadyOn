@@ -72,8 +72,11 @@ class NativeAutoQualityTest {
         repeat(11) { assertNull(auto.observe(5000, false, 720, 2160)) }
         assertEquals(1080, auto.observe(5000, false, 720, 2160))
         auto.reset()
+        repeat(5) { assertNull(auto.observe(5000, false, 1080, 2160)) }
+        assertEquals(2160, auto.observe(5000, false, 1080, 2160))
+        auto.reset()
         repeat(20) {
-            assertNull(auto.observe(5000, false, 1080, 2160))
+            assertNull(auto.observe(5000, false, 1080, 1080))
             assertNull(auto.decision)
         }
     }
