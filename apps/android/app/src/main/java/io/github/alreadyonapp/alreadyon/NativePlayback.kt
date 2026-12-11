@@ -16,13 +16,16 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /** Native player with isolated media transport and no management cookies. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal fun createNativePlayer(
     context: Context, playback: PhonePlayback, model: PhoneModel, auto: Boolean,
     paused: Boolean, volume: Float, dropped: IntArray,
-    isStaged: () -> Boolean, inPip: () -> Boolean, onRendered: () -> Unit,
+    isStaged: () -> Boolean, inPip: () -> Boolean,
+    onVideoFrame: () -> Unit,
 ): ExoPlayer {
     val authorized = playback.url.toHttpUrl()
     val mediaPrefix = authorized.encodedPath.substringBeforeLast('/') + "/"
@@ -48,10 +51,18 @@ internal fun createNativePlayer(
             if (useAutoBuffer) 5500 else 15000, 500, 1000)
         .setTargetBufferBytes(16 * 1024 * 1024).build())
     return builder.build().apply {
+        setVideoFrameMetadataListener { _, _, _, _ -> onVideoFrame() }
         val preparedAt = SystemClock.elapsedRealtime()
         addAnalyticsListener(object : AnalyticsListener {
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 dropped[0] += droppedFrames
+            }
+
+            override fun onBandwidthEstimate(eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) {
+                if (!isStaged() && totalLoadTimeMs > 0 && totalBytesLoaded >= 64 * 1024) {
+                    model.recordPlaybackBandwidth(playback.revision, bitrateEstimate)
+                }
             }
         })
         addListener(object : Player.Listener {
@@ -59,7 +70,6 @@ internal fun createNativePlayer(
             override fun onRenderedFirstFrame() {
                 if (firstFrame) return
                 firstFrame = true
-                onRendered()
                 if (isPlaying && !isStaged()) model.playbackStarted(playback.revision)
                 if (android.util.Log.isLoggable(PLAYBACK_LOG_TAG, android.util.Log.DEBUG)) android.util.Log.d(PLAYBACK_LOG_TAG, "First frame revision=${playback.revision} playerMs=${SystemClock.elapsedRealtime()-preparedAt} tuneMs=${SystemClock.elapsedRealtime()-playback.requestedAt}")
             }
@@ -95,5 +105,45 @@ internal fun createNativePlayer(
         prepare()
         playWhenReady = !paused
         this.volume = volume
+    }
+}
+
+
+// Translate each rendition's independent live playlist window to source time.
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun nativeSourceOffsetMs(player: Player, playback: PhonePlayback): Long? {
+    val origin = playback.hlsOriginMs ?: return 0
+    if (player.currentTimeline.isEmpty) return null
+    val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+    if (window.windowStartTimeMs == C.TIME_UNSET) return null
+    return window.windowStartTimeMs - origin + (playback.streamOffsetSeconds * 1000).toLong()
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal suspend fun warmNativeReplacement(player: ExoPlayer, playback: PhonePlayback,
+    frameCount: () -> Long, activeSourceTime: () -> Long?) {
+    // Keep the outgoing renderer and audio playing while the new decoder
+    // seeks to the same source time and proves it can advance with audio muted.
+    while (true) {
+        val active = activeSourceTime()
+        val offset = nativeSourceOffsetMs(player, playback)
+        if (active != null && offset != null && player.playbackState == Player.STATE_READY) {
+            val target = (active - offset).coerceAtLeast(0)
+            if (player.duration == C.TIME_UNSET || target < player.duration - 500) {
+                if (abs(target - player.currentPosition) > 250) player.seekTo(target)
+                break
+            }
+        }
+        delay(50)
+    }
+    val initialFrame = frameCount()
+    player.playWhenReady = true
+    while (true) {
+        val active = activeSourceTime()
+        val source = nativeSourceOffsetMs(player, playback)?.plus(player.currentPosition)
+        if (active != null && source != null && abs(source - active) <= 500 &&
+            frameCount() - initialFrame >= 3 && player.isPlaying &&
+            player.totalBufferedDuration >= 1500) return
+        delay(50)
     }
 }

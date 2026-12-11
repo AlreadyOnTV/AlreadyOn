@@ -482,7 +482,7 @@ class BaseRetentionPolicy(unittest.TestCase):
             self.assertIn('actions: write', route)
             self.assertIn('--ref main -f operation=nightly', route)
             self.assertNotIn('operation=stable', route)
-        self.assertLess(automatic.index('run: gh pr merge'),
+        self.assertLess(automatic.index('gh pr merge'),
                         automatic.index('run: gh workflow run'))
         self.assertNotIn('always()', automatic.split('      # GITHUB_TOKEN', 1)[1])
         # Publication itself remains behind the existing dispatch-only release gates.

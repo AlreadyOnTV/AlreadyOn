@@ -16,3 +16,9 @@ Describe migrations, contract changes, device limitations or rollout concerns. L
 - [ ] No secrets, private environment details or generated artifacts are included.
 
 Merge, deployment and publication follow maintainer-approved gates.
+
+
+<!-- Required. Add one or more single-line "- " bullets below the heading.
+     Begin each explicitly classified bullet with [Feature] or [Bugfix].
+     General changes have no prefix. Write each bullet as it should be published. -->
+## Release Notes

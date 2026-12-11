@@ -2936,7 +2936,7 @@ paths:
                     bufferDropMs: { type: integer }
                     droppedFrames: { type: integer }
                     totalFrames: { type: integer }
-                    serverCeiling: { type: integer }
+                    serverCeiling: { type: integer, deprecated: true }
                 audioLanguage:
                   type: string
                   default: en
@@ -2956,7 +2956,7 @@ paths:
                   type: integer
                   enum: [0, 240, 360, 480, 720, 1080, 2160]
                   default: 0
-                  description: Viewer's quality ceiling in lines. 0 is automatic. A source outside the requested 16:9 quality box is converted; the plan's bitrate is capped for the chosen height. 2160 (4K) is planned only while a hardware encoder is in use and the client reports 4K H.264 decoding; otherwise the stream stays at 1080p.
+                  description: Viewer's quality ceiling in lines. 0 is Auto, capped at 1080p. A source outside the requested 16:9 quality box is converted. Manual 2160 can direct-play on a compatible client. 4K conversion also requires a hardware encoder and 4K H.264 decoding.
       responses:
         "201":
           description: Scoped media URL and authoritative timeline; poll status until ready
@@ -3503,6 +3503,10 @@ paths:
                   type: string
                   maxLength: 100
                   description: Client application build version, not the server version. Optional for older clients; omit when unknown. Control characters are rejected.
+                qualityChange:
+                  type: string
+                  enum: [user, increased, server_ceiling, low_buffer, draining_buffer, dropped_frames, buffering, undetermined]
+                  description: Last confirmed rendition change in this player session. Omit until a change is adopted and on servers without reportsQualityChange.
                 paused: { type: boolean }
       responses:
         "204": { description: Activity accepted }
@@ -3722,6 +3726,7 @@ components:
           encoder,
           bandwidthMbps,
           latencyMs,
+          lastQualityChange,
           appVersion,
           commercial,
           paused,
@@ -3771,6 +3776,10 @@ components:
         appVersion:
           type: string
           description: Client-reported application version; empty when unknown. Dashboards display Unknown for absent or empty values. Never inferred from the server version.
+        lastQualityChange:
+          type: string
+          enum: [Initial session quality, Quality successfully increased, User changed, Low playback buffer, Playback buffer draining, Sustained dropped frames, Persistent buffering, Cause undetermined]
+          description: Client-confirmed reason for the last rendition change in this active session.
         playbackPositionSeconds:
           type: number
           minimum: 0
@@ -3847,7 +3856,7 @@ components:
         autoMaxHeight:
           type: integer
           enum: [0, 240, 360, 480, 720, 1080, 2160]
-          description: Temporary Auto tune ceiling. Phone starts at 480p and ranges from 240p to 720p. Web and TV start at 720p and range from 360p to 1080p, with 2160p available on supported TVs.
+          description: Temporary per-player Auto target. Phones start at up to 480p, web and TV at up to 720p. Auto stops probing at 1080p. 2160p requires an explicit maxHeight selection.
         autoReplacement:
           type: boolean
           description: Identifies an Auto rendition replacement. Provide replacementToken so the active rendition's lease can be substituted during admission while it continues playing.
@@ -3922,8 +3931,7 @@ components:
             uhd:
               {
                 type: boolean,
-                description: True while a hardware encoder is in use,
-                so the Quality menu may offer 2160 (4K).,
+                description: True when the server has a working hardware encoder for 4K conversion.,
               }
             sourceOffsetSeconds: { type: number }
             streamOffsetSeconds: { type: number }
@@ -3936,12 +3944,9 @@ components:
             durationSeconds:
               type: number
               description: Length of the whole source file, for a total-time display that does not depend on how much has been converted.
-            autoCapacityPressure:
+            reportsQualityChange:
               type: boolean
-              description: Current output exceeds the shared Auto ceiling. Included for older clients.
-            autoQualityCeiling:
-              type: integer
-              description: Shared ceiling for Auto video conversions, omitted when inactive. Clients may continue stepping upward below this ceiling and stop probing above it.
+              description: Whether this server accepts qualityChange in playback activity reports.
             sourceHeight:
               type: integer
             details:

@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AutoQualityAdapter, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
 
-test('Auto waits for two low-buffer windows before stepping down one rung', () => {
+test('Auto holds shallow buffers until an actual persistent stall', () => {
   const adapter = new AutoQualityAdapter();
-  const sample = (nowMs: number, bufferedSeconds: number) =>
-    adapter.observe({ nowMs, bufferedSeconds, outputHeight: 1080 }, true);
-  assert.equal(sample(0, 5), null);
-  assert.equal(sample(5_000, 1), null);
-  assert.equal(sample(10_000, 1), 720);
-  assert.equal(adapter.decision?.reason, "low_buffer");
-  assert.equal(adapter.decision?.bufferMs, 1000);
+  const sample = (nowMs: number, stalled: boolean, positionSeconds: number) =>
+    adapter.observe({ nowMs, bufferedSeconds: 1, stalled, positionSeconds, outputHeight: 1080 }, true);
+  assert.equal(sample(0, false, 0), null);
+  assert.equal(sample(5_000, true, 5), null);
+  assert.equal(sample(10_000, true, 10), null);
+  assert.equal(sample(15_000, false, 15), null);
+  assert.equal(sample(20_000, true, 15), null);
+  assert.equal(sample(25_000, true, 15), 720);
+  assert.equal(adapter.decision?.reason, "buffering");
 });
 
 test('dropped frames trigger the same hysteresis', () => {
@@ -25,10 +27,11 @@ test('dropped frames trigger the same hysteresis', () => {
   }, true);
   assert.equal(sample(0, 0), null);
   assert.equal(sample(5_000, 20), null);
-  assert.equal(sample(10_000, 40), 480);
+  assert.equal(sample(10_000, 40), null);
+  assert.equal(sample(15_000, 60), 480);
   assert.equal(adapter.decision?.reason, "dropped_frames");
   assert.equal(adapter.decision?.droppedFrames, 20);
-  assert.equal(sample(15_000, 60), null);
+  assert.equal(sample(20_000, 80), null);
 });
 
 test('healthy windows reset a single bad window and explicit quality never adapts', () => {
@@ -49,16 +52,6 @@ test('six healthy samples permit one increase within the source ceiling', () => 
   for (let i = 1; i < 6; i++) assert.equal(sample(i * 5_000, 480), null);
   assert.equal(sample(30_000, 480), 480);
   for (let i = 7; i < 13; i++) assert.equal(sample(i * 5_000, 360), null);
-});
-
-test('admission pressure lets Auto yield headroom even with a healthy local buffer', () => {
-  const adapter = new AutoQualityAdapter();
-  const sample = (nowMs: number, outputHeight: number) => adapter.observe({
-    nowMs, outputHeight, bufferedSeconds: 5, serverPressure: true,
-  }, true);
-  assert.equal(sample(5_000, 720), null);
-  assert.equal(sample(10_000, 720), 480);
-  for (let i = 3; i < 10; i++) assert.equal(sample(i * 5_000, 360), null);
 });
 
 test('normal segment variation within the live buffer target permits an upgrade', () => {
@@ -85,21 +78,20 @@ test('a wide film steps up from its fitted quality rung', () => {
   assert.equal(sample(30_000), 1080);
 });
 
-test('the shared ceiling lets a lower viewer climb and holds both at the same rung', () => {
+test('a failed upgrade waits for recovery and Auto never probes above 1080p', () => {
   const adapter = new AutoQualityAdapter();
-  const sample = (nowMs: number, outputHeight: number, serverCeiling: number, bufferedSeconds = 5) =>
-    adapter.observe({ nowMs, outputHeight, serverCeiling, bufferedSeconds }, true);
-  assert.equal(sample(5_000, 1080, 720), null);
-  assert.equal(sample(10_000, 1080, 720), 720);
-  assert.equal(adapter.decision?.reason, "server_ceiling");
-  assert.equal(adapter.decision?.serverCeiling, 720);
+  adapter.upgradeFailed();
+  const sample = (nowMs: number) =>
+    adapter.observe({ nowMs, outputHeight: 720, maxHeight: 2160, bufferedSeconds: 5 }, true);
+  for (let i = 1; i < 12; i++) assert.equal(sample(i * 5_000), null);
+  assert.equal(sample(60_000), 1080);
   adapter.reset();
-  for (let i = 3; i < 14; i++) assert.equal(sample(i * 5_000, 480, 720), null);
-  assert.equal(sample(70_000, 480, 720), 720);
-  for (let i = 15; i <= 20; i++) assert.equal(sample(i * 5_000, 720, 720), null);
-  assert.equal(sample(105_000, 720, 1080), 1080);
-  assert.equal(sample(110_000, 360, 240, 1), null);
-  assert.equal(sample(115_000, 360, 240, 1), null);
+  for (let i = 13; i < 30; i++) {
+    assert.equal(adapter.observe({
+      nowMs: i * 5_000, outputHeight: 1080, maxHeight: 2160, bufferedSeconds: 5,
+    }, true), null);
+    assert.equal(adapter.decision, undefined);
+  }
 });
 
 test('a steady shallow buffer holds quality without prompting an upgrade or downgrade', () => {

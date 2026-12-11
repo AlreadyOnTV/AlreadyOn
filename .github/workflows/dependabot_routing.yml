@@ -24,7 +24,7 @@ jobs:
           app-id: ${{ vars.DEPENDABOT_ROUTER_APP_ID }}
           private-key: ${{ secrets.DEPENDABOT_ROUTER_PRIVATE_KEY }}
           permission-pull-requests: write
-      - name: Retarget same-repository Dependabot PRs
+      - name: Prepare same-repository Dependabot PRs
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ steps.app.outputs.token }}
@@ -36,17 +36,32 @@ jobs:
             const eligible = pr => pr.state === 'open'
               && pr.user?.login === 'dependabot[bot]'
               && pr.user?.type === 'Bot'
-              && pr.base?.ref === 'main'
+              && ['main', 'dev'].includes(pr.base?.ref)
               && pr.base?.repo?.full_name === repository
               && pr.head?.repo?.full_name === repository
               && pr.head?.ref?.startsWith('dependabot/');
             const pulls = await github.paginate(github.rest.pulls.list,
-              {owner, repo, state: 'open', base: 'main', per_page: 100});
+              {owner, repo, state: 'open', per_page: 100});
             for (const candidate of pulls.filter(eligible)) {
               const {data: current} = await github.rest.pulls.get(
                 {owner, repo, pull_number: candidate.number});
               if (!eligible(current)) continue;
+              const updates = {};
+              const body = current.body ?? '';
+              if (!/^## Release Notes\s*$/m.test(body)) {
+                // Explicit, maintained wording. Do not summarize generated PR metadata.
+                const notes = {
+                  gomod: 'Updated Go dependencies.',
+                  gradle: 'Updated Android build tooling and dependencies.',
+                  'npm_and_yarn': 'Updated JavaScript dependencies and tooling.',
+                  github_actions: 'Updated GitHub Actions dependencies.',
+                };
+                const bullet = notes[current.head.ref.split('/')[1]] ?? 'Updated project dependencies.';
+                updates.body = `${body.trimEnd()}\n\n## Release Notes\n\n- ${bullet}\n`;
+              }
+              if (current.base.ref === 'main') updates.base = 'dev';
+              if (Object.keys(updates).length === 0) continue;
               await github.rest.pulls.update(
-                {owner, repo, pull_number: current.number, base: 'dev'});
-              core.info(`Retargeted Dependabot PR #${current.number} to dev; fresh PR gates must pass.`);
+                {owner, repo, pull_number: current.number, ...updates});
+              core.info(`Prepared Dependabot PR #${current.number} for dev validation.`);
             }

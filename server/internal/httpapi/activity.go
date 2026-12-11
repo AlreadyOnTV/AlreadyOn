@@ -43,6 +43,7 @@ type viewerActivity struct {
 	OutputAudio             *playback.AudioDetails `json:"outputAudio,omitempty"`
 	BandwidthMbps           *float64               `json:"bandwidthMbps"`
 	LatencyMS               *float64               `json:"latencyMs"`
+	LastQualityChange       string                 `json:"lastQualityChange"`
 	Commercial              bool                   `json:"commercial"`
 	Paused                  bool                   `json:"paused"`
 	StartedAt               time.Time              `json:"startedAt"`
@@ -62,19 +63,43 @@ type viewerActivity struct {
 // Activity is tied to a player instance, not an FFmpeg rendition or a prefetch.
 func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ViewerID   string   `json:"viewerId"`
-		Token      string   `json:"token"`
-		ChannelID  int64    `json:"channelId"`
-		ProfileID  int64    `json:"profileId"`
-		LatencyMS  *float64 `json:"latencyMs"`
-		Paused     bool     `json:"paused"`
-		AppVersion string   `json:"appVersion"`
+		ViewerID      string   `json:"viewerId"`
+		Token         string   `json:"token"`
+		ChannelID     int64    `json:"channelId"`
+		ProfileID     int64    `json:"profileId"`
+		LatencyMS     *float64 `json:"latencyMs"`
+		Paused        bool     `json:"paused"`
+		AppVersion    string   `json:"appVersion"`
+		QualityChange string   `json:"qualityChange"`
 	}
 	if !decodeStrict(w, r, &b) {
 		return
 	}
 	if len(b.AppVersion) > 100 || strings.ContainsFunc(b.AppVersion, unicode.IsControl) || len(b.ViewerID) < 16 || len(b.ViewerID) > 80 || (b.LatencyMS != nil && (math.IsNaN(*b.LatencyMS) || math.IsInf(*b.LatencyMS, 0) || *b.LatencyMS < 0 || *b.LatencyMS > 60000)) {
 		writeJSONError(w, 400, "invalid activity report")
+		return
+	}
+	qualityChange := ""
+	switch b.QualityChange {
+	case "":
+	case "user":
+		qualityChange = "User changed"
+	case "increased":
+		qualityChange = "Quality successfully increased"
+	case "server_ceiling":
+		qualityChange = "Cause undetermined" // Compatibility with older clients.
+	case "low_buffer":
+		qualityChange = "Low playback buffer"
+	case "draining_buffer":
+		qualityChange = "Playback buffer draining"
+	case "dropped_frames":
+		qualityChange = "Sustained dropped frames"
+	case "buffering":
+		qualityChange = "Persistent buffering"
+	case "undetermined":
+		qualityChange = "Cause undetermined"
+	default:
+		writeJSONError(w, 400, "invalid quality change reason")
 		return
 	}
 	s, err := p.Sessions.Validate(b.Token, b.ChannelID)
@@ -131,13 +156,18 @@ func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, 503, "activity capacity reached")
 		return
 	}
-	if stream.Job.AutoQualityMax > 0 && exists && v.channelID == b.ChannelID && v.sessionID != s.ID {
+	if stream.Job.AutoQuality && exists && v.channelID == b.ChannelID && v.sessionID != s.ID {
 		logging.Info("auto quality active: channel=%d previous_session=%s session=%s output=%d",
 			b.ChannelID, v.sessionID[:min(8, len(v.sessionID))], s.ID[:min(8, len(s.ID))], playback.PlanQualityHeight(stream.Job.Plan))
 	}
 	commercial := string(stream.Job.Entry.Kind) == "commercial"
 	if !exists || v.channelID != b.ChannelID {
-		v = viewerActivity{ID: s.ID, principal: principal, channelID: b.ChannelID, Channel: fmt.Sprintf("CH %d - %s", number, channelName), Profile: profileName, User: userName, SourceIP: ip, Device: deviceLabel(r.UserAgent()), StartedAt: now}
+		v = viewerActivity{ID: s.ID, principal: principal, channelID: b.ChannelID, Channel: fmt.Sprintf("CH %d - %s", number, channelName), Profile: profileName, User: userName, SourceIP: ip, Device: deviceLabel(r.UserAgent()), StartedAt: now, LastQualityChange: "Initial session quality"}
+	}
+	// Players report the outcome only after adopting a new rendition. Omitted
+	// telemetry (including reports from older clients) retains the last outcome.
+	if qualityChange != "" {
+		v.LastQualityChange = qualityChange
 	}
 	if !commercial {
 		if stream.Job.Entry.Kind == schedule.KindProgram && !stream.Job.Entry.StartsAt.IsZero() {

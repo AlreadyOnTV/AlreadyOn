@@ -47,8 +47,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.media3.common.C
-import androidx.media3.common.Timeline
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -62,45 +60,46 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Modifier,
-    paused: Boolean, volume: Float, pictureInPicture: Boolean, staged: Boolean, auto: Boolean, phonePlayer: ExoPlayer?, onPosition: (Double) -> Unit, onTap: () -> Unit) {
+    paused: Boolean, volume: Float, pictureInPicture: Boolean, staged: Boolean, auto: Boolean, phonePlayer: ExoPlayer?, activeSourceTime: () -> Long?, onPosition: (Double) -> Unit, onTap: () -> Unit) {
     val context = LocalContext.current
     val inPip by rememberUpdatedState(pictureInPicture)
     val isStaged by rememberUpdatedState(staged)
-    var rendered by remember(playback.revision) { mutableStateOf(false) }
+    val frames = remember(playback.revision) { java.util.concurrent.atomic.AtomicLong() }
+    val activeClock by rememberUpdatedState(activeSourceTime)
     val dropped = remember(playback.revision) { intArrayOf(0) }
     val player = phonePlayer ?: remember(playback.revision) {
         createNativePlayer(context, playback, model, auto, paused, volume, dropped,
-            isStaged = { isStaged }, inPip = { inPip }, onRendered = { rendered = true })
+            isStaged = { isStaged }, inPip = { inPip }, onVideoFrame = { frames.incrementAndGet() })
     }
     if (phonePlayer == null) LaunchedEffect(player) {
         while (true) {
             delay(5000)
             if (!isStaged) {
-                model.sampleAutoQuality(playback.revision, player.totalBufferedDuration, player.playbackState == Player.STATE_BUFFERING, dropped[0])
+                model.sampleAutoQuality(playback.revision, player.totalBufferedDuration, player.playbackState == Player.STATE_BUFFERING, dropped[0],
+                    player.videoFormat?.frameRate?.takeIf { it > 0 } ?: 24f)
             }
             dropped[0] = 0
         }
     }
-    if (phonePlayer == null) LaunchedEffect(player, staged, rendered) {
-        if (!staged || !rendered) return@LaunchedEffect
-        while (player.playbackState != Player.STATE_READY || player.totalBufferedDuration < 1800) delay(100)
+    if (phonePlayer == null) LaunchedEffect(player, staged) {
+        if (!staged) return@LaunchedEffect
+        warmNativeReplacement(player, playback, frames::get) { activeClock() }
         model.adaptivePrepared(playback.revision)
     }
     val positionCallback by rememberUpdatedState(onPosition)
-    LaunchedEffect(player, playback.subtitleTracks.isNotEmpty()) {
-        if (playback.subtitleTracks.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(player, staged) {
+        if (staged) return@LaunchedEffect
         while (true) {
-            val window = Timeline.Window()
-            var shift = 0.0
-            if (!player.currentTimeline.isEmpty && playback.hlsOriginMs != null) {
-                player.currentTimeline.getWindow(player.currentMediaItemIndex, window)
-                if (window.windowStartTimeMs != C.TIME_UNSET) shift = (window.windowStartTimeMs - playback.hlsOriginMs) / 1000.0
+            nativeSourceOffsetMs(player, playback)?.let { offset ->
+                positionCallback((player.currentPosition + offset) / 1000.0)
             }
-            if (!isStaged) positionCallback(player.currentPosition / 1000.0 + playback.streamOffsetSeconds + shift)
-            delay(200)
+            delay(100)
         }
     }
-    if (phonePlayer == null) SideEffect { player.playWhenReady = !paused; player.volume = volume }
+    if (phonePlayer == null) SideEffect {
+        if (!staged) player.playWhenReady = !paused
+        player.volume = volume
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (phonePlayer == null) DisposableEffect(player, lifecycle) {
         var released = false
@@ -117,12 +116,12 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
         hostView.keepScreenOn = true
         onDispose { hostView.keepScreenOn = previous }
     }
-    // TV uses the lower-power SurfaceView path; the phone retains its rotation-compatible TextureView.
+    // TV and HDR use SurfaceView; SDR phone playback retains its rotation-compatible TextureView.
     // TextureView participates in the Compose view's resizing instead of retaining an
     // independently composed SurfaceView buffer with stale bounds after Android 17 rotation.
     // Keep the same player and surface across display modes, preserving the stream and audio.
     ContentFrame(player = player, modifier = if (BuildConfig.IS_TV) modifier else modifier.clickable(onClick = onTap),
-        surfaceType = if (BuildConfig.IS_TV) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
+        surfaceType = if (BuildConfig.IS_TV || playback.hdrOutput) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
 }
 
 /** Overlay controls occupy the video surface; fullscreen never reserves guide or toolbar space. */
@@ -190,7 +189,7 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     }
     val controlModifier = if (tv) Modifier.focusProperties { canFocus = tvActive } else Modifier
 
-    var sourceTime by remember { mutableDoubleStateOf(0.0) }
+    var sourceTime by remember(state.channel?.id) { mutableDoubleStateOf(Double.NaN) }
     var cues by remember { mutableStateOf<List<PhoneCue>>(emptyList()) }
     var captionStatus by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.playback?.revision, state.subtitleIndex, state.subtitleFileId) {
@@ -249,7 +248,9 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                 val surface = if (staged) Modifier.fillMaxSize().zIndex(-1f).alpha(0f) else Modifier.fillMaxSize()
                 NativeVideo(playback, model, surface, state.paused || staged,
                     if (state.muted || staged) 0f else 1f, pictureInPicture, staged, state.quality == 0, phonePlayer,
-                    onPosition = { sourceTime = it }, onTap = { if (!tv || fullscreen) visible = !visible })
+                    activeSourceTime = {
+                        sourceTime.takeIf { it.isFinite() && state.playback != null }?.let { (it * 1000).toLong() }
+                    }, onPosition = { sourceTime = it }, onTap = { if (!tv || fullscreen) visible = !visible })
             }
         }
         if (state.playback == null) state.error?.let { Text(it, Modifier.align(Alignment.Center), color = Color.White) }
@@ -337,11 +338,11 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                     "Quality" -> {
                                         PlayerMenuItem(text = { Text("‹ Quality") }, onClick = { page = null })
                                         val heights = buildList {
-                                            val maximum = model.maximumQuality(state.playback?.uhd == true)
+                                            val maximum = model.maximumQuality()
                                             addAll(listOf(2160, 1080, 720, 480, 360).filter { it <= maximum })
                                             if (!tv) add(240)
                                         }
-                                        (listOf(0) + (heights + state.quality).distinct().sortedDescending().filter { it == 0 || it <= (state.playback?.sourceHeight ?: 720) || it == state.quality }).forEach { height ->
+                                        (listOf(0) + (heights + state.quality).distinct().sortedDescending().filter { it == 0 || it <= (state.playback?.sourceRungHeight ?: 720) || it == state.quality }).forEach { height ->
                                             PlayerMenuItem(text = { Text((if (height == state.quality) "✓ " else "") + if (height == 0) "Auto" else if (height == 2160) "4K" else "${height}p") },
                                                 onClick = { menu = false; interact { model.setQuality(height) } }, autofocus = tv && height == state.quality)
                                         }

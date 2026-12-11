@@ -1,23 +1,26 @@
 # Release descriptions
 
-Release descriptions live in GitHub Releases; PRs, issues and commits supply content. Do not write `docs/release-notes/` fragments or a repository known-issue list.
+Release descriptions live in GitHub Releases; PRs and issues supply content. Do not write `docs/release-notes/` fragments or a repository known-issue list.
 
 Titles are only `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Preserve installed APK versions, exact signed artifacts and hidden provenance. Historical alpha/RC releases remain unchanged.
 
 Descriptions start with `# Download Now`, listing Windows Installer (explicitly unsigned), Linux .deb Installer, Linux .rpm Installer, Android Phone APK and Android TV APK in that order. Below the list, note that the installer includes FFmpeg/FFprobe; link their sources and build recipe as an optional download.
 
-Follow with `# New Features`, `# Bugfixes`, `# Other Changes` and `# Known Issues`, in that order. Each changelog entry is a single-line bullet linking its source. Empty sections use “No new features in this release.”, “No bugfixes in this release.”, “No other changes in this release.” and “No known issues are currently listed for this release.” Bugfixes and known issues link exact GitHub issue titles.
+Follow with `## Changes` and `# Known Issues`. Known issues link exact GitHub issue titles. Empty sections say “No changes in this release.” and “No known issues are currently listed for this release.”
+
+## Author a pull request
+
+Add exactly one unfenced `## Release Notes` heading and one or more nonempty, single-line `- ` bullets before the next level-one or level-two heading. Blank lines are allowed. Write each bullet as it should appear in the release. Prefix an explicitly classified change with `[Bugfix]` or `[Feature]` and a space. Leave general changes unprefixed. Include links in the bullet when relevant.
+
+PR validation checks the section. The trusted Dependabot router supplies a maintained dependency-update bullet for bot PRs that lack a section. Other automation must provide its own bullets. The merge job confirms it is merging the validated head and PR body.
 
 ## Generate a candidate
 
-The helper compares the predecessor tag and candidate SHA by Git ancestry. Nightly compares with the previous Nightly or Stable, whichever came last; Stable compares with the previous Stable, falling back to the prior dated release without a channel predecessor. It reads PRs associated with commits in that range and includes a PR only when its merged commit is in the range. First releases use reachable history; merge dates do not determine inclusion.
+The helper compares the predecessor tag and candidate SHA by Git ancestry. Nightly compares with the previous Nightly or Stable, whichever came last. Stable compares with the previous Stable, falling back to the prior dated release without a channel predecessor.
 
-Maintain product metadata in GitHub:
+A PR is included only when its merged commit is in the range. Notes are copied verbatim in ascending PR number and original bullet order. Missing or malformed sections fail generation with the PR number. Titles, labels, diffs and direct commits do not supply release bullets. Describe direct development commits in their promotion PR.
 
-- Label feature PRs/issues `feature` or `enhancement`; conventional `feat:`/`Feature:` titles also identify features. A feature PR without a linked feature issue uses its title and PR link.
-- Link resolved bugs using GitHub closing issue references. Bugfix entries use the linked bug issue’s exact title and URL, even before branch promotion. Bug-labelled PRs without a closing bug issue fail generation rather than producing unlinked fixes.
-- Unclassified, documentation, dependency and CI PRs appear under Other Changes using their titles and links. Direct commits without a merged PR use their subjects and commit links; integration merges are not duplicated. Only `release:skip` explicitly omits a PR. Source-identical releases receive a no-source-changes bullet.
-- Known Issues uses currently open bugs, excluding bugs resolved by included PRs and issues marked duplicate, invalid, wontfix or release:skip. P0/critical, P1/high and P2/medium priority labels sort first; otherwise issue number determines order. Feature requests are excluded.
+Known Issues lists open bugs except those resolved by included PRs or marked duplicate, invalid, wontfix or release:skip. P0/critical, P1/high and P2/medium sort first, then issue number.
 
 API reads paginate; failures stop generation. Review descriptions during release acceptance. GitHub state is captured when the candidate is built. Exact-source reruns reuse their description after provenance checks; later issue edits do not rewrite it. A validated same-date Nightly replacement with a new source SHA regenerates notes from that source and its baseline.
 

@@ -35,9 +35,9 @@ internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE }
 
 /** Authorized media metadata is ephemeral and never saved in Android instance state. */
 internal data class PhonePlayback(val url: String, val title: String, val startMs: Long, val revision: Long, val hlsTargetMs: Long? = null, val capturedAt: Long = SystemClock.elapsedRealtime(), val requestedAt: Long = capturedAt,
-    val seriesTitle: String = "", val episodeLabel: String = "", val mediaFileId: Long = -1, val sourceHeight: Int = 720, val uhd: Boolean = false,
+    val seriesTitle: String = "", val episodeLabel: String = "", val mediaFileId: Long = -1, val sourceHeight: Int = 720, val hdrOutput: Boolean = false,
     val selectedAudioIndex: Int? = null, val audioTracks: List<PhoneTrack> = emptyList(), val subtitleTracks: List<PhoneTrack> = emptyList(),
-    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null)
+    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null, val reportsQualityChange: Boolean = false)
 internal data class PhoneState(
     val username: String = "", val role: String = "viewer", val mustChangePassword: Boolean = false,
     val passwordLocked: Boolean = true, val settings: String? = null, val notice: String? = null,
@@ -70,16 +70,25 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private val autoMinimumHeight = if (BuildConfig.IS_TV) 360 else 240
     private var autoHeight = autoStartHeight
     private var adaptiveRequest: Pair<Int, NativeAutoDecision>? = null
-    private var autoCapacityPressure = false
-    private var autoQualityCeiling = 0
     private var preparedRevision: Long? = null
 
     fun adaptivePrepared(revision: Long) {
         if (state.value.pendingPlayback?.revision == revision) preparedRevision = revision
     }
     private val autoQuality = NativeAutoQuality()
+    private var bandwidthClient: ServerClient? = null
+    private var bandwidthAt = 0L
+    private var playbackMbps = 0.0
 
-    fun sampleAutoQuality(revision: Long, bufferedMs: Long, buffering: Boolean, droppedFrames: Int) {
+    fun recordPlaybackBandwidth(revision: Long, bitrateEstimate: Long) {
+        if (state.value.playback?.revision != revision || bitrateEstimate <= 0) return
+        bandwidthClient = client
+        bandwidthAt = SystemClock.elapsedRealtime()
+        playbackMbps = (bitrateEstimate / 1_000_000.0).coerceAtMost(1000.0)
+    }
+
+
+    fun sampleAutoQuality(revision: Long, bufferedMs: Long, buffering: Boolean, droppedFrames: Int, frameRate: Float) {
         val current = state.value
         val media = current.playback ?: return
         if (media.revision != revision) return
@@ -89,7 +98,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val height = autoQuality.observe(bufferedMs, buffering, media.outputRungHeight,
-            minOf(media.sourceRungHeight, maximumQuality(media.uhd)), autoCapacityPressure, autoMinimumHeight, autoQualityCeiling, droppedFrames)
+            minOf(media.sourceRungHeight, maximumQuality()), autoMinimumHeight, droppedFrames, frameRate)
         val decision = autoQuality.decision
         if (height != null && decision != null) adaptiveRequest = height to decision
     }
@@ -412,24 +421,21 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         (channels.find { it.id == profile.lastChannel && it.programs.isNotEmpty() }
             ?: channels.firstOrNull { it.programs.isNotEmpty() })?.let { watch(it, restart = true) }
     }
-    private fun tvDisplaySupportsUhd(): Boolean {
-        val displays = getApplication<Application>().getSystemService(DisplayManager::class.java)
-        return displays?.getDisplay(Display.DEFAULT_DISPLAY)?.supportedModes?.any {
-            it.physicalWidth >= 3840 && it.physicalHeight >= 2160
-        } == true
-    }
-
-    internal fun maximumQuality(serverUhd: Boolean): Int {
-        if (!BuildConfig.IS_TV) return 720
-        if (!serverUhd || !tvDisplaySupportsUhd()) return 1080
+    internal fun maximumQuality(): Int {
         val video = decoderCapabilities().getJSONArray("video")
-        return if ((0 until video.length()).any { video.getJSONObject(it).optInt("height") >= 2160 }) 2160 else 1080
+        return listOf(2160, 1080, 720, 480, 360).firstOrNull { rung ->
+            (0 until video.length()).any { i ->
+                val spec = video.getJSONObject(i)
+                spec.optInt("height") >= rung && spec.optInt("width") >= (rung * 16 / 9 and -2)
+            }
+        } ?: autoMinimumHeight
     }
 
     fun setQuality(height: Int) {
+        val previous = state.value.playback
         if (height == 0) autoHeight = autoStartHeight
-        update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality(it.playback?.uhd == true))) }
-        state.value.channel?.let { watch(it, restart = true) }
+        update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality())) }
+        state.value.channel?.let { watch(it, restart = true, manualFrom = previous) }
     }
     fun setAudio(track: PhoneTrack) {
         if (state.value.profile?.subtitleMode == "other_audio") {
@@ -544,7 +550,12 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         update { PhoneState(origin = it.origin, serverName = it.serverName, trustedCa = it.trustedCa) }
     }
 
-    fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false) {
+    private var activityViewerId: String? = null
+    private var activityWatch = 0L
+    private var lastQualityChange: String? = null
+    private var pendingManualQuality: Long? = null
+
+    fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false, manualFrom: PhonePlayback? = null) {
         // Opening an already playing channel must not tear down its lease and buffer again.
         if (!restart && state.value.channel?.id == channel.id && state.value.playback != null) return
         val api = client ?: return
@@ -555,11 +566,15 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         recoveryTune = recovering
         if (state.value.channel?.id != channel.id) autoHeight = autoStartHeight
         adaptiveRequest = null
-        autoCapacityPressure = false
-        autoQualityCeiling = 0
         autoQuality.reset(newWatch = true)
         val requestedAt = SystemClock.elapsedRealtime()
-        val viewerId = UUID.randomUUID().toString()
+        if (state.value.channel?.id != channel.id || viewing?.isActive != true) {
+            activityViewerId = null
+            lastQualityChange = null
+        }
+        val viewerId = activityViewerId ?: UUID.randomUUID().toString().also { activityViewerId = it }
+        val watchId = ++activityWatch
+        pendingManualQuality = null
         val previous = viewing
         previous?.cancel()
         update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false,
@@ -581,6 +596,9 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             JSONObject(api.request("/api/playback/sessions", "POST", JSONObject().put("channelId", channel.id))).getString("token")
                         }
                         val caps = JSONObject(decoderCapabilities().toString()).put("clientKind", if (BuildConfig.IS_TV) "tv" else "phone")
+                        if (bandwidthClient === api && SystemClock.elapsedRealtime() - bandwidthAt < 120_000) {
+                            caps.put("mbps", playbackMbps)
+                        }
                         if (state.value.quality == 0) caps.put("autoMaxHeight", ceiling).put("autoReplacement", replacement)
                         val body = JSONObject().put("token", token).put("profileId", profile.id)
                             .put("audioLanguage", profile.language)
@@ -617,7 +635,9 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             episodeLabel = tune.optJSONObject("program")?.takeIf { it.optString("mediaType") == "episode" && it.has("episodeNumber") }?.let {
                                 "S${it.optInt("seasonNumber").toString().padStart(2, '0')}E${it.optInt("episodeNumber").toString().padStart(2, '0')} - "
                             }.orEmpty(),
-                            mediaFileId = tune.optLong("mediaFileId", -1), sourceHeight = tune.optInt("sourceHeight", 720), uhd = tune.optBoolean("uhd"),
+                            mediaFileId = tune.optLong("mediaFileId", -1), sourceHeight = tune.optInt("sourceHeight", 720),
+                            hdrOutput = tune.optJSONObject("details")?.optJSONObject("outputVideo")
+                                ?.optString("dynamicRange")?.let { it.isNotEmpty() && it != "SDR" } == true,
                             selectedAudioIndex = tune.getJSONObject("plan").optInt("audioTrackIndex", -1).takeIf { it >= 0 },
                             audioTracks = phoneTracks(tune.optJSONArray("audioTracks")), subtitleTracks = phoneTracks(tune.optJSONArray("subtitles")),
                             sourceRungHeight = tune.optJSONObject("details")?.optJSONObject("sourceVideo")?.let {
@@ -625,9 +645,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             } ?: tune.optInt("sourceHeight", 720),
                             outputRungHeight = tune.getJSONObject("plan").takeUnless { it.optBoolean("videoCopy") }?.let {
                                 qualityRungHeight(it.optInt("width"), it.optInt("height"))
+                            } ?: tune.optJSONObject("details")?.optJSONObject("outputVideo")?.let {
+                                qualityRungHeight(it.optInt("width"), it.optInt("height"))
                             } ?: 0,
                             streamOffsetSeconds = if (direct) 0.0 else tune.optDouble("streamOffsetSeconds"),
-                            entryStartsAt = tune.getString("entryStartsAt"),
+                            entryStartsAt = tune.getString("entryStartsAt"), reportsQualityChange = tune.optBoolean("reportsQualityChange"),
                             trustedCa = state.value.trustedCa, hlsOriginMs = tune.optString("hlsOrigin").takeIf { it.isNotBlank() }?.let { Instant.parse(it).toEpochMilli() })
                         ready = true
                         return Triple(token, media, remainingMs)
@@ -635,6 +657,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                         if (!ready) token?.let { release(it) }
                     }
                 }
+                var compareManualQuality = manualFrom != null
                 while (true) {
                     val capacityDeadline = SystemClock.elapsedRealtime() + 45_000
                     val initial = whileCapacityBusy(capacityDeadline) { prepare(autoHeight, 90_000) }
@@ -642,18 +665,25 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     var token = initialToken
                     var media = initialMedia
                     try {
+                        if (compareManualQuality && manualFrom != null && manualFrom.entryStartsAt == media.entryStartsAt &&
+                            manualFrom.mediaFileId == media.mediaFileId &&
+                            (manualFrom.outputRungHeight.takeIf { it > 0 } ?: manualFrom.sourceRungHeight) !=
+                            (media.outputRungHeight.takeIf { it > 0 } ?: media.sourceRungHeight)) {
+                            pendingManualQuality = media.revision
+                        }
+                        compareManualQuality = false
                         update { it.copy(playback = media, playbackReady = false, profile = it.profile?.copy(lastChannel = channel.id),
                             subtitleIndex = selectedSubtitle(media, state.value.profile ?: profile),
                             subtitleFileId = media.mediaFileId) }
                         activityStarted = true
-                        reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused)
+                        reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused, lastQualityChange.takeIf { media.reportsQualityChange })
                         val boundary = SystemClock.elapsedRealtime() + remainingMs
                         var lastStatusAt = SystemClock.elapsedRealtime()
                         while (SystemClock.elapsedRealtime() < boundary) {
                             delay(minOf(5_000, (boundary - SystemClock.elapsedRealtime()).coerceAtLeast(1)))
                             val elapsed = SystemClock.elapsedRealtime()
                             if (elapsed < boundary) {
-                                reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused)
+                                reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused, lastQualityChange.takeIf { media.reportsQualityChange })
                                 val adaptive = adaptiveRequest
                                 adaptiveRequest = null
                                 if (adaptive != null && state.value.quality == 0 && !state.value.paused) {
@@ -661,6 +691,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                     val next = try { prepare(nextHeight, 8_000, replacement = true, replacementToken = token, decision = decision) }
                                     catch (error: CancellationException) { throw error }
                                     catch (_: Exception) { null } // Keep the working rendition if the candidate cannot start.
+                                    var adopted = false
                                     if (next != null) {
                                         val (nextToken, nextMedia, _) = next
                                         if (nextMedia.entryStartsAt == media.entryStartsAt && nextMedia.mediaFileId == media.mediaFileId &&
@@ -669,19 +700,26 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                             var promoted = false
                                             try {
                                                 update { it.copy(pendingPlayback = nextMedia) }
-                                                val prepared = withTimeoutOrNull(4000) {
+                                                val prepared = withTimeoutOrNull(6000) {
                                                     while (preparedRevision != nextMedia.revision) delay(50)
                                                     true
                                                 } == true
                                                 if (prepared && !state.value.paused && state.value.quality == 0) {
                                                     val oldToken = token
                                                     token = nextToken
+                                                    val raised = nextMedia.outputRungHeight > media.outputRungHeight
+                                                    lastQualityChange = when {
+                                                        raised && decision.reason == "healthy" -> "increased"
+                                                        !raised && decision.reason != "healthy" -> decision.reason
+                                                        else -> "undetermined"
+                                                    }
                                                     media = nextMedia
                                                     autoHeight = nextHeight
                                                     autoQuality.reset()
                                                     adaptiveRequest = null
                                                     update { it.copy(playback = nextMedia, pendingPlayback = null, playbackReady = true) }
                                                     promoted = true
+                                                    adopted = true
                                                     release(oldToken)
                                                 }
                                             } finally {
@@ -692,11 +730,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                             }
                                         } else release(nextToken)
                                     }
+                                    if (decision.reason == "healthy" && !adopted) autoQuality.upgradeFailed()
                                 }
                                 if (elapsed - lastStatusAt >= (if (state.value.quality == 0 && media.outputRungHeight > 0) 5000 else 10000)) {
-                                    val status = status(api, channel.id, token)
-                                    autoCapacityPressure = status.optBoolean("autoCapacityPressure")
-                                    autoQualityCeiling = status.optInt("autoQualityCeiling")
+                                    status(api, channel.id, token)
                                     lastStatusAt = elapsed
                                 }
                             }
@@ -714,7 +751,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     reconnectPlayback()
                 } else update { it.copy(playback = null, error = safeError(e)) }
             } finally {
-                if (activityStarted) withContext(NonCancellable) { endActivity(api, viewerId) }
+                // A same-channel restart retains the activity row and its history.
+                if (activityStarted && (activityWatch == watchId || activityViewerId != viewerId)) {
+                    withContext(NonCancellable) { endActivity(api, viewerId) }
+                }
             }
         }
     }
@@ -733,6 +773,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     fun playbackStarted(revision: Long) {
         if (state.value.playback?.revision == revision) {
             recoveryTune = false
+            if (pendingManualQuality == revision) {
+                lastQualityChange = "user"
+                pendingManualQuality = null
+            }
             update { it.copy(playbackReady = true) }
         }
     }
@@ -844,13 +888,13 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         JSONObject(api.request("/api/playback/status", "POST", JSONObject().put("channelId", channel).put("token", token), timeoutMs = 4000))
 
     private suspend fun reportActivity(api: ServerClient, viewerId: String, channel: Long, token: String,
-        profileId: Long, paused: Boolean) {
+        profileId: Long, paused: Boolean, qualityChange: String?) {
         withTimeoutOrNull(4000) {
             try {
                 api.request("/api/playback/activity", "POST", JSONObject()
                     .put("viewerId", viewerId).put("channelId", channel).put("token", token)
                     .put("profileId", profileId).put("paused", paused)
-                    .put("appVersion", BuildConfig.VERSION_NAME))
+                    .put("appVersion", BuildConfig.VERSION_NAME).put("qualityChange", qualityChange))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -869,13 +913,13 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /** Query Android decoder support conservatively; do not advertise HDR, HEVC or direct containers yet. */
+    /** Probe the media decoder and require a display HDR mode before advertising HDR. */
     private fun decoderCapabilities(): JSONObject {
         if (capabilities != null && SystemClock.elapsedRealtime() - capabilityTime < 86_400_000) return capabilities!!
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         val video = JSONArray()
         val audio = JSONArray()
-        for (candidate in androidVideoCapabilitySpecs(BuildConfig.IS_TV && tvDisplaySupportsUhd())) {
+        for (candidate in androidVideoCapabilitySpecs(includeUhd = true)) {
             val (width, height, level, profile, profileName, fps, bitrate) = candidate
             val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -888,11 +932,32 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                 .put("width", width).put("height", height).put("fps", fps).put("bitrate", bitrate)
                 .put("pixelFormat", "yuv420p"))
         }
+        val hdrTypes = getApplication<Application>().getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
+        for ((type, transfer, description) in listOf(
+            Triple(Display.HdrCapabilities.HDR_TYPE_HDR10, MediaFormat.COLOR_TRANSFER_ST2084, "smpte2084"),
+            Triple(Display.HdrCapabilities.HDR_TYPE_HLG, MediaFormat.COLOR_TRANSFER_HLG, "arib-std-b67")
+        )) {
+            if (type !in hdrTypes) continue
+            for ((width, height) in listOf(3840 to 2160, 1920 to 1080)) {
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
+                    setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
+                    setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020)
+                    setInteger(MediaFormat.KEY_COLOR_TRANSFER, transfer)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+                    setInteger(MediaFormat.KEY_BIT_RATE, 25_000_000)
+                }
+                if (codecs.findDecoderForFormat(format) != null) video.put(JSONObject()
+                    .put("codec", "hevc").put("profile", "Main 10").put("level", if (height == 2160) 153 else 123)
+                    .put("width", width).put("height", height).put("fps", 30).put("bitrate", 25_000_000)
+                    .put("pixelFormat", "yuv420p10le").put("container", "mp4").put("colorTransfer", description))
+            }
+        }
         if (codecs.findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, 2).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, 192000) }) != null) {
             audio.put(JSONObject().put("codec", "aac").put("channels", 2).put("sampleRate", 48000).put("bitrate", 192000).put("profile", "LC").put("hls", true))
         }
-        // No direct containers forces the existing server HLS compatibility path; mbps=0 uses its 25 Mbps default.
-        capabilities = JSONObject().put("hls", true).put("containers", JSONArray()).put("video", video).put("audio", audio).put("mbps", 0)
+        // MP4 permits direct HDR when video, audio and the connection all support the source.
+        capabilities = JSONObject().put("hls", true).put("containers", JSONArray().put("mp4")).put("video", video).put("audio", audio).put("mbps", 0)
         capabilityTime = SystemClock.elapsedRealtime()
         return capabilities!!
     }
@@ -908,8 +973,8 @@ internal data class AndroidVideoCapabilitySpec(
     val bitrate: Int,
 )
 
-internal fun androidVideoCapabilitySpecs(tv: Boolean): List<AndroidVideoCapabilitySpec> = buildList {
-    if (tv) add(AndroidVideoCapabilitySpec(3840, 2160, MediaCodecInfo.CodecProfileLevel.AVCLevel52,
+internal fun androidVideoCapabilitySpecs(includeUhd: Boolean): List<AndroidVideoCapabilitySpec> = buildList {
+    if (includeUhd) add(AndroidVideoCapabilitySpec(3840, 2160, MediaCodecInfo.CodecProfileLevel.AVCLevel52,
         MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, "High", 30, 25_000_000))
     add(AndroidVideoCapabilitySpec(1920, 1080, MediaCodecInfo.CodecProfileLevel.AVCLevel42,
         MediaCodecInfo.CodecProfileLevel.AVCProfileHigh, "High", 60, 12_000_000))

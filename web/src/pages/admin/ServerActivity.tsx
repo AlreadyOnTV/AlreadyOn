@@ -13,6 +13,7 @@ type Session = {
   sourceIp: string;
   device: string;
   mode: string;
+  lastQualityChange?: string;
   encoder: string;
   startedAt: string;
   playbackPositionSeconds?: number;
@@ -233,6 +234,9 @@ export default function ServerActivity() {
                     <p>{videoFormat(s.outputVideo)}</p>
                   </section>
                 </div>
+                <dl className="activity-details">
+                  {field("Last Quality Change", s.lastQualityChange ?? "Unavailable")}
+                </dl>
               </article>
             ))}
           </div>

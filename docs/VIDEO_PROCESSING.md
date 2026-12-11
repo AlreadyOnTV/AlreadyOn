@@ -4,7 +4,7 @@ Server Settings has one Video Transcoding choice: CPU Only (default), Intel, AMD
 
 Startup and Quick Test measure 360p SDR capacity, then check 720p within the remaining time budget. Full Test samples higher rungs and selected 240p paths, compares alternate drivers on representative inputs, and ends within its ten-minute budget. The server-wide slot ceiling follows validated 360p concurrency. Admission budgets mixed conversions using their measured demand and retains memory headroom.
 
-Auto conversions try 720p SDR first, then measured lower rungs. WebUI, phone and TV sample playback every five seconds, targeting three to five buffered seconds. Two pressured samples step down; three healthy samples step up. Auto tolerates widescreen and segment fluctuations. An exclusively leased Auto replacement substitutes its admission demand while the old rendition keeps playing; shared renditions retain normal accounting.
+[Auto quality](PLAYBACK.md#auto-quality) steps down after sustained buffering or frame loss. Exclusive replacements substitute their admission demand while shared renditions retain normal accounting. Dashboard history shows the confirmed trigger: manual change, healthy increase, sustained frame loss or persistent buffering. It does not attribute symptoms to hardware or network bottlenecks.
 
 Quick and Full results remain separate. See Test Results shows the default backend, FFmpeg encoder and slot ceiling. Each completed case is saved immediately with its completion time. Later Full Tests run only missing cases or results at least 24 hours old. Manual Full Test asks before pausing active streams.
 

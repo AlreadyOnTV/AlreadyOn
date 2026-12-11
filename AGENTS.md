@@ -27,4 +27,4 @@ Use the repository PR template and assign every PR to @mlynch1985 by default. PR
 
 ## Release descriptions
 
-Follow [release naming](docs/RELEASE_NAMING.md) and [release notes](docs/RELEASE_NOTES.md): titles are `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Render `# Download Now` with phone/tablet and TV APK links, then `# New Features`, `# Bugfixes` and `# Known Issues`, including empty-section messages. Link issue titles for fixes and prioritized remaining bugs; generate descriptions from GitHub PRs/issues; never write repository fragments. Compare changes against the predecessor release and preserve provenance when validated workflows replace current-date assets.
+Follow [release naming](docs/RELEASE_NAMING.md) and [release notes](docs/RELEASE_NOTES.md). Titles are `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Preserve downloads, known issues and signed provenance. Author each release change in its PR's `## Release Notes` section. The workflow publishes these bullets under one `## Changes` heading. Never write repository fragments.

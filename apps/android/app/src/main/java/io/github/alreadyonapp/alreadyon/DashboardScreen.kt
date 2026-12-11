@@ -145,6 +145,7 @@ internal fun DashboardScreen(state: PhoneState, model: PhoneModel, modifier: Mod
                     ))
                     DashboardField("Video", session.text("videoReason", "Playback details unavailable."))
                     DashboardField("Audio", session.text("audioReason", "Playback details unavailable."))
+                    DashboardField("Last Quality Change", session.text("lastQualityChange", "Unavailable"))
                 }
             }
             item {
