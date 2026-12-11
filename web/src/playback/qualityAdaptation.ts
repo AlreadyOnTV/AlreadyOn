@@ -20,6 +20,7 @@ export interface AutoDecision {
 }
 
 const AUTO_HEIGHTS = [240, 360, 480, 720, 1080];
+const QUALITY_RUNGS = [...AUTO_HEIGHTS, 2160];
 const SAMPLE_WINDOW_MS = 4_500;
 const HEALTHY_WINDOWS_FOR_UPGRADE = 6;
 const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
@@ -28,7 +29,7 @@ const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
 // fill the box horizontally while its actual height remains below the rung.
 export function qualityRungHeight(width: number, height: number): number {
   const fittedHeight = Math.max(height, Math.round(width * 9 / 16));
-  return AUTO_HEIGHTS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;
+  return QUALITY_RUNGS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;
 }
 
 export class AutoQualityAdapter {

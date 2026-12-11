@@ -5,6 +5,24 @@ import org.junit.Test
 
 // Cover active track labels, missing metadata, and guide timeline rollover.
 class PlayerMenuStatusTest {
+    @Test fun manualQualityFollowsTheOutputAcrossChannels() {
+        val uhd = PhonePlayback("", "", 0, 1, capturedAt = 0, sourceRungHeight = 2160, outputRungHeight = 2160)
+        val state = PhoneState(playback = uhd, quality = 2160)
+        assertEquals("Quality (4K)", playerMenuLabel("Quality", state))
+        assertEquals(listOf(2160, 1080, 720, 480, 360), manualQualityChoices(state, 360, 2160))
+
+        val hd = state.copy(playback = uhd.copy(sourceRungHeight = 1080, outputRungHeight = 1080))
+        assertEquals("Quality (1080p)", playerMenuLabel("Quality", hd))
+        assertEquals(listOf(1080, 720, 480, 360), manualQualityChoices(hd, 360, 2160))
+        assertEquals(2160, hd.quality)
+        assertEquals("Quality (4K)", playerMenuLabel("Quality", hd.copy(playback = uhd)))
+
+        val limited = state.copy(playback = uhd.copy(sourceRungHeight = 720, outputRungHeight = 480))
+        assertEquals("Quality (480p)", playerMenuLabel("Quality", limited))
+        assertEquals(listOf(720, 480, 360), manualQualityChoices(limited, 360, 2160))
+        assertEquals("Quality (auto)", playerMenuLabel("Quality", limited.copy(quality = 0)))
+    }
+
     @Test fun activeTracksAndMissingMetadata() {
         val media = PhonePlayback("", "", 0, 1, mediaFileId = 9, capturedAt = 0, selectedAudioIndex = 2,
             audioTracks = listOf(PhoneTrack(2, "English", "eng")),

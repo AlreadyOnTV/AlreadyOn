@@ -5,7 +5,7 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
+internal val qualityHeights = listOf(240, 360, 480, 720, 1080, 2160)
 private val autoQualityHeights = qualityHeights.dropLast(1)
 
 // A wide film fills the 16:9 quality box horizontally before filling its height.

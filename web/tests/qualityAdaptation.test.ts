@@ -73,6 +73,7 @@ test('a wide film steps up from its fitted quality rung', () => {
   assert.equal(outputHeight, 720);
   assert.equal(qualityRungHeight(1920, 800), 1080);
   assert.equal(qualityRungHeight(854, 356), 480);
+  assert.equal(qualityRungHeight(3838, 1600), 2160);
   const sample = (nowMs: number) => adapter.observe({ nowMs, bufferedSeconds: 4, outputHeight, maxHeight: 1080 }, true);
   for (let i = 1; i < 6; i++) assert.equal(sample(i * 5_000), null);
   assert.equal(sample(30_000), 1080);

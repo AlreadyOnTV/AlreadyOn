@@ -337,14 +337,15 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                     }
                                     "Quality" -> {
                                         PlayerMenuItem(text = { Text("‹ Quality") }, onClick = { page = null })
-                                        val heights = buildList {
-                                            val maximum = model.maximumQuality()
-                                            addAll(listOf(2160, 1080, 720, 480, 360).filter { it <= maximum })
-                                            if (!tv) add(240)
-                                        }
-                                        (listOf(0) + (heights + state.quality).distinct().sortedDescending().filter { it == 0 || it <= (state.playback?.sourceRungHeight ?: 720) || it == state.quality }).forEach { height ->
-                                            PlayerMenuItem(text = { Text((if (height == state.quality) "✓ " else "") + if (height == 0) "Auto" else if (height == 2160) "4K" else "${height}p") },
-                                                onClick = { menu = false; interact { model.setQuality(height) } }, autofocus = tv && height == state.quality)
+                                        val selected = displayedQuality(state)
+                                        val choices = listOf(0) + manualQualityChoices(state, if (tv) 360 else 240, model.maximumQuality())
+                                        // Some sources produce an output between the selectable quality presets.
+                                        val rows = listOf(0) + (choices.drop(1) + selected).filter { it > 0 }.distinct().sortedDescending()
+                                        val focusHeight = selected.takeIf { it in choices } ?: 0
+                                        rows.forEach { height ->
+                                            PlayerMenuItem(text = { Text((if (height == selected) "✓ " else "") + qualityLabel(height)) },
+                                                onClick = { menu = false; interact { model.setQuality(height) } },
+                                                enabled = height in choices, autofocus = tv && height == focusHeight)
                                         }
                                     }
                                     "Audio Tracks" -> {
