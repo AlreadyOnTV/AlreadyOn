@@ -2,7 +2,7 @@
 
 [![AlreadyOn](../web/public/branding/header-doc.svg)](../README.md)
 
-The `:tv` target shares networking, profiles, guide, branding, quality, mute, audio and subtitles with mobile `:app`. TV uses landscape and a Leanback launcher. A preview sits above the guide. Selection opens fullscreen; Back restores the guide.
+The `:tv` target shares networking, profiles, guide, branding, quality, audio tracks and subtitles with mobile `:app`. TV uses landscape and a Leanback launcher. A preview sits above the guide. Selection opens fullscreen. Back restores the guide. Opening or returning to AlreadyOn shows the guide with the profile menu closed and focus on the watched channel’s current airing. TV playback uses the device volume, including in the guide preview.
 
 Fullscreen Up/Down tunes channels. Left/Right reveals and navigates controls; Select activates the cursor. Menu arrows navigate without tuning. Submenus focus the current option. Guide arrows wrap; Back restores the watched airing, then opens the profile menu; a second quick Back exits. The preview has no controls. See [remote navigation](TV_REMOTE_NAVIGATION.md).
 

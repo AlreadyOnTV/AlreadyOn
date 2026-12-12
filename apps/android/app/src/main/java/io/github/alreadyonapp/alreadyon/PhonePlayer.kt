@@ -132,10 +132,9 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
     var visible by remember { mutableStateOf(!tv) }
     val transportFocus = remember { FocusRequester() }
-    val muteFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
     val fullscreenFocus = remember { FocusRequester() }
-    val controlTargets = listOf(transportFocus, muteFocus, settingsFocus, fullscreenFocus)
+    val controlTargets = listOf(transportFocus, settingsFocus, fullscreenFocus)
     var controlCursor by remember { mutableIntStateOf(0) }
 
     var controlsHeight by remember { mutableIntStateOf(0) }
@@ -145,7 +144,13 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     var page by remember { mutableStateOf<String?>(null) }
     // Process every remote command in order, including rapid Right/Right/Select.
     LaunchedEffect(fullscreen, tvActive) {
-        if (tv && tvActive) { visible = true; menu = false; page = null; controlCursor = 0; interaction++ }
+        if (tv) {
+            visible = tvActive
+            menu = false
+            page = null
+            controlCursor = 0
+            if (tvActive) interaction++
+        }
     }
     LaunchedEffect(state.playback?.revision) { if (tv && tvActive) { visible = true; controlCursor = 0; interaction++ } }
     LaunchedEffect(controlsSignal) { if (tv && tvActive) { visible = true; controlCursor = 0; interaction++ } }
@@ -174,14 +179,13 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
             }
             when (action) {
                 PlayerRemoteAction.Left, PlayerRemoteAction.Right -> {
-                    controlCursor = (controlCursor + if (action == PlayerRemoteAction.Right) 1 else -1).coerceIn(0, 3)
+                    controlCursor = (controlCursor + if (action == PlayerRemoteAction.Right) 1 else -1).coerceIn(controlTargets.indices)
                     controlTargets[controlCursor].requestFocus()
                 }
                 PlayerRemoteAction.Select -> when (controlCursor) {
                     0 -> if (model.state.value.playback != null) model.togglePause()
-                    1 -> model.toggleMute()
-                    2 -> { menu = true; page = null }
-                    3 -> onFullscreen()
+                    1 -> { menu = true; page = null }
+                    2 -> onFullscreen()
                 }
                 else -> Unit
             }
@@ -326,9 +330,9 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                     WebControl(if (state.paused) "Play" else "Pause", if (state.paused) "M8 5v14l11-7z" else "M6 5h4v14H6zm8 0h4v14h-4z", state.playback != null, if (tv) controlModifier.focusProperties { left = FocusRequester.Cancel }.focusRequester(transportFocus).onFocusChanged { if (it.isFocused) controlCursor = 0 } else Modifier) { interact(model::togglePause) }
                     Text("${clock(elapsed)} / ${clock(duration)}", color = Color.White, fontSize = 10.sp)
                     Spacer(Modifier.weight(1f))
-                    WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(muteFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { model.toggleMute(); menu = false } }
+                    if (!tv) WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z") { interact { model.toggleMute(); menu = false } }
                     Box {
-                        WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 2 } else Modifier)) { interact { menu = !menu; page = null } }
+                        WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { menu = !menu; page = null } }
                         PlayerPopup(expanded = menu, onDismiss = { if (page != null) page = null else menu = false }) {
                                 key(page) {
                                 when (page) {
@@ -367,7 +371,7 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                 }
                         }
                     }
-                    WebControl(if (fullscreen) "Exit fullscreen" else "Fullscreen", "M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z", modifier = controlModifier.then(if (tv) Modifier.focusProperties { right = FocusRequester.Cancel }.focusRequester(fullscreenFocus).onFocusChanged { if (it.isFocused) controlCursor = 3 } else Modifier)) { interact(onFullscreen) }
+                    WebControl(if (fullscreen) "Exit fullscreen" else "Fullscreen", "M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z", modifier = controlModifier.then(if (tv) Modifier.focusProperties { right = FocusRequester.Cancel }.focusRequester(fullscreenFocus).onFocusChanged { if (it.isFocused) controlCursor = 2 } else Modifier)) { interact(onFullscreen) }
                 }
             }
         }

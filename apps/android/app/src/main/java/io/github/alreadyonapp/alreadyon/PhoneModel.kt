@@ -352,7 +352,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                 val api = requireNotNull(client)
                 val profile = api.profiles().find { it.id == current.id } ?: return@perform
                 val channels = api.guide(profile)
-                update { it.copy(profile = profile, channels = channels, muted = true, paused = false) }
+                update { it.copy(profile = profile, channels = channels, muted = !BuildConfig.IS_TV, paused = false) }
                 restoreChannel(profile, channels)
             }
         }
@@ -423,7 +423,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private fun restoreChannel(profile: ViewerProfile, channels: List<GuideChannel>) {
         subtitleOverride = false
         preferredSubtitle = null
-        update { it.copy(muted = true, paused = false, audioIndex = null, audioFileId = null, subtitleIndex = null, subtitleFileId = null) }
+        update { it.copy(muted = !BuildConfig.IS_TV, paused = false, audioIndex = null, audioFileId = null, subtitleIndex = null, subtitleFileId = null) }
         (channels.find { it.id == profile.lastChannel && it.programs.isNotEmpty() }
             ?: channels.firstOrNull { it.programs.isNotEmpty() })?.let { watch(it, restart = true) }
     }
@@ -872,9 +872,9 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     }
 
     // Physical phone buttons control output volume; the player controls only mute.
-    // Deliberate fullscreen entry starts audible playback without toggling an already audible stream.
-    fun unmute() = update { it.copy(muted = false) }
-    fun toggleMute() = update { it.copy(muted = !it.muted) }
+    fun toggleMute() {
+        if (!BuildConfig.IS_TV) update { it.copy(muted = !it.muted) }
+    }
 
     fun playerFailed(revision: Long, error: Exception? = null, keepChannel: Boolean = false) {
         if (state.value.playback?.revision != revision) return

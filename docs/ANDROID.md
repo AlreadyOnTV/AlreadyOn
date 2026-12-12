@@ -16,6 +16,8 @@ Native onboarding accepts the instance certificate on first connection without a
 
 Check sign-in, profiles/PINs, channel changes, transitions, tracks, rotation and recovery. Phone and TV quality options follow the verified decoder. Compatible HDR files can play directly; 4K conversion requires a hardware encoder. Auto quality replacements warm silently and align to the current source position before switching. Test picture-in-picture only on phones; TV and WebUI omit it. Use synthetic fixtures and record codec limitations.
 
+On the phone APK, rotating to landscape opens fullscreen and rotating back to portrait restores the guide. Tapping Fullscreen in portrait switches to landscape until you exit fullscreen with the player button or Back.
+
 On phones, tap the picture-in-picture video to reveal Android’s menu. Use Play or Pause and Mute or Unmute in the bottom row. Resuming playback rejoins the current live airing. Controls stay visible while tuning. Tap Play to retry after errors.
 
 See [emulator setup](ANDROID_EMULATOR.md), [playback](PLAYBACK.md) and [OpenAPI](../api/openapi.yaml).
