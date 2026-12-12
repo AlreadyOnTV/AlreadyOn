@@ -10,7 +10,7 @@ WebUI saves volume per profile and browser, including zero. Guide loads and prof
 
 The web overlay timer persists across programmes on the same channel. Changing profile or preferred audio language clears manual subtitles.
 
-Tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
+In the WebUI, tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
 
 Android mobile guide and picture-in-picture keep the display awake. Background playback respects mute, power and screen timeout. Pausing, exiting playback or dismissing the task ends it.
 

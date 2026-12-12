@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.util.TypedValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
@@ -148,16 +149,27 @@ class MainActivity : ComponentActivity() {
                 }
                 val owner = LocalLifecycleOwner.current
                 var fullscreen by rememberSaveable { mutableStateOf(false) }
+                var manualLandscape by rememberSaveable { mutableStateOf(false) }
+                fun exitFullscreen() {
+                    fullscreen = false
+                    manualLandscape = false
+                }
                 val orientation = LocalConfiguration.current.orientation
                 LaunchedEffect(orientation) {
-                    if (state.channel != null && state.playbackConnection != PlaybackConnection.OFFLINE) {
+                    if (!manualLandscape && state.channel != null && state.playbackConnection != PlaybackConnection.OFFLINE) {
                         fullscreen = orientation == Configuration.ORIENTATION_LANDSCAPE
                     }
                 }
                 // Rotation, fullscreen and PiP change only the presentation.
-                LaunchedEffect(state.channel == null) { if (state.channel == null) fullscreen = false }
+                LaunchedEffect(state.channel == null) { if (state.channel == null) exitFullscreen() }
                 LaunchedEffect(state.playbackConnection) {
-                    if (state.playbackConnection == PlaybackConnection.OFFLINE) fullscreen = false
+                    if (state.playbackConnection == PlaybackConnection.OFFLINE) exitFullscreen()
+                }
+                if (manualLandscape) DisposableEffect(Unit) {
+                    // Only button-initiated fullscreen owns an orientation request.
+                    val previousOrientation = requestedOrientation
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    onDispose { requestedOrientation = previousOrientation }
                 }
                 val phonePlayers = playback?.players?.collectAsStateWithLifecycle()?.value.orEmpty()
                 val controls = remember(model) {
@@ -187,7 +199,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = fullscreen || state.settings != null || state.channel != null || state.profile != null) {
                     when {
                         state.settings != null -> model.closeSettings()
-                        fullscreen -> fullscreen = false
+                        fullscreen -> exitFullscreen()
                         state.channel != null -> model.changeProfile()
                         else -> model.changeProfile()
                     }
@@ -237,7 +249,13 @@ class MainActivity : ComponentActivity() {
                                         val playerModifier = if (expanded) Modifier.fillMaxWidth().weight(1f)
                                             else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                                         PhonePlayer(state, model, playerModifier, expanded, pictureInPicture = pip, phonePlayers = phonePlayers,
-                                            onFullscreen = { fullscreen = !fullscreen })
+                                            onFullscreen = {
+                                                if (fullscreen) exitFullscreen()
+                                                else {
+                                                    manualLandscape = orientation == Configuration.ORIENTATION_PORTRAIT
+                                                    fullscreen = true
+                                                }
+                                            })
                                     }
                                     if (!expanded) ChannelGuide(state, model, palette, Modifier.weight(1f), now = guideNow)
                                 }
