@@ -5,6 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import org.junit.Rule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -148,7 +149,7 @@ class TvNavigationTest {
             compose.runOnIdle { model.setQuality(720); model.setSubtitle(null) }
             fun controlFocused(label: String) = compose.onAllNodes(
                 (hasContentDescription(label) or hasAnyDescendant(hasContentDescription(label))) and isFocused()).fetchSemanticsNodes().isNotEmpty()
-            val muted = false
+            assertFalse("Initial guide playback is audible", model.state.value.muted)
             click("110")
             assertTrue("Fullscreen hides guide", !guideVisible())
             compose.waitUntil(60000) { !exists("Preparing channel…") }
@@ -174,7 +175,7 @@ class TvNavigationTest {
             compose.waitUntil(10000) { controlFocused("Pause") }
             compose.waitForIdle()
             device.pressDPadRight()
-            compose.waitUntil(10000) { controlFocused("Mute") }
+            compose.waitUntil(10000) { controlFocused("Settings") }
             compose.runOnIdle { assertEquals("Horizontal controls must not tune", 111, model.state.value.channel?.number) }
             device.pressDPadLeft()
             compose.waitUntil(10000) { controlFocused("Pause") }
@@ -184,11 +185,11 @@ class TvNavigationTest {
             compose.waitForIdle()
             compose.runOnIdle {
                 assertEquals("Quality survives tuning", 720, model.state.value.quality)
-                assertEquals("Mute survives tuning", muted, model.state.value.muted)
+                assertFalse("Playback remains audible after tuning", model.state.value.muted)
                 assertNull("Subtitles remain off", model.state.value.subtitleIndex)
             }
             compose.waitUntil(10000) { controlFocused("Pause") }
-            device.pressDPadRight(); device.pressDPadRight(); device.pressDPadCenter()
+            device.pressDPadRight(); device.pressDPadCenter()
             click("Quality (720p)")
             compose.waitUntil(10000) { compose.onAllNodes(hasText("✓ 720p") and isFocused()).fetchSemanticsNodes().isNotEmpty() }
             device.pressDPadDown(); device.pressDPadUp()
@@ -232,6 +233,25 @@ class TvNavigationTest {
             compose.waitUntil(10000) { guideFocused(110) }
             compose.onNodeWithContentDescription("Pause").assertDoesNotExist()
             compose.onNodeWithContentDescription("Play").assertDoesNotExist()
+            fun resumeFromBackground() {
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+                compose.waitUntil(10000) { guideVisible() && guideFocused(110) }
+                waitForPlayback(110)
+                assertFalse("Guide playback is audible after returning", model.state.value.muted)
+                val live = requireNotNull(model.state.value.channels.first { it.number == 110 }.liveProgram(System.currentTimeMillis()))
+                assertEquals("${live.title} · ${live.startsAt}", selectedProgram())
+            }
+
+            click("110")
+            assertFalse("Fullscreen hides the guide before backgrounding", guideVisible())
+            resumeFromBackground()
+
+            device.pressDPadRight()
+            compose.onNodeWithText("Admin").performClick()
+            compose.onNodeWithText("Switch Profile").assertExists()
+            resumeFromBackground()
+            compose.onNodeWithText("Switch Profile").assertDoesNotExist()
             device.takeScreenshot(java.io.File(instrumentation.targetContext.getExternalFilesDir(null), "tv-guide.png"))
             device.pressDPadRight() // Browsing clears the previous exit attempt.
             device.pressBack() // Restore the watched airing.

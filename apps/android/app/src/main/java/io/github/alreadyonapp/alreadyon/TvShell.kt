@@ -7,7 +7,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -32,7 +31,7 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
     val activity = LocalActivity.current
     var exitBackAt by remember { mutableStateOf<Long?>(null) }
     fun exitApp() { model.suspendWatching(); activity?.finishAndRemoveTask() }
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
     var controlsSignal by remember { mutableIntStateOf(0) }
     var controlsVisible by remember { mutableStateOf(false) }
     var region by remember { mutableStateOf("guide") }
@@ -40,6 +39,7 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
     var playerMenuOpen by remember { mutableStateOf(false) }
     val playerActions = remember { Channel<PlayerRemoteAction>(Channel.BUFFERED) }
     var profileOpenSignal by remember { mutableIntStateOf(0) }
+    var foregroundSession by remember { mutableIntStateOf(0) }
     var guideReset by remember { mutableIntStateOf(0) }
     val selection = remember { mutableStateOf<Pair<GuideChannel, GuideProgram?>?>(null) }
     val scope = rememberCoroutineScope()
@@ -62,7 +62,14 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
     DisposableEffect(owner, model) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) model.suspendWatching()
-            if (event == Lifecycle.Event.ON_START) { model.resumeWatching(); model.refreshGuide() }
+            if (event == Lifecycle.Event.ON_START) model.resumeWatching()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                fullscreen = false
+                // Discard the profile popup before the guide requests focus.
+                foregroundSession++
+                model.resetGuideNavigation()
+                returnToGuide()
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
@@ -142,16 +149,18 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
             if (!fullscreen && state.profile != null) Row(Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 PhoneBrand()
-                ProfileMenu(state, model, Modifier.focusRequester(profileFocus).onFocusChanged { if (it.isFocused) region = "profile" },
-                    onExitApp = ::exitApp, openSignal = profileOpenSignal,
-                    onMenuNavigation = { exitBackAt = null },
-                    onMenuBack = {
-                        // The popup owns the second Back after the guide opens it.
-                        if (exitBackAt?.let { SystemClock.elapsedRealtime() - it <= 2_000 } == true) exitApp()
-                        else returnToGuide()
-                    }, onMenuDismiss = {
-                        scope.launch { withFrameNanos { }; returnToGuide() }
-                    })
+                key(foregroundSession) {
+                    ProfileMenu(state, model, Modifier.focusRequester(profileFocus).onFocusChanged { if (it.isFocused) region = "profile" },
+                        onExitApp = ::exitApp, openSignal = profileOpenSignal,
+                        onMenuNavigation = { exitBackAt = null },
+                        onMenuBack = {
+                            // The popup owns the second Back after the guide opens it.
+                            if (exitBackAt?.let { SystemClock.elapsedRealtime() - it <= 2_000 } == true) exitApp()
+                            else returnToGuide()
+                        }, onMenuDismiss = {
+                            scope.launch { withFrameNanos { }; returnToGuide() }
+                        })
+                }
             }
             if (!fullscreen) {
                 if (state.signedIn) state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -175,7 +184,7 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
                                 fullscreen = fullscreen, tv = true, tvActive = fullscreen, controlsSignal = controlsSignal,
                                 remoteActions = playerActions,
                                 onMenuVisibility = { playerMenuOpen = it },
-                                onControlsVisibility = { controlsVisible = it }, onFullscreen = { if (!fullscreen) model.unmute(); fullscreen = !fullscreen; if (fullscreen) controlsSignal++ else returnToGuide() },
+                                onControlsVisibility = { controlsVisible = it }, onFullscreen = { fullscreen = !fullscreen; if (fullscreen) controlsSignal++ else returnToGuide() },
                                 onExitFullscreen = { fullscreen = false; returnToGuide() })
                             if (!fullscreen) Box(Modifier.weight(1f).fillMaxHeight()) {
                                 TvGuideDetails(selection, state.channel, palette, Modifier.fillMaxSize())
@@ -187,7 +196,7 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
                         onNavigation = { model.noteGuideNavigation(); guideAtCurrent = false },
                         onGuideExit = model::resetGuideNavigation,
                         onChannelFocus = { channelId, current -> region = "guide"; guideAtCurrent = channelId == state.channel?.id && current }) { channel ->
-                        model.unmute(); model.watch(channel); fullscreen = true; controlsSignal++
+                        model.watch(channel); fullscreen = true; controlsSignal++
                     }
                 }
             }
