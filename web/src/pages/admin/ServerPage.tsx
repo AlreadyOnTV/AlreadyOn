@@ -67,12 +67,13 @@ const Button = ({ children, onClick, disabled, primary }: { children: ReactNode;
   </button>
 );
 
-function TvPairingNetworkRows({ settings, onChange, onInfo }: {
+function TvPairingNetworkRows({ settings, subnet, setSubnet, onChange, onInfo }: {
+  subnet: string;
+  setSubnet: (value: string) => void;
   settings: ServerSettings;
   onChange: (patch: Partial<ServerSettings>) => void;
   onInfo: () => void;
 }) {
-  const [subnet, setSubnet] = useState('');
   const { tvPairingNetworkMode: mode, tvPairingAllowedSubnets: subnets } = settings;
   const candidate = subnet.trim();
   const canAdd = candidate !== '' && !subnets.includes(candidate);
@@ -236,6 +237,7 @@ export default function ServerPage() {
   const [ddnsDirty, setDdnsDirty] = useState(false);
   const [saved, setSaved] = useState<ServerSettings | null>(null);
   const [draft, setDraft] = useState<ServerSettings | null>(null);
+  const [subnet, setSubnet] = useState('');
   const [serverLoadError, setServerLoadError] = useState<string | null>(null);
   const [info, setInfo] = useState<InfoKey | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkStatus | null>(null);
@@ -279,9 +281,14 @@ export default function ServerPage() {
       .finally(() => setMetadataLoading(false));
   }, []);
 
-  const hasChanges = tlsDirty || ddnsDirty || saved !== null && draft !== null && (Object.keys(saved) as (keyof ServerSettings)[]).some((k) => saved[k] !== draft[k]);
+  // Save reloads the page. Never discard an unfinished subnet or silently trust it.
+  const pendingSubnet = draft?.tvPairingNetworkMode === 'allowlist' && subnet.trim() !== '';
+  const hasChanges = pendingSubnet || tlsDirty || ddnsDirty || saved !== null && draft !== null && (Object.keys(saved) as (keyof ServerSettings)[]).some((k) => saved[k] !== draft[k]);
 
   const handleSave = async () => {
+    if (pendingSubnet) {
+      throw new Error('Choose Add Subnet or clear the Trusted Subnet field before saving.');
+    }
     if (draft?.tvPairingNetworkMode === 'allowlist' && draft.tvPairingAllowedSubnets.length === 0) {
       throw new Error('Add at least one trusted subnet to restrict TV pairing');
     }
@@ -372,7 +379,7 @@ export default function ServerPage() {
       <div className="admin-card">
         <div className="settings-grid">
           <Row name="Server Name" control={<input aria-label="Server Name" type="text" value={draft.serverName} maxLength={64} required onChange={(e) => setDraft({ ...draft, serverName: e.target.value })} />} actions={<Button onClick={() => setInfo('name')}>More Info</Button>} />
-          <TvPairingNetworkRows settings={draft} onChange={change} onInfo={() => setInfo('tv-pairing-networks')} />
+          <TvPairingNetworkRows settings={draft} subnet={subnet} setSubnet={setSubnet} onChange={change} onInfo={() => setInfo('tv-pairing-networks')} />
           <Row name="Video Transcoding"
             control={<select aria-label="Video Transcoding" value={draft.transcoding} disabled={requesting || testRunning}
               onChange={e => void selectVendor(e.target.value)}>

@@ -4,7 +4,7 @@ Owners can restrict which devices can discover the server and start a new TV PIN
 
 ## Configure the server
 
-Open **Server Settings** and find **TV Pairing Networks**. Leave private networks enabled for the existing behavior, or choose the restricted option, enter each approved network in CIDR notation and save. To allow devices on two routed household networks, enter these separately.
+Open **Server Settings** and find **TV Pairing Networks**. Leave private networks enabled for the existing behavior, or choose the restricted option, enter each approved network in CIDR notation and choose **Add Subnet** or press Enter after each one. Choose **Save Changes** when the list is complete. If text is still in the field, add it or clear it before saving. To allow devices on two routed household networks, enter these separately.
 
 - `192.168.50.0/24`
 - `192.168.60.0/24`

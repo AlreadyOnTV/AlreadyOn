@@ -30,6 +30,10 @@ module.exports = async function tvPairingNetworks({ browser, login, url }) {
     await subnet.fill("192.168.50.42/24");
     await add.click();
     await subnet.fill("192.168.60.0/24");
+    await save.click();
+    await page.getByText("Choose Add Subnet or clear the Trusted Subnet field before saving.", { exact: true }).waitFor();
+    assert.equal(await subnet.inputValue(), "192.168.60.0/24");
+    assert.equal((await (await page.request.get(endpoint)).json()).tvPairingNetworkMode, "private");
     await subnet.press("Enter");
     await saveAndReload();
     assert.equal(await mode.inputValue(), "allowlist");
