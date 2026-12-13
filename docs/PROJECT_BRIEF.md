@@ -9,7 +9,7 @@ AlreadyOn schedules a server owner’s media library into channels with a progra
 - **Server:** Go HTTP API, SQLite persistence and background library/metadata jobs.
 - **Web:** React and TypeScript guide, player and administration interface.
 - **Media:** FFmpeg/FFprobe inspect and process files; delivery selects direct playback, remuxing or transcoding according to client capabilities.
-- **Clients:** Android phone/tablet and Google TV share the native model and player. Apple clients are not planned.
+- **Clients:** Android phone/tablet and Google TV share the native model and player. [iPhone and Apple TV](APPLE_CLIENTS.md) share a Swift viewer in development for internal household testing.
 
 Metrics use platform-specific labels and scope; unavailable readings remain `N/A`. See [platforms](PLATFORMS.md).
 

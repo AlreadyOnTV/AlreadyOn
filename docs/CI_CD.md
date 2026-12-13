@@ -14,6 +14,8 @@ Merging a same-repository `dev` PR into `main` dispatches Nightly. Other branche
 
 After Nightly acceptance, dispatch **Build and Publish** with `operation: stable` on `main`. It verifies Nightly provenance, reuses its image digest for `latest` and builds fresh Stable APKs from that commit.
 
+When enabled, successful Stable image promotion dispatches [Apple Build and Publish](APPLE_RELEASES.md) independently for the selected commit. Manual Apple dispatch targets dev or main. Both paths are internal TestFlight only.
+
 ## Approved release validation
 
 `make release-check` requires a clean checkout and performs:

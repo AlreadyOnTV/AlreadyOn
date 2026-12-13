@@ -56,3 +56,16 @@ apps/android/**/build/
 /docs/release-known-issues.md
 review-snapshots/
 review-screenshots/
+
+# XcodeGen products, ephemeral simulator media and Apple signing material
+apps/apple/*.xcodeproj/
+apps/apple/**/.swiftpm/
+apps/apple/**/.build/
+apps/apple/Resources/household.mp4
+apps/apple/Generated/
+*.xcarchive/
+*.xcresult/
+*.ipa
+*.mobileprovision
+*.p12
+*.p8

@@ -5,3 +5,7 @@ paths:
   .github/workflows/*.{yml,yaml}:
     ignore:
       - '^label "ubuntu-26\.04" is unknown\.'
+  .github/workflows/apple_publish.yml:
+    ignore:
+      # GitHub Actions supports queue: max, added after actionlint v1.7.12.
+      - '^unexpected key "queue" for "concurrency" section\.'

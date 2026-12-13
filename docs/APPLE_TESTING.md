@@ -1,0 +1,24 @@
+# Apple viewer acceptance
+
+Use [Apple Build and Publish](APPLE_RELEASES.md) for every Apple compilation and automated Apple test. Keep release suites and real-device acceptance under maintainer control. Store evidence with the development work item.
+
+## Automated checks
+
+- Repository policy tests inspect workflow triggers, permissions, provenance and distribution rules without invoking Apple tools.
+- Both simulator targets exercise address parsing, cookie requirements, scoped URLs, direct and HLS timing and caption boundaries.
+- UI tests use the simulator-only `-SyntheticHousehold` argument. Requests remain inside a fixture URL protocol and use an in-memory fixture session. Test Keychain separately on devices. The synthetic MP4 is generated on the runner and omitted from signed archives. Verify server entry, login, profile selection, channel list and player readiness. Check the locked profile, stream-limit retry and fullscreen journey on phone.
+- The fixture does not prove real TLS, live HLS decoding, remote hardware behavior or physical device performance. Treat simulator and device results separately.
+
+## Household checks
+
+Use authorized test accounts and non-sensitive media. Record OS, model, revision and build number for each run.
+
+1. Check first use, denied network access, approved certificate, changed certificate and a trusted public certificate. Confirm the second connection reuses only matching trust.
+2. Try a direct connection from each [approved subnet](TV_PAIRING_NETWORKS.md) and an unapproved test network with a fresh session. Check an Android device against the same policy. A preexisting session does not exercise PIN eligibility.
+3. Exercise invalid and valid TV PINs, locked profiles, switching, viewer permissions, sign-out and revocation. Verify the server labels iPhone and Apple TV sessions correctly.
+4. Check the current slot and programme changes against server time. Switch channels quickly. Exercise direct MP4, remux and transcoded HLS. Check audio, subtitles, quality controls, offline recovery and capacity errors.
+5. On iPhone check portrait, landscape, fullscreen, interruptions and foreground recovery. On Apple TV check remote navigation, focus restoration, Back, sleep and resume. Check VoiceOver and large text on supported devices.
+6. Watch across multiple programme and commercial boundaries. Check lease cleanup after exit. Record any decoder and display limitations, especially 4K, HDR and HEVC.
+7. Confirm manual dev, manual main and the next approved Stable build show the expected source and revision. Check both processed platform builds are available to the intended internal group only.
+
+Document failed scenarios and retest fixes on the affected platform. No public demo, external invitation or App Store submission belongs in this acceptance pass.

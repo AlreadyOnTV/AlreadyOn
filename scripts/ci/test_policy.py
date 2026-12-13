@@ -166,7 +166,7 @@ class PublicationPolicy(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[2]
         workflow_dir = root / '.github/workflows'
         self.assertEqual({path.name for path in workflow_dir.glob('*.yml')}, {
-            'android_release.yml', 'build_publish.yml', 'codeql.yml', 'nightly_after_merge.yml',
+            'android_release.yml', 'apple_publish.yml', 'build_publish.yml', 'codeql.yml', 'nightly_after_merge.yml',
             'daily_base_image.yml', 'dependabot_routing.yml',
             'pull_request_validation.yml', 'security_scan.yml', 'validation_cache.yml', 'weekly_cleanup.yml',
             'windows_validation.yml', 'windows_release.yml', 'windows_media.yml',
