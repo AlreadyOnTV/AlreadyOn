@@ -12,7 +12,7 @@ import (
 // changes behind the existing management authentication and CSRF boundary.
 func RegisterTLS(mux *http.ServeMux, manager *instancetls.Manager) {
 	mux.HandleFunc("GET /api/tv/trust", func(w http.ResponseWriter, r *http.Request) {
-		if !tvLAN(w, r) {
+		if !tvLANPeer(w, r).IsValid() {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"certificate": string(manager.TrustPEM()), "fingerprint": manager.Status().Fingerprint})

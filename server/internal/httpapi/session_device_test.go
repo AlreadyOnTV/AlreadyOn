@@ -27,6 +27,9 @@ func TestSessionDevicesAndObservedIP(t *testing.T) {
 	for _, tc := range []struct{ agent, name, kind string }{
 		{"AlreadyOn-Android/TV", "Google TV", "TV"},
 		{"AlreadyOn-Android/Mobile", "Android Phone", "Phone"},
+		{"AlreadyOn-Apple/26.12.13 (Apple TV; tvOS)", "Apple TV", "TV"},
+		{"AlreadyOn-Apple/26.12.13 (iPhone; iOS)", "iPhone", "Phone"},
+		{"Mozilla (iPhone; iOS)", "Unknown Device", "Web Browser"},
 		{"Mozilla Android Mobile Chrome/140", "Android Phone", "Web Browser"},
 		{"Mozilla Android Chrome/140", "Android Phone", "Web Browser"},
 		{"Mozilla Windows Edg/140 Chrome/140", "Windows", "Web Browser"},

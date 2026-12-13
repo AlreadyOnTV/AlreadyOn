@@ -5,7 +5,9 @@ package serversettings
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,25 +45,42 @@ type Settings struct {
 	ACMEDomain   string
 	DDNSProvider string
 	// HardwareDecoding is only ever true alongside a hardware Transcoding choice.
-	HardwareDecoding bool
+	HardwareDecoding        bool
+	TVPairingNetworkMode    string
+	TVPairingAllowedSubnets []netip.Prefix
 }
 
 // Update lists the fields to change; nil fields are left alone.
 type Update struct {
-	ServerName       *string
-	Transcoding      *string
-	TLSMode          *string
-	ACMEProvider     *string
-	ACMEDomain       *string
-	DDNSProvider     *string
-	HardwareDecoding *bool
+	ServerName              *string
+	Transcoding             *string
+	TLSMode                 *string
+	ACMEProvider            *string
+	ACMEDomain              *string
+	DDNSProvider            *string
+	HardwareDecoding        *bool
+	TVPairingNetworkMode    *string
+	TVPairingAllowedSubnets []string
 }
 
+const selectSettings = `SELECT server_name, transcoding, tls_mode, acme_provider, acme_domain, ddns_provider, hardware_decoding,
+	tv_pairing_network_mode, tv_pairing_allowed_subnets FROM server_settings WHERE id = 1`
+
 func Get(ctx context.Context, db *sql.DB) (Settings, error) {
+	return scanSettings(db.QueryRowContext(ctx, selectSettings))
+}
+
+func scanSettings(row *sql.Row) (Settings, error) {
 	var s Settings
-	err := db.QueryRowContext(ctx, `SELECT server_name, transcoding, tls_mode, acme_provider, acme_domain, ddns_provider, hardware_decoding FROM server_settings WHERE id = 1`).
-		Scan(&s.ServerName, &s.Transcoding, &s.TLSMode, &s.ACMEProvider, &s.ACMEDomain, &s.DDNSProvider, &s.HardwareDecoding)
-	return s, err
+	var allowedSubnets []byte
+	if err := row.Scan(&s.ServerName, &s.Transcoding, &s.TLSMode, &s.ACMEProvider, &s.ACMEDomain, &s.DDNSProvider, &s.HardwareDecoding,
+		&s.TVPairingNetworkMode, &allowedSubnets); err != nil {
+		return Settings{}, err
+	}
+	if err := json.Unmarshal(allowedSubnets, &s.TVPairingAllowedSubnets); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
 }
 
 // Save validates and applies u, returning the resulting settings.
@@ -72,9 +91,8 @@ func Save(ctx context.Context, db *sql.DB, u Update) (Settings, error) {
 	}
 	defer tx.Rollback()
 
-	var s Settings
-	if err := tx.QueryRowContext(ctx, `SELECT server_name, transcoding, tls_mode, acme_provider, acme_domain, ddns_provider, hardware_decoding FROM server_settings WHERE id = 1`).
-		Scan(&s.ServerName, &s.Transcoding, &s.TLSMode, &s.ACMEProvider, &s.ACMEDomain, &s.DDNSProvider, &s.HardwareDecoding); err != nil {
+	s, err := scanSettings(tx.QueryRowContext(ctx, selectSettings))
+	if err != nil {
 		return Settings{}, err
 	}
 	if u.ServerName != nil {
@@ -126,10 +144,18 @@ func Save(ctx context.Context, db *sql.DB, u Update) (Settings, error) {
 		}
 		s.HardwareDecoding = *u.HardwareDecoding
 	}
+	if err := s.updateTVPairingNetworks(u); err != nil {
+		return Settings{}, err
+	}
+	allowedSubnets, err := json.Marshal(s.TVPairingAllowedSubnets)
+	if err != nil {
+		return Settings{}, err
+	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE server_settings SET server_name = ?, transcoding = ?, tls_mode = ?, acme_provider = ?, acme_domain = ?,
-		ddns_provider = ?, hardware_decoding = ?, updated_at_unix = unixepoch() WHERE id = 1`,
-		s.ServerName, s.Transcoding, s.TLSMode, s.ACMEProvider, s.ACMEDomain, s.DDNSProvider, s.HardwareDecoding); err != nil {
+		ddns_provider = ?, hardware_decoding = ?, tv_pairing_network_mode = ?, tv_pairing_allowed_subnets = ?, updated_at_unix = unixepoch() WHERE id = 1`,
+		s.ServerName, s.Transcoding, s.TLSMode, s.ACMEProvider, s.ACMEDomain, s.DDNSProvider, s.HardwareDecoding,
+		s.TVPairingNetworkMode, string(allowedSubnets)); err != nil {
 		return Settings{}, err
 	}
 	return s, tx.Commit()

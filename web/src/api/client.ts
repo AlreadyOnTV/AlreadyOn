@@ -686,6 +686,8 @@ export interface ServerSettings {
   acmeDomain: string;
   ddnsProvider: string;
   hardwareDecoding: boolean;
+  tvPairingNetworkMode: 'private' | 'allowlist';
+  tvPairingAllowedSubnets: string[];
 }
 
 // Public TLS metadata never contains either instance or server private keys.

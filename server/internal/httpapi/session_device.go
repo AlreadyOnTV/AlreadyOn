@@ -11,6 +11,14 @@ func sessionDevice(agent string) (string, string) {
 	if agent == "AlreadyOn-Android/Mobile" {
 		return "Android Phone", "Phone"
 	}
+	if strings.HasPrefix(agent, "AlreadyOn-Apple/") {
+		switch {
+		case strings.HasSuffix(agent, " (Apple TV; tvOS)"):
+			return "Apple TV", "TV"
+		case strings.HasSuffix(agent, " (iPhone; iOS)"):
+			return "iPhone", "Phone"
+		}
+	}
 	switch {
 	case strings.Contains(agent, "Windows"):
 		return "Windows", "Web Browser"
