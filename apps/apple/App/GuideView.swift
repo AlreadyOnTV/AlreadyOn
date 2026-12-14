@@ -1,16 +1,27 @@
 import AlreadyOnCore
 import AVFoundation
 import SwiftUI
+import UIKit
 
 // Refreshes and program changes preserve channel identity so rows remain
 // focusable on the Siri Remote as the schedule advances.
 struct GuideView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var playback: PlaybackController
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
+    @State private var guideDate = Date()
+    @State private var clockChanges = 0
     @FocusState private var focusedChannel: Int64?
     #if os(tvOS)
     @Namespace private var guideFocus
     #endif
+
+    private struct ClockInputs: Equatable {
+        let revision: Int
+        let clockChanges: Int
+        let visible: Bool
+    }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -18,20 +29,23 @@ struct GuideView: View {
                 VStack(alignment: .leading, spacing: Self.spacing) {
                     header
                     if let channel = model.selectedChannel {
-                        TimelineView(.periodic(from: .now, by: 15)) { timeline in
-                            featured(channel, at: timeline.date)
-                        }
+                        featured(channel, at: guideDate)
                     }
-                    Text("Channel Guide").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text("Channel Guide").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Text(clockLabel(guideDate))
+                            .font(.headline.monospacedDigit())
+                            .lineLimit(1)
+                            .accessibilityIdentifier("guideClock")
+                    }
                     if model.channels.isEmpty {
                         Text("There are no scheduled channels for this profile.")
                             .foregroundStyle(ViewerPalette.quiet)
                         Button("Refresh Guide") { Task { await model.refreshGuide() } }
                             .buttonStyle(.bordered)
                     } else {
-                        TimelineView(.periodic(from: .now, by: 15)) { timeline in
-                            guide(at: timeline.date)
-                        }
+                        guide(at: guideDate)
                     }
                 }
                 .padding(.horizontal, Self.inset)
@@ -58,6 +72,22 @@ struct GuideView: View {
                 #endif
             }) {
                 PlayerView(model: model, playback: playback)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            clockChanges += 1
+        }
+        .task(id: ClockInputs(revision: model.scheduleRevision, clockChanges: clockChanges,
+                              visible: scenePhase == .active && !model.showPlayer)) {
+            guard scenePhase == .active, !model.showPlayer else { return }
+            // Share one wall-clock sample across the preview, clock and rows.
+            // Re-read it after a delayed wake instead of replaying missed ticks.
+            while !Task.isCancelled {
+                let now = Date()
+                guideDate = now
+                let next = GuideClock.nextUpdate(after: now, channels: model.channels)
+                do { try await Task.sleep(for: .seconds(next.timeIntervalSince(now))) }
+                catch { return }
             }
         }
         .task(id: model.profile?.id) {
@@ -90,7 +120,7 @@ struct GuideView: View {
     private func featured(_ channel: GuideChannel, at date: Date) -> some View {
         #if os(tvOS)
         HStack(alignment: .center, spacing: 48) {
-            preview(on: channel)
+            preview(on: channel, at: date)
                 .frame(maxWidth: 490)
             programDetails(for: channel, at: date)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,20 +128,20 @@ struct GuideView: View {
         #else
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 18) {
-                preview(on: channel)
+                preview(on: channel, at: date)
                     .frame(width: 310)
                 programDetails(for: channel, at: date)
                     .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 14) {
-                preview(on: channel)
+                preview(on: channel, at: date)
                 programDetails(for: channel, at: date)
             }
         }
         #endif
     }
 
-    private func preview(on channel: GuideChannel) -> some View {
+    private func preview(on channel: GuideChannel, at date: Date) -> some View {
         ZStack {
             Button { model.watch(channel) } label: {
                 ZStack(alignment: .bottomTrailing) {
@@ -132,6 +162,7 @@ struct GuideView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open player for \(channel.name)")
             .accessibilityIdentifier("openPlayer")
+            .disabled(channel.currentAiring(at: date) == nil)
             PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
         }
     }
@@ -244,7 +275,7 @@ struct GuideView: View {
     }
 
     private func clockLabel(_ date: Date) -> String {
-        model.profile?.guideClockLabel(date) ?? ""
+        model.profile?.guideClockLabel(date, timeZone: timeZone) ?? ""
     }
 
     #if os(tvOS)

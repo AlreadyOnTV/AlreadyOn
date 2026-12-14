@@ -152,6 +152,19 @@ final class SyntheticHousehold: URLProtocol {
             _ = Self.familyTier(requestingGuide: true)
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let tier = query?.first { $0.name == "audienceTier" }?.value
+            if tier == "adult", ProcessInfo.processInfo.arguments.contains("-SyntheticGuideRollover") {
+                // Anchor the transition to guide loading, independent of simulator
+                // startup. All three programs arrive in a single response.
+                let programs: [[String: Any]] = [
+                    ["mediaFileId": 101, "kind": "program", "title": "Sunrise",
+                     "startsAt": stamp(-30), "endsAt": stamp(9)],
+                    ["mediaFileId": 201, "kind": "program", "title": "Daybreak",
+                     "startsAt": stamp(9), "endsAt": stamp(900)],
+                    ["mediaFileId": 301, "kind": "program", "title": "Morning news",
+                     "startsAt": stamp(900), "endsAt": stamp(1800)]
+                ]
+                return send([["channelId": 101, "number": 101, "name": "Local", "programs": programs]])
+            }
             if sparseGuide {
                 guard request.httpMethod == "GET", tier == "adult",
                       query?.first(where: { $0.name == "hours" })?.value == "12"

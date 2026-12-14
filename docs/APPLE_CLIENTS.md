@@ -24,7 +24,9 @@ Both viewers request 12 hours of programs for the selected audience from `GET /a
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
-The guide uses schedule UTC instants and the device clock for display. Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.
+The guide clock shows device-local time in the profile’s clock format. The clock, preview title and rows update together at minute and program boundaries, independently of the 30-second guide refresh. Returning from fullscreen or the background updates the guide immediately. Programs use UTC instants from the start up to, but excluding, the end. This keeps the two occurrences of a repeated local hour distinct when daylight saving time ends.
+
+Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.
 
 The viewer requests a channel-specific playback lease, tunes with the selected profile and periodically renews status. It sends account cookies only on management requests. Direct media and HLS use scoped URLs on the connected origin. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks use the muxer programme date. Sidecar and embedded text cues use source time.
 

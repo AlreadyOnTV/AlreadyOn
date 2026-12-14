@@ -16,7 +16,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var profiles = [Profile]()
     @Published private(set) var lockedProfile: Profile?
     @Published private(set) var profile: Profile?
-    @Published private(set) var channels = [GuideChannel]()
+    private(set) var scheduleRevision = 0
+    @Published private(set) var channels = [GuideChannel]() {
+        didSet { scheduleRevision += 1 }
+    }
     @Published private(set) var selectedChannelID: Int64?
     @Published private(set) var error: String?
     @Published private(set) var isPaused = false
@@ -155,8 +158,10 @@ final class ViewerModel: ObservableObject {
         error = nil
     }
 
-    func watch(_ channel: GuideChannel, fullscreen: Bool = true) {
-        guard let profile, let client else { return }
+    func watch(_ row: GuideChannel, fullscreen: Bool = true) {
+        // A tap or remote press can land after a refresh or an airing end.
+        guard let profile, let client, let channel = channels.first(where: { $0.id == row.id }),
+              channel.currentAiring(at: Date()) != nil else { return }
         if selectedChannelID != channel.id || (playback.state == .idle && !isPaused) {
             selectedChannelID = channel.id
             isPaused = false
@@ -213,7 +218,8 @@ final class ViewerModel: ObservableObject {
     }
 
     func stepChannel(_ offset: Int) {
-        let playable = channels.filter { $0.currentAiring(at: Date()) != nil }
+        let now = Date()
+        let playable = channels.filter { $0.currentAiring(at: now) != nil }
         guard !playable.isEmpty else { return }
         guard let index = playable.firstIndex(where: { $0.id == selectedChannelID }) else {
             if let first = playable.first { watch(first) }

@@ -17,6 +17,7 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("WrongPIN") { app.launchArguments.append("-SyntheticWrongPIN") }
         if name.contains("TierChange") { app.launchArguments.append("-SyntheticTierChange") }
         if name.contains("SparseGuide") { app.launchArguments.append("-SyntheticSparseGuide") }
+        if name.contains("GuideRollover") { app.launchArguments.append("-SyntheticGuideRollover") }
         app.launch()
     }
 
@@ -171,6 +172,21 @@ final class HouseholdJourney: XCTestCase {
         activate("cancelProfilePIN")
         _ = find("profile-1")
         #endif
+    }
+
+    func testSavedSessionGuideRolloverUpdatesCurrentAndNext() {
+        let row = find("channel-101")
+        XCTAssertTrue(row.label.hasSuffix("Sunrise, up next, Daybreak"))
+        // Watch the existing row without refreshing or selecting it. This
+        // transition should occur well before the 30-second network poll.
+        let rollover = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label ENDSWITH %@", "Daybreak, up next, Morning news"),
+            object: row
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [rollover], timeout: 12), .completed)
+        XCTAssertEqual(find("playbackReady").label, "Daybreak")
+        XCTAssertTrue(find("guideClock").label.contains(":"))
+        XCTAssertEqual(find("openPlayer").label, "Open player for Local")
     }
 
     func testSavedSessionSparseGuideFallsBackToLiveChannel() {
