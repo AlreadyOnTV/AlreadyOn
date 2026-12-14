@@ -161,15 +161,12 @@ private struct SignInForm: View {
             }
         }
         #if os(tvOS)
-        .defaultFocus($focus, model.synthetic ? .signIn : .username)
+        .defaultFocus($focus, .username)
         #endif
         .onAppear {
             if model.synthetic {
                 username = "viewer"
                 pin = "123456"
-                #if os(tvOS)
-                focus = .signIn
-                #endif
             }
         }
     }

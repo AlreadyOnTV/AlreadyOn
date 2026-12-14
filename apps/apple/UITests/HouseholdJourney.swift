@@ -18,21 +18,33 @@ final class HouseholdJourney: XCTestCase {
         return element
     }
 
-    private func activate(_ id: String) {
+    #if os(tvOS)
+    private func waitForFocus(_ id: String) {
         let element = find(id)
-        #if os(tvOS)
-        let remote = XCUIRemote.shared
         let focused = NSPredicate(format: "hasFocus == true")
         let ready = XCTNSPredicateExpectation(predicate: focused, object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "Focus should reach \(id)")
-        remote.press(.select)
+    }
+    #endif
+
+    private func activate(_ id: String) {
+        #if os(tvOS)
+        waitForFocus(id)
+        XCUIRemote.shared.press(.select)
         #else
-        element.tap()
+        find(id).tap()
         #endif
     }
 
     func testWatchHouseholdChannel() {
         activate("connectServer")
+        #if os(tvOS)
+        // The fixture supplies credentials, but the remote follows the real form.
+        waitForFocus("username")
+        XCUIRemote.shared.press(.down)
+        waitForFocus("tvPIN")
+        XCUIRemote.shared.press(.down)
+        #endif
         activate("signIn")
         activate("profile-1")
         _ = find("channel-101")
