@@ -172,6 +172,11 @@ struct TunedStream: Decodable {
         return date
     }
 
+    // A preparing HLS stream has a scheduled end but no muxer date yet.
+    func remainingPresentation() throws -> TimeInterval {
+        try Self.date(entryEndsAt).timeIntervalSince(Self.date(serverTime)) + presentationDelaySeconds
+    }
+
     func timeline() throws -> (offset: Double, remaining: Double, date: Date?) {
         let live = try Self.date(serverTime).addingTimeInterval(-presentationDelaySeconds)
         let source = try live.timeIntervalSince(Self.date(entryStartsAt)) + sourceOffsetSeconds

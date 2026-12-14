@@ -36,9 +36,14 @@ final class MediaPlaybackTests: XCTestCase {
     }
 
     @MainActor
-    private func play(_ mode: TunedStream.Plan.Mode) async throws {
+    func testPlayingMP4HandsOffToNextHLSAiring() async throws {
+        try await play(.direct, handoff: true)
+    }
+
+    @MainActor
+    private func play(_ mode: TunedStream.Plan.Mode, handoff: Bool = false) async throws {
         let (address, trust) = try endpoint()
-        let api = MediaAPI(mode: mode, address: address)
+        let api = MediaAPI(mode: mode, address: address, handoff: handoff)
         let store = SessionStore(synthetic: true, fixtureAddress: address)
         let client = ServerClient(syntheticStore: store, fixtureAddress: address, fixtureTrust: trust) {
             try await api.respond($0)
@@ -74,7 +79,7 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertEqual(asset.url.host, "127.0.0.1")
         XCTAssertEqual(asset.url.lastPathComponent, direct ? "source.mp4" : "index.m3u8")
         XCTAssertNil(asset.url.query)
-        XCTAssertFalse(asset.url.absoluteString.contains("fixture"))
+        XCTAssertFalse(asset.url.absoluteString.contains(handoff ? "opening" : "fixture"))
         // The live position is 16 - 8 + 2 seconds into the file. The HLS
         // worker started four seconds into it, on a separate muxer clock.
         let origin = try TunedStream.date("2026-01-01T00:00:00Z")
@@ -93,6 +98,26 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertEqual(item.presentationSize.width, 320, accuracy: 1)
         XCTAssertEqual(item.presentationSize.height, 180, accuracy: 1)
         XCTAssertEqual(controller.state, .playing)
+        if handoff {
+            // No user selection. The next entry must arrive via a new lease
+            // once the server's first renewal announces the approaching end.
+            let limit = ContinuousClock.now + .seconds(55)
+            while ContinuousClock.now < limit {
+                if controller.state == .playing, controller.player.currentItem !== item { break }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let following = try XCTUnwrap(controller.player.currentItem)
+            XCTAssertFalse(following === item)
+            XCTAssertEqual(controller.state, .playing)
+            let next = try XCTUnwrap(following.asset as? AVURLAsset)
+            XCTAssertEqual(next.url.lastPathComponent, "index.m3u8")
+            XCTAssertEqual(next.url.host, "127.0.0.1")
+            XCTAssertNotEqual(next.url.deletingLastPathComponent(), asset.url.deletingLastPathComponent())
+            XCTAssertNil(next.url.query)
+            let start = try XCTUnwrap(following.currentDate())
+            try await Task.sleep(for: .seconds(1))
+            XCTAssertGreaterThan(try XCTUnwrap(following.currentDate()).timeIntervalSince(start), 0.3)
+        }
         controller.stop()
         let cleanup = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < cleanup {
@@ -101,6 +126,8 @@ final class MediaPlaybackTests: XCTestCase {
         }
         let released = await api.released
         XCTAssertTrue(released)
+        let tokens = await api.releasedTokens
+        XCTAssertEqual(tokens, handoff ? ["opening", "fixture"] : ["fixture"])
         XCTAssertNil(controller.player.currentItem)
     }
 
@@ -130,31 +157,48 @@ final class MediaPlaybackTests: XCTestCase {
 }
 
 private actor MediaAPI {
-    let mode: TunedStream.Plan.Mode
-    private(set) var released = false
+    let initialMode: TunedStream.Plan.Mode
+    let handoff: Bool
+    private var active: String?
+    private(set) var releasedTokens = [String]()
+    var released: Bool { active == nil && !releasedTokens.isEmpty }
     private(set) var readyAt: ContinuousClock.Instant?
 
     let address: ServerAddress
 
-    init(mode: TunedStream.Plan.Mode, address: ServerAddress) {
-        self.mode = mode
+    init(mode: TunedStream.Plan.Mode, address: ServerAddress, handoff: Bool) {
+        self.initialMode = mode
+        self.handoff = handoff
         self.address = address
     }
 
     func respond(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try XCTUnwrap(request.url)
         let data: Data
+        let opening = handoff && releasedTokens.isEmpty
+        let following = handoff && !opening
+        let mode = following ? .remux : initialMode
+        let token = opening ? "opening" : "fixture"
+        if request.httpMethod != "POST" || url.path != "/api/playback/sessions" {
+            let body = try XCTUnwrap(request.httpBody)
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(fields["token"] as? String, token)
+            XCTAssertEqual(active, token)
+        }
         switch (request.httpMethod, url.path) {
         case ("POST", "/api/playback/sessions"):
-            data = Data(#"{"token":"fixture"}"#.utf8)
+            XCTAssertNil(active)
+            active = token
+            data = Data(#"{"token":"\#(token)"}"#.utf8)
         case ("POST", "/api/channels/101/tune"):
             if mode != .transcode { readyAt = .now }
-            data = Self.stream(mode, ready: mode != .transcode, address: address)
+            data = Self.stream(mode, ready: mode != .transcode, address: address, token: token, following: following)
         case ("POST", "/api/playback/status"):
             if readyAt == nil { readyAt = .now }
-            data = Self.stream(mode, ready: true, address: address)
+            data = Self.stream(mode, ready: true, address: address, token: token, following: following, ending: opening)
         case ("DELETE", "/api/playback/sessions"):
-            released = true
+            releasedTokens.append(token)
+            active = nil
             data = Data()
         default:
             throw ServerConnectionError.invalidResponse
@@ -164,14 +208,18 @@ private actor MediaAPI {
     }
 
     static func stream(_ mode: TunedStream.Plan.Mode, ready: Bool, address: ServerAddress = SyntheticHousehold.address,
+                       token: String = "fixture", following: Bool = false, ending: Bool = false,
                        origin: String? = "2026-01-01T00:00:00Z") -> Data {
         let resource = mode == .direct ? "source" : "index.m3u8"
         let date = ready ? origin : nil
+        let now = following ? "12:01:01" : ending ? "12:00:50" : "12:00:16"
+        let start = following ? "12:00:45" : "12:00:00"
+        let end = following ? "12:01:30" : "12:00:45"
         return Data("""
-        {"url":"\(address.origin.absoluteString)/media/101/\(resource)?token=fixture",
-         "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":42,
-         "serverTime":"2026-05-01T12:00:16Z","entryStartsAt":"2026-05-01T12:00:00Z",
-         "entryEndsAt":"2026-05-01T12:00:45Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
+        {"url":"\(address.origin.absoluteString)/media/101/\(resource)?token=\(token)",
+         "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":\(following ? 43 : 42),
+         "serverTime":"2026-05-01T\(now)Z","entryStartsAt":"2026-05-01T\(start)Z",
+         "entryEndsAt":"2026-05-01T\(end)Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
          "streamOffsetSeconds":4,"hlsOrigin":\(date.map { "\"\($0)\"" } ?? "null")}
         """.utf8)
     }

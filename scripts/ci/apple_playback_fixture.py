@@ -115,7 +115,8 @@ def serve(movie):
                 return
             # Every request, including a segment fetch or seek, must rely on
             # the channel token alone. The fixture never accepts an account.
-            if query != 'token=fixture' or 'Cookie' in self.headers or 'Authorization' in self.headers:
+            opening = path == '/media/101/source' and query == 'token=opening'
+            if (not opening and query != 'token=fixture') or 'Cookie' in self.headers or 'Authorization' in self.headers:
                 self.send_error(403)
                 return
             mime, data = files[path]

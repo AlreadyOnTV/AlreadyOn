@@ -79,6 +79,11 @@ class PlaybackFixtureTests(unittest.TestCase):
                 with self.subTest(path=path, headers=headers):
                     self.assertEqual(self.request(path + '?token=fixture', **headers)[0], 403)
 
+    def test_opening_lease_is_limited_to_the_first_direct_file(self):
+        self.assertEqual(self.request('/media/101/source?token=opening', 'HEAD')[0], 200)
+        for path in ('index.m3u8', 'segment-000000000.ts'):
+            self.assertEqual(self.request('/media/101/' + path + '?token=opening')[0], 403)
+
     def test_mp4_head_and_random_access(self):
         movie = self.movie.read_bytes()
         status, headers, data = self.request('/media/101/source?token=fixture', 'HEAD')

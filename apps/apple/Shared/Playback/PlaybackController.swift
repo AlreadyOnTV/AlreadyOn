@@ -36,6 +36,7 @@ public final class PlaybackController: ObservableObject {
         let profile: Profile
         let client: ServerClient
     }
+    private enum Boundary: Error { case expiredBeforePlayback }
     private struct Grant: Decodable { let token: String }
     private struct Lease: Encodable { let channelId: Int64; let token: String }
     private var selection: Selection?
@@ -136,6 +137,7 @@ public final class PlaybackController: ObservableObject {
             await previous?.value
             var failures = 0
             var forceEncode = false
+            var expired = 0
             while !Task.isCancelled {
                 capabilities.refreshIfNeeded()
                 let report = capabilities.snapshot
@@ -147,6 +149,17 @@ public final class PlaybackController: ObservableObject {
                 do {
                     try await playEntry(selection, forceEncode: forceEncode, report: report)
                     failures = 0
+                    expired = 0
+                    forceEncode = false
+                } catch Boundary.expiredBeforePlayback {
+                    guard !Task.isCancelled else { return }
+                    // The server selects the next presented entry, including
+                    // short ads. Bound repeated stale replies from a stuck clock.
+                    expired += 1
+                    guard expired < 3 else {
+                        state = .failed("The schedule did not advance. Try tuning again.")
+                        return
+                    }
                     forceEncode = false
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -204,23 +217,41 @@ public final class PlaybackController: ObservableObject {
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
                                                   method: "POST", body: body)
             let deadline = ContinuousClock.now + .seconds(60)
+            var end = ContinuousClock.now + .seconds(try stream.remainingPresentation())
             while true {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
                 guard stream.plan.supported(by: report) else { throw ServerConnectionError.invalidResponse }
                 if stream.ready { break }
                 guard ContinuousClock.now < deadline else { throw PlaybackProblem.timeout }
-                try await Task.sleep(for: .milliseconds(500))
+                try await Task.sleep(until: min(end, ContinuousClock.now + .milliseconds(500)), clock: .continuous)
+                guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
                 stream = try await status(client, lease)
+                end = min(end, ContinuousClock.now + .seconds(try stream.remainingPresentation()))
             }
-            try Task.checkCancellation()
-            try await present(stream, client, lease)
+            try await present(stream, client, lease, end: end)
             result = .success(())
         } catch { result = .failure(error) }
         if !Task.isCancelled {
             clearCaptions()
+            audioTracks = []
+            file = nil
+            state = .tuning
             player.replaceCurrentItem(with: nil)
         }
+        // DELETE is idempotent. A lost response can mean that the server
+        // already released the lease. Finish cleanup even on cancellation.
         await Task {
-            _ = try? await client.requestData(path: "/api/playback/sessions", method: "DELETE", body: lease)
+            for attempt in 0...1 {
+                do {
+                    _ = try await client.requestData(path: "/api/playback/sessions", method: "DELETE",
+                                                     body: lease, timeout: 5)
+                    return
+                } catch let error as URLError where attempt == 0 &&
+                    [.networkConnectionLost, .timedOut].contains(error.code) {
+                    continue
+                } catch { return }
+            }
         }.value
         try result.get()
     }
@@ -229,9 +260,9 @@ public final class PlaybackController: ObservableObject {
         try await client.request(TunedStream.self, path: "/api/playback/status", method: "POST", body: lease)
     }
 
-    private func present(_ stream: TunedStream, _ client: ServerClient, _ lease: Lease) async throws {
+    private func present(_ stream: TunedStream, _ client: ServerClient, _ lease: Lease, end: ContinuousClock.Instant) async throws {
         let timing = try stream.timeline()
-        guard timing.remaining > 0 else { throw PlaybackProblem.timeout }
+        guard timing.remaining > 0 else { throw Boundary.expiredBeforePlayback }
         let start = ContinuousClock.now
         var url = try stream.mediaURL(origin: client.origin, channel: lease.channelId, token: lease.token)
         #if targetEnvironment(simulator)
@@ -257,22 +288,25 @@ public final class PlaybackController: ObservableObject {
         let asset = AVURLAsset(url: url, options: options)
         asset.resourceLoader.setDelegate(trust, queue: .main)
         do {
-            try await play(asset, stream: stream, client: client, lease: lease, start: start, timing: timing)
+            try await play(asset, stream: stream, client: client, lease: lease, start: start, deadline: end, timing: timing)
         } catch where trust.rejectedTrust || relay?.rejectedTrust == true {
             throw ServerConnectionError.invalidCertificate
         }
     }
 
     private func play(_ asset: AVURLAsset, stream: TunedStream, client: ServerClient, lease: Lease,
-                      start: ContinuousClock.Instant, timing: (offset: Double, remaining: Double, date: Date?)) async throws {
-        var end = start + .seconds(timing.remaining)
+                      start: ContinuousClock.Instant, deadline: ContinuousClock.Instant,
+                      timing: (offset: Double, remaining: Double, date: Date?)) async throws {
+        var end = deadline
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         while item.status == .unknown {
+            guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
             guard ContinuousClock.now < start + .seconds(30) else { throw PlaybackProblem.timeout }
             try await Task.sleep(for: .milliseconds(100))
         }
         try Task.checkCancellation()
+        guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
         guard item.status == .readyToPlay else { throw PlaybackProblem.player }
         let elapsed = start.duration(to: .now).components
         let adjustment = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
@@ -284,6 +318,7 @@ public final class PlaybackController: ObservableObject {
                 else { throw PlaybackProblem.player }
         }
         try Task.checkCancellation()
+        guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
         file = stream.mediaFileId
         audioTracks = stream.audioTracks ?? []
         subtitleTracks = stream.subtitles ?? []
@@ -291,16 +326,19 @@ public final class PlaybackController: ObservableObject {
         if let profile = selection?.profile { selectSubtitle(index: stream.preferredSubtitle(for: profile)) }
         player.play()
         while player.timeControlStatus != .playing {
+            guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
             guard item.status != .failed, ContinuousClock.now < start + .seconds(45) else {
                 throw PlaybackProblem.player
             }
             try await Task.sleep(for: .milliseconds(100))
         }
         try Task.checkCancellation()
+        guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
         state = .playing
         var nextRenewal = start + .seconds(10)
         while ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(250))
+            try await Task.sleep(until: min(end, ContinuousClock.now + .milliseconds(250)), clock: .continuous)
+            guard ContinuousClock.now < end else { break }
             guard item.status != .failed else { throw PlaybackProblem.player }
             if let cues {
                 var seconds = item.currentTime().seconds
@@ -315,7 +353,8 @@ public final class PlaybackController: ObservableObject {
             }
             if ContinuousClock.now >= nextRenewal {
                 let renewed = try await status(client, lease)
-                end = ContinuousClock.now + .seconds(try renewed.timeline().remaining)
+                try Task.checkCancellation()
+                end = min(end, ContinuousClock.now + .seconds(try renewed.remainingPresentation()))
                 nextRenewal = ContinuousClock.now + .seconds(10)
             }
         }

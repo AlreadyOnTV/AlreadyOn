@@ -222,14 +222,9 @@ final class ViewerModel: ObservableObject {
     }
 
     func stepChannel(_ offset: Int) {
-        let now = Date()
-        let playable = channels.filter { $0.currentAiring(at: now) != nil }
-        guard !playable.isEmpty else { return }
-        guard let index = playable.firstIndex(where: { $0.id == selectedChannelID }) else {
-            if let first = playable.first { watch(first) }
-            return
+        if let next = channels.playableChannel(from: selectedChannelID, step: offset, at: Date()) {
+            watch(next)
         }
-        watch(playable[(index + offset + playable.count) % playable.count])
     }
 
     func refreshGuide() async {

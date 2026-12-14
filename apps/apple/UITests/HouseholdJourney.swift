@@ -92,6 +92,12 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.buttons["acceptServerTrust"].exists)
     }
 
+    private func waitForChannel(_ number: Int) {
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playbackReady", "Channel \(number)")
+        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 20),
+                      "Expected playback on channel \(number)")
+    }
+
     func testWatchHouseholdChannel() {
         signIn()
         activate("profile-1")
@@ -100,8 +106,6 @@ final class HouseholdJourney: XCTestCase {
         #if os(iOS)
         activate("channel-102")
         _ = find("closePlayer")
-        activate("closePlayer")
-        _ = find("channel-102")
         #else
         // The initial focus can also land on a header control during layout.
         for _ in 0..<2 {
@@ -116,6 +120,31 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.down)
         activate("channel-102")
         _ = find("closePlayer")
+        #endif
+        // The current channel label gets this identifier only after the
+        // replacement item starts playing. Check both directions and wrap.
+        waitForChannel(102)
+        #if os(tvOS)
+        waitForFocus("closePlayer")
+        XCUIRemote.shared.press(.right)
+        waitForFocus("previousChannel")
+        XCUIRemote.shared.press(.right)
+        #endif
+        activate("nextChannel")
+        waitForChannel(103)
+        activate("nextChannel")
+        waitForChannel(101)
+        #if os(tvOS)
+        XCUIRemote.shared.press(.left)
+        #endif
+        activate("previousChannel")
+        waitForChannel(103)
+        #if os(iOS)
+        activate("closePlayer")
+        _ = find("channel-103")
+        #else
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-103")
         #endif
     }
 
