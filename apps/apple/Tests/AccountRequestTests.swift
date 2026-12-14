@@ -4,12 +4,12 @@ import XCTest
 @testable import AlreadyOnCore
 
 final class AccountRequestTests: XCTestCase {
-    private let name = "alreadyon_0123456789abcdef0123456789abcdef"
+    private let cookieName = "alreadyon_0123456789abcdef0123456789abcdef"
 
     private func response(_ origin: URL, token: String?) throws -> HTTPURLResponse {
         var headers = [String: String]()
         if let token {
-            headers["Set-Cookie"] = "\(name)=\(token); Path=/; Secure; HttpOnly; SameSite=Lax"
+            headers["Set-Cookie"] = "\(cookieName)=\(token); Path=/; Secure; HttpOnly; SameSite=Lax"
         }
         return try XCTUnwrap(HTTPURLResponse(url: origin.appendingPathComponent("api/auth/tv-login"),
                                            statusCode: 200, httpVersion: nil, headerFields: headers))
