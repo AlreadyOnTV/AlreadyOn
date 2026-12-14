@@ -149,7 +149,7 @@ private struct SignInForm: View {
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
                 .onSubmit(signIn)
-            HStack {
+            actionLayout {
                 Button("Sign In", action: signIn)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("signIn")
@@ -169,6 +169,15 @@ private struct SignInForm: View {
                 pin = "123456"
             }
         }
+    }
+
+    private var actionLayout: AnyLayout {
+        #if os(tvOS)
+        // Down from the full-width PIN field should reach Sign In first.
+        AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+        #else
+        AnyLayout(HStackLayout())
+        #endif
     }
 
     private var canSignIn: Bool {
