@@ -277,6 +277,12 @@ private struct ProfilePINForm: View {
         }
         #if os(tvOS)
         .defaultFocus($focus, .pin)
+        // The picker and PIN form share a scroll view. Move focus once the
+        // selected profile button has left the focus hierarchy.
+        .task {
+            await Task.yield()
+            focus = .pin
+        }
         #endif
         #if targetEnvironment(simulator)
         .onAppear {

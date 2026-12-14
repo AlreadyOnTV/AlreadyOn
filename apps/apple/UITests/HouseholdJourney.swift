@@ -135,6 +135,14 @@ final class HouseholdJourney: XCTestCase {
         #endif
         activate("profile-2")
         #if os(tvOS)
+        // tvOS can retain the previous row position when the seeded PIN
+        // enables Unlock. Verify remote access to the field in either case.
+        let field = find("profilePIN")
+        for _ in 0..<2 {
+            if field.hasFocus { break }
+            guard app.buttons["unlockProfile"].hasFocus || app.buttons["cancelProfilePIN"].hasFocus else { break }
+            XCUIRemote.shared.press(.up)
+        }
         waitForFocus("profilePIN")
         XCUIRemote.shared.press(.down)
         #else
