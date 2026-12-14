@@ -235,7 +235,10 @@ public final class PlaybackController: ObservableObject {
         #endif
         let trust = MediaTrust(client)
         defer { withExtendedLifetime(trust) {} }
-        let asset = AVURLAsset(url: url)
+        // The server deliberately serves extensionless /source bytes as
+        // application/octet-stream. MP4 is our only negotiated direct format.
+        let options = stream.plan.mode == .direct ? [AVURLAssetOverrideMIMETypeKey: "video/mp4"] : nil
+        let asset = AVURLAsset(url: url, options: options)
         asset.resourceLoader.setDelegate(trust, queue: .main)
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)

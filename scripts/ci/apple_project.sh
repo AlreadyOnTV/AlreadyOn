@@ -27,7 +27,7 @@ if [[ ${2:-} == --simulator-fixture ]]; then
   (set -C; : > Generated/PlaybackFixture.json)
   mkdir -p Resources
   ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=24 \
-    -f lavfi -i sine=frequency=440:sample_rate=48000 -t 20 \
+    -f lavfi -i sine=frequency=440:sample_rate=48000 -t 45 \
     -c:v libx264 -g 48 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -movflags +faststart Resources/household.mp4
 fi
 "$tool_dir/xcodegen/bin/xcodegen" generate

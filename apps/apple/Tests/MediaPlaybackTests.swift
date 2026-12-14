@@ -63,7 +63,12 @@ final class MediaPlaybackTests: XCTestCase {
             return try XCTUnwrap(item.currentDate()).timeIntervalSince(origin)
         }
         let first = try position()
-        XCTAssertEqual(first, direct ? 10 : 6, accuracy: 2.5)
+        // The controller advances the seek by asset preparation time. Exclude
+        // any polling delay before the first ready response from that clock.
+        let ready = await api.readyAt
+        let elapsed = try XCTUnwrap(ready).duration(to: .now).components
+        let adjustment = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        XCTAssertEqual(first, (direct ? 10.0 : 6.0) + adjustment, accuracy: 2.5)
         try await Task.sleep(for: .seconds(1))
         XCTAssertGreaterThan(try position(), first + 0.3)
         XCTAssertEqual(item.presentationSize.width, 320, accuracy: 1)
@@ -100,6 +105,7 @@ final class MediaPlaybackTests: XCTestCase {
 private actor MediaAPI {
     let mode: TunedStream.Plan.Mode
     private(set) var released = false
+    private(set) var readyAt: ContinuousClock.Instant?
 
     init(mode: TunedStream.Plan.Mode) { self.mode = mode }
 
@@ -110,8 +116,10 @@ private actor MediaAPI {
         case ("POST", "/api/playback/sessions"):
             data = Data(#"{"token":"fixture"}"#.utf8)
         case ("POST", "/api/channels/101/tune"):
+            if mode != .transcode { readyAt = .now }
             data = Self.stream(mode, ready: mode != .transcode)
         case ("POST", "/api/playback/status"):
+            if readyAt == nil { readyAt = .now }
             data = Self.stream(mode, ready: true)
         case ("DELETE", "/api/playback/sessions"):
             released = true
@@ -130,7 +138,7 @@ private actor MediaAPI {
         {"url":"https://fixture.alreadyon.test/media/101/\(resource)?token=fixture",
          "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":42,
          "serverTime":"2026-05-01T12:00:16Z","entryStartsAt":"2026-05-01T12:00:00Z",
-         "entryEndsAt":"2026-05-01T12:00:20Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
+         "entryEndsAt":"2026-05-01T12:00:45Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
          "streamOffsetSeconds":4,"hlsOrigin":\(date.map { "\"\($0)\"" } ?? "null")}
         """.utf8)
     }
