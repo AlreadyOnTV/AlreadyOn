@@ -46,7 +46,7 @@ final class ProfileContractTests: XCTestCase {
         }
     }
 
-    func testGuideSendsSixHoursAndExactProfileAudienceTier() async throws {
+    func testGuideSendsTwelveHoursAndExactProfileAudienceTier() async throws {
         let (store, cookie) = try await signedInStore()
         for (tier, expected) in [("adult", "adult"), ("teen", "teen"),
                                  ("young_child", "young_child"), ("future", "young_child")] {
@@ -59,7 +59,7 @@ final class ProfileContractTests: XCTestCase {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
                 XCTAssertEqual(items?.sorted { $0.name < $1.name }, [
                     URLQueryItem(name: "audienceTier", value: expected),
-                    URLQueryItem(name: "hours", value: "6")
+                    URLQueryItem(name: "hours", value: "12")
                 ], "Guide query for \(tier)")
                 return (Data("[]".utf8), try Self.response(request, status: 200))
             })

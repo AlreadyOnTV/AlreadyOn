@@ -30,6 +30,7 @@ final class ViewerModel: ObservableObject {
     private var client: ServerClient?
     private var candidate: ServerClient?
     private var guideGeneration = 0
+    private var guideRefresh: Task<Void, Never>?
     #if targetEnvironment(simulator)
     private var fixtureServer: RememberedServer?
     #endif
@@ -222,7 +223,21 @@ final class ViewerModel: ObservableObject {
     }
 
     func refreshGuide() async {
-        guard let client, let profile, stage == .guide, !isBackgrounded else { return }
+        // A pull, timer tick and foreground transition can coincide. Share
+        // one request so an older response cannot replace the new lineup.
+        if let guideRefresh {
+            await guideRefresh.value
+            return
+        }
+        let generation = guideGeneration
+        let refresh = Task { await loadLatestGuide() }
+        guideRefresh = refresh
+        await refresh.value
+        if generation == guideGeneration { guideRefresh = nil }
+    }
+
+    private func loadLatestGuide() async {
+        guard !Task.isCancelled, let client, let profile, stage == .guide, !isBackgrounded else { return }
         // Returning to the same profile after a new login can reuse both the
         // client and the profile ID. Ignore replies from the previous guide.
         let generation = guideGeneration
@@ -245,8 +260,10 @@ final class ViewerModel: ObservableObject {
             guard current() else { return }
             self.profile = updated
             channels = latest
-            if let selectedChannelID, !latest.contains(where: { $0.id == selectedChannelID }) {
+            if let selectedChannelID,
+               latest.first(where: { $0.id == selectedChannelID })?.currentAiring(at: Date()) == nil {
                 playback.stop()
+                isPaused = false
                 self.selectedChannelID = nil
                 showPlayer = false
             } else {
@@ -265,6 +282,8 @@ final class ViewerModel: ObservableObject {
 
     private func leaveGuide() {
         guideGeneration += 1
+        guideRefresh?.cancel()
+        guideRefresh = nil
         playback.stop()
         showPlayer = false
         isPaused = false

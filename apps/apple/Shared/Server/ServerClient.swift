@@ -166,11 +166,14 @@ public final class ServerClient: Sendable {
     }
 
     public func guide(for profile: Profile) async throws -> [GuideChannel] {
-        try await request(
+        let lineup = try await request(
             [GuideChannel].self,
             path: "/api/guide",
-            query: [URLQueryItem(name: "hours", value: "6"), URLQueryItem(name: "audienceTier", value: profile.guideAudienceTier)]
-        ).sorted { $0.number < $1.number }
+            query: [URLQueryItem(name: "hours", value: "12"), URLQueryItem(name: "audienceTier", value: profile.guideAudienceTier)]
+        )
+        // SwiftUI row identity and playback selection both use channelId.
+        guard Set(lineup.map(\.id)).count == lineup.count else { throw ServerConnectionError.invalidResponse }
+        return lineup.sorted { ($0.number, $0.id) < ($1.number, $1.id) }
     }
 
     public func request<Response: Decodable>(

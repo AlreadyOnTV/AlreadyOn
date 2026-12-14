@@ -109,6 +109,7 @@ final class SyntheticHousehold: URLProtocol {
         let path = url.path
         let supplied = request.value(forHTTPHeaderField: "Cookie")
         let session = supplied == cookie || (supplied == Self.savedCookie && Self.savedSessionAllowed(path: path))
+        let sparseGuide = ProcessInfo.processInfo.arguments.contains("-SyntheticSparseGuide")
         let now = Date()
         let format = ISO8601DateFormatter()
         func stamp(_ delta: Double) -> String { format.string(from: now.addingTimeInterval(delta)) }
@@ -139,7 +140,9 @@ final class SyntheticHousehold: URLProtocol {
                 client?.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
                 return
             }
-            send([["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false],
+            var family: [String: Any] = ["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false]
+            if sparseGuide { family["lastWatchedChannelId"] = 102 }
+            send([family,
                   ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true,
                    "guideTimeFormat": "24h", "audioLanguage": "es", "lastWatchedChannelId": 101]])
         case "/api/profiles/2/verify-pin":
@@ -149,6 +152,23 @@ final class SyntheticHousehold: URLProtocol {
             _ = Self.familyTier(requestingGuide: true)
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let tier = query?.first { $0.name == "audienceTier" }?.value
+            if sparseGuide {
+                guard request.httpMethod == "GET", tier == "adult",
+                      query?.first(where: { $0.name == "hours" })?.value == "12"
+                else { return send(["error": "Expected a 12-hour family guide"], status: 400) }
+                // The remembered channel returns after eight hours. Neither response
+                // order nor channel IDs match the order of the displayed numbers.
+                let rows: [[String: Any]] = [
+                    ["channelId": 103, "number": 203, "name": "Standby", "programs": []],
+                    ["channelId": 101, "number": 202, "name": "Live",
+                     "programs": [["mediaFileId": 101, "kind": "program", "title": "Live show",
+                                   "startsAt": stamp(-30), "endsAt": stamp(1200)]]],
+                    ["channelId": 102, "number": 201, "name": "Premieres",
+                     "programs": [["mediaFileId": 102, "kind": "program", "title": "First light",
+                                   "startsAt": stamp(8 * 3600), "endsAt": stamp(9 * 3600)]]]
+                ]
+                return send(rows)
+            }
             let visible: [Int]
             switch tier {
             case "adult": visible = [101, 102, 103]

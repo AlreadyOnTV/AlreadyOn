@@ -20,6 +20,10 @@ The viewer checks profiles on guide refresh. If the active profile disappears or
 
 ## Watch
 
+Both viewers request 12 hours of programs for the selected audience from `GET /api/guide`. Channels appear in number order. Off-air channels stay visible when the server includes them, but only live channels can play. If the remembered channel is unavailable, the viewer starts the first live channel. A refresh that removes the playing channel or shows it off air stops playback.
+
+Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
+
 The guide uses schedule UTC instants and the device clock for display. Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.
 
 The viewer requests a channel-specific playback lease, tunes with the selected profile and periodically renews status. It sends account cookies only on management requests. Direct media and HLS use scoped URLs on the connected origin. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks use the muxer programme date. Sidecar and embedded text cues use source time.

@@ -16,6 +16,7 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("PlaybackRevocation") { app.launchArguments.append("-SyntheticPlaybackRevocation") }
         if name.contains("WrongPIN") { app.launchArguments.append("-SyntheticWrongPIN") }
         if name.contains("TierChange") { app.launchArguments.append("-SyntheticTierChange") }
+        if name.contains("SparseGuide") { app.launchArguments.append("-SyntheticSparseGuide") }
         app.launch()
     }
 
@@ -170,6 +171,25 @@ final class HouseholdJourney: XCTestCase {
         activate("cancelProfilePIN")
         _ = find("profile-1")
         #endif
+    }
+
+    func testSavedSessionSparseGuideFallsBackToLiveChannel() {
+        XCTAssertEqual(find("playbackReady").label, "Live show")
+        let remembered = find("channel-102")
+        let live = find("channel-101")
+        XCTAssertFalse(remembered.isEnabled)
+        XCTAssertTrue(remembered.label.contains("Off air"))
+        XCTAssertTrue(remembered.label.contains("First light"))
+        XCTAssertTrue(live.isEnabled)
+        XCTAssertLessThan(remembered.frame.minY, live.frame.minY)
+        #if os(iOS)
+        // A small phone can defer creating the last row until it scrolls into view.
+        if !app.buttons["channel-103"].exists { app.swipeUp() }
+        #endif
+        let empty = find("channel-103")
+        XCTAssertFalse(empty.isEnabled)
+        XCTAssertTrue(empty.label.contains("Off air"))
+        XCTAssertLessThan(live.frame.minY, empty.frame.minY)
     }
 
     func testSavedSessionTierChangeStopsTheOldGuide() {

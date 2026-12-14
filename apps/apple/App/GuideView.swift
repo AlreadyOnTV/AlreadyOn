@@ -184,6 +184,7 @@ struct GuideView: View {
     private func channelRow(_ channel: GuideChannel, at date: Date) -> some View {
         let current = channel.currentAiring(at: date)
         let upcoming = channel.upcomingAirings(after: date).first
+        let label = "\(channel.number), \(channel.name), \(current?.displayTitle ?? "Off air")"
         let focused = focusedChannel == channel.id
         let selected = model.selectedChannelID == channel.id
         return Button { model.watch(channel) } label: {
@@ -238,7 +239,7 @@ struct GuideView: View {
         .prefersDefaultFocus(selected || (model.selectedChannelID == nil && channel.id == model.channels.first?.id), in: guideFocus)
         #endif
         .accessibilityIdentifier("channel-\(channel.id)")
-        .accessibilityLabel("\(channel.number), \(channel.name), \(current?.displayTitle ?? "Off air")")
+        .accessibilityLabel(label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? ""))
         .disabled(current == nil)
     }
 
