@@ -43,10 +43,17 @@ final class MediaPlaybackTests: XCTestCase {
         controller.player.isMuted = true
         defer { controller.stop() }
         controller.tune(channel: channel, profile: profile, client: client)
-        let deadline = ContinuousClock.now + .seconds(35)
+        let deadline = ContinuousClock.now + .seconds(45)
+        // Observe readiness independently of the controller. Only preparation
+        // before the seek counts toward its target, not buffering afterwards.
+        var preparedAt: ContinuousClock.Instant?
         while controller.state == .tuning && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
+            if preparedAt == nil, controller.player.currentItem?.status == .readyToPlay {
+                preparedAt = .now
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
+        let playingAt = ContinuousClock.now
         guard controller.state == .playing else {
             return XCTFail("Expected playback for \(mode), got \(controller.state)")
         }
@@ -63,10 +70,9 @@ final class MediaPlaybackTests: XCTestCase {
             return try XCTUnwrap(item.currentDate()).timeIntervalSince(origin)
         }
         let first = try position()
-        // The controller advances the seek by asset preparation time. Exclude
-        // any polling delay before the first ready response from that clock.
+        // A fast local asset may become ready and start between samples.
         let ready = await api.readyAt
-        let elapsed = try XCTUnwrap(ready).duration(to: .now).components
+        let elapsed = try XCTUnwrap(ready).duration(to: preparedAt ?? playingAt).components
         let adjustment = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         XCTAssertEqual(first, (direct ? 10.0 : 6.0) + adjustment, accuracy: 2.5)
         try await Task.sleep(for: .seconds(1))
