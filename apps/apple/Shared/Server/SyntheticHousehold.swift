@@ -64,7 +64,7 @@ final class SyntheticHousehold: URLProtocol {
             }
             return (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] ?? [:]
         }
-        let cookie = "alreadyon_fixture=fixture-session"
+        let cookie = "alreadyon_0123456789abcdef0123456789abcdef=fixture-session"
         let session = request.value(forHTTPHeaderField: "Cookie") == cookie
         let path = url.path
         let now = Date()
@@ -80,19 +80,24 @@ final class SyntheticHousehold: URLProtocol {
             let login = body()
             guard login["username"] as? String == "viewer", login["pin"] as? String == "123456",
                   !session else { return send(["error": "Invalid credentials"], status: 401) }
-            headers["Set-Cookie"] = cookie + "; Path=/; Secure; HttpOnly"
+            headers["Set-Cookie"] = cookie + "; Path=/; Expires=Fri, 31 Dec 9999 23:59:59 GMT; HttpOnly; Secure; SameSite=Lax"
             return send(["authenticated": true, "setupRequired": false, "username": "viewer"])
         case "/api/auth/status":
             return send(["authenticated": session, "setupRequired": false, "username": "viewer"])
         default: break
         }
-        guard session else { return send(["error": "Sign in"], status: 401) }
+        if path == "/api/auth/logout" { return send([String: String](), status: 204) }
+        guard session else {
+            headers["WWW-Authenticate"] = "Bearer"
+            return send(["error": "sign in required"], status: 401)
+        }
         switch path {
-        case "/api/auth/logout": send([String: String](), status: 204)
         case "/api/profiles":
             send([["id": 1, "name": "Family", "audienceTier": "adult", "hasPin": false],
                   ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true]])
-        case "/api/profiles/2/verify-pin": send(["valid": body()["pin"] as? String == "1234"])
+        case "/api/profiles/2/verify-pin":
+            let valid = body()["pin"] as? String == "1234"
+            send(["valid": valid], status: valid ? 200 : 401)
         case "/api/guide":
             let rows: [[String: Any]] = [101, 102].map { channel in
                 ["channelId": channel, "number": channel, "name": "Channel \(channel)",

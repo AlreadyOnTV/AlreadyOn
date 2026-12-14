@@ -86,7 +86,14 @@ public final class ServerClient: Sendable {
     }
 
     public func authStatus() async throws -> AuthStatus {
-        try await request(AuthStatus.self, path: "/api/auth/status")
+        let previous = try await SessionStore.shared.read(origin)
+        let (data, response) = try await exchange(path: "/api/auth/status", cookie: previous)
+        let status = try Self.decode(AuthStatus.self, data: data)
+        if status.authenticated, let previous, let refresh = SessionCookie(response: response, origin: origin),
+           refresh.name == previous.name, !refresh.isExpired, !refresh.value.isEmpty {
+            try await SessionStore.shared.write(refresh, origin: origin, replacing: previous)
+        }
+        return status
     }
 
     public func pairingServer() async throws -> PairingServer {
@@ -96,8 +103,22 @@ public final class ServerClient: Sendable {
     }
 
     public func signIn(username: String, pin: String) async throws -> AuthStatus {
-        let status = try await request(AuthStatus.self, path: "/api/auth/tv-login", method: "POST", body: TVLogin(username: username, pin: pin))
-        guard status.authenticated, try await hasSession() else { throw ServerConnectionError.sessionUnavailable }
+        let previous = try await SessionStore.shared.read(origin)
+        let (data, response) = try await exchange(path: "/api/auth/tv-login", method: "POST",
+                                                  body: TVLogin(username: username, pin: pin), cookie: nil)
+        return try await acceptLogin(data, response: response, replacing: previous, store: .shared)
+    }
+
+    // The PIN request carries no old credentials. Only its own response can
+    // establish a session, and a concurrent account change must win.
+    func acceptLogin(_ data: Data, response: HTTPURLResponse, replacing previous: SessionCookie?,
+                     store: SessionStore) async throws -> AuthStatus {
+        let status = try Self.decode(AuthStatus.self, data: data)
+        guard status.authenticated, !status.setupRequired,
+              let cookie = SessionCookie(response: response, origin: origin),
+              !cookie.isExpired, !cookie.value.isEmpty else { throw ServerConnectionError.sessionUnavailable }
+        try await store.write(cookie, origin: origin, replacing: previous)
+        guard try await store.read(origin) == cookie else { throw ServerConnectionError.sessionUnavailable }
         return status
     }
 
@@ -148,17 +169,26 @@ public final class ServerClient: Sendable {
         useSession: Bool = true,
         timeout: TimeInterval? = nil
     ) async throws -> Data {
+        let cookie = useSession ? try await SessionStore.shared.read(origin) : nil
+        let (data, _) = try await exchange(path: path, method: method, body: body, query: query,
+                                           cookie: cookie, timeout: timeout)
+        return data
+    }
+
+    func apiRequest(path: String, method: String, body: (any Encodable)? = nil,
+                    query: [URLQueryItem] = [], accountCookie: SessionCookie?, timeout: TimeInterval? = nil) throws -> URLRequest {
         guard path.hasPrefix("/api/") || path == "/healthz",
               let url = makeURL(path: path, query: query), address.contains(url)
         else { throw ServerConnectionError.invalidAddress }
 
-        let accountCookie = useSession ? try await SessionStore.shared.read(origin) : nil
         var request = URLRequest(url: url, timeoutInterval: timeout ?? 15)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        if method != "GET" { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
+        if !["GET", "HEAD", "OPTIONS"].contains(method) {
+            request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        }
         if let accountCookie, path != "/api/auth/tv-login" {
             request.setValue(accountCookie.headerValue, forHTTPHeaderField: "Cookie")
         }
@@ -166,6 +196,14 @@ public final class ServerClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
+        return request
+    }
+
+    private func exchange(path: String, method: String = "GET", body: (any Encodable)? = nil,
+                          query: [URLQueryItem] = [], cookie accountCookie: SessionCookie?,
+                          timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
+        let request = try apiRequest(path: path, method: method, body: body, query: query,
+                                     accountCookie: accountCookie, timeout: timeout)
         let (data, response) = try await send(request)
         if !(200..<300).contains(response.statusCode) {
             let error = Self.failure(response, path: path, data: data)
@@ -174,12 +212,8 @@ public final class ServerClient: Sendable {
             }
             throw error
         }
-        if useSession, ["/api/auth/status", "/api/auth/tv-login", "/api/auth/logout"].contains(path),
-           let cookie = SessionCookie(response: response, origin: origin) {
-            try await SessionStore.shared.write(cookie, origin: origin, replacing: accountCookie)
-        }
         guard data.count <= 8 * 1024 * 1024 else { throw ServerConnectionError.invalidResponse }
-        return data
+        return (data, response)
     }
 
     /// Scoped media requests share HTTPS verification and redirect restrictions
@@ -215,7 +249,7 @@ public final class ServerClient: Sendable {
         }
     }
 
-    private static func decode<Response: Decodable>(_ response: Response.Type, data: Data) throws -> Response {
+    static func decode<Response: Decodable>(_ response: Response.Type, data: Data) throws -> Response {
         let decoder = JSONDecoder()
         let dateWithFractions = ISO8601DateFormatter()
         dateWithFractions.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -234,12 +268,11 @@ public final class ServerClient: Sendable {
         }
     }
 
-    private static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
+    static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
         let status = response.statusCode
         let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.code
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-        let expires = status == 401 && response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer" &&
-            path != "/api/auth/tv-login" && !path.hasSuffix("/verify-pin")
+        let expires = status == 401 && response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer"
         let message: String
         switch (status, code) {
         case (_, "server_starting"): message = "The server is starting. Try again shortly."

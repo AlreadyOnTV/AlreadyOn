@@ -10,6 +10,8 @@ The viewer tries normal HTTPS trust first. For a private certificate it retrieve
 
 Use the account username and 6–12 digit TV PIN set in the WebUI. A profile PIN is a separate check. The client keeps an origin-specific session cookie in Keychain and remembers the selected server and profile in app preferences. A saved session must pass server validation. Sign Out clears local session access and requests server logout. If the server was unreachable, use session management to revoke any remaining remote session.
 
+The PIN login request omits any saved cookie. The viewer accepts a session only when that response contains both a signed-in status and a valid instance cookie. Management writes include the exact HTTPS origin and port. An incorrect profile PIN leaves the account signed in. A server authentication challenge returns the viewer to account sign-in.
+
 ## Watch
 
 The guide uses schedule UTC instants and the device clock for display. Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.

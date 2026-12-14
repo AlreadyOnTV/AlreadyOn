@@ -13,7 +13,7 @@ final class FixtureIsolationTests: XCTestCase {
         defer { session.invalidateAndCancel() }
 
         var request = URLRequest(url: SyntheticHousehold.origin.appendingPathComponent("api/unknown"))
-        request.setValue("alreadyon_fixture=fixture-session", forHTTPHeaderField: "Cookie")
+        request.setValue("alreadyon_0123456789abcdef0123456789abcdef=fixture-session", forHTTPHeaderField: "Cookie")
         let (_, response) = try await session.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
 
@@ -34,7 +34,7 @@ final class FixtureIsolationTests: XCTestCase {
         let store = SessionStore(synthetic: true)
         let response = try XCTUnwrap(HTTPURLResponse(
             url: origin, statusCode: 200, httpVersion: nil,
-            headerFields: ["Set-Cookie": "alreadyon_fixture=fixture-session; Path=/; Secure; HttpOnly"]
+            headerFields: ["Set-Cookie": "alreadyon_0123456789abcdef0123456789abcdef=fixture-session; Path=/; Secure; HttpOnly"]
         ))
         let cookie = try XCTUnwrap(SessionCookie(response: response, origin: origin))
 
