@@ -21,6 +21,15 @@ final class SyntheticHousehold: URLProtocol {
     static let savedCookie = "alreadyon_0123456789abcdef0123456789abcdef=fixture-saved"
     private static let lock = NSLock()
     private nonisolated(unsafe) static var savedSessionValidated = false
+    private nonisolated(unsafe) static var guideRequested = false
+
+    // In the access-change journey the owner lowers the tier after the first guide.
+    private static func familyTier(requestingGuide: Bool = false) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if requestingGuide { guideRequested = true }
+        return guideRequested && ProcessInfo.processInfo.arguments.contains("-SyntheticTierChange") ? "teen" : "adult"
+    }
 
     // Reject protected calls made before validation, after revocation or after logout.
     private static func savedSessionAllowed(path: String) -> Bool {
@@ -130,13 +139,24 @@ final class SyntheticHousehold: URLProtocol {
                 client?.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
                 return
             }
-            send([["id": 1, "name": "Family", "audienceTier": "adult", "hasPin": false],
-                  ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true]])
+            send([["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false],
+                  ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true,
+                   "guideTimeFormat": "24h", "audioLanguage": "es", "lastWatchedChannelId": 101]])
         case "/api/profiles/2/verify-pin":
             let valid = body()["pin"] as? String == "1234"
             send(["valid": valid], status: valid ? 200 : 401)
         case "/api/guide":
-            let rows: [[String: Any]] = [101, 102].map { channel in
+            _ = Self.familyTier(requestingGuide: true)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let tier = query?.first { $0.name == "audienceTier" }?.value
+            let visible: [Int]
+            switch tier {
+            case "adult": visible = [101, 102, 103]
+            case "teen": visible = [103]
+            case "young_child": visible = []
+            default: return send(["error": "Missing profile filter"], status: 400)
+            }
+            let rows: [[String: Any]] = visible.map { channel in
                 ["channelId": channel, "number": channel, "name": "Channel \(channel)",
                  "programs": [["mediaFileId": channel, "kind": "program", "title": "Test show \(channel)",
                                "startsAt": stamp(-30), "endsAt": stamp(1200)]]]
@@ -147,12 +167,21 @@ final class SyntheticHousehold: URLProtocol {
             else if Self.consumeCapacityFailure() {
                 send(["code": "stream_limit"], status: 429)
             } else { send(["token": "fixture-token"]) }
-        case "/api/channels/101/tune", "/api/channels/102/tune", "/api/playback/status":
+        case "/api/channels/101/tune", "/api/channels/102/tune", "/api/channels/103/tune", "/api/playback/status":
             let tune = body()
             guard tune["token"] as? String == "fixture-token" else {
                 return send(["error": "Invalid scope"], status: 401)
             }
-            let channel = (tune["channelId"] as? Int) ?? (path.contains("/102/") ? 102 : 101)
+            let channel: Int
+            if path == "/api/playback/status", let id = tune["channelId"] as? Int {
+                channel = id
+            } else {
+                guard let id = Int(path.split(separator: "/")[2]),
+                      let profile = tune["profileId"] as? Int, let language = tune["audioLanguage"] as? String,
+                      (profile == 1 && language == "en") || (profile == 2 && language == "es" && id == 103)
+                else { return send(["error": "Unexpected profile or audio choice"], status: 400) }
+                channel = id
+            }
             send(["url": "https://fixture.alreadyon.test/media/\(channel)/source?token=fixture-token",
                   "ready": true, "plan": ["mode": "direct"], "serverTime": stamp(0),
                   "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,

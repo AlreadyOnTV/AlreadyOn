@@ -73,6 +73,11 @@ struct TunedStream: Decodable {
     let audioTracks: [PlaybackAudio]?
     let subtitles: [PlaybackSubtitle]?
 
+    var activeAudioLanguage: String? {
+        guard let index = plan.audioTrackIndex, index >= 0 else { return nil }
+        return audioTracks?.first { $0.index == index }?.language
+    }
+
     // Only pass a server-issued scoped URL to AVFoundation, never the API cookie.
     func mediaURL(origin: URL, channel: Int64, token: String) throws -> URL {
         let resource = plan.mode == "direct" ? "source" : "index.m3u8"

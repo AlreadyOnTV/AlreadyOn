@@ -130,15 +130,12 @@ final class ViewerModel: ObservableObject {
 
     func chooseProfile(_ selected: Profile, pin: String? = nil) async {
         error = nil
-        if selected.hasPin && pin == nil {
-            lockedProfile = selected
-            return
-        }
         await perform {
             guard let client else { return }
             let available = try await client.profiles()
             profiles = available
             guard let current = available.first(where: { $0.id == selected.id }) else {
+                lockedProfile = nil
                 throw ViewerError.profileUnavailable
             }
             if current.hasPin {
@@ -146,7 +143,7 @@ final class ViewerModel: ObservableObject {
                     lockedProfile = current
                     return
                 }
-                guard try await client.unlock(current, pin: pin) else { throw ViewerError.invalidPIN }
+                guard Profile.isValidPIN(pin), try await client.unlock(current, pin: pin) else { throw ViewerError.invalidPIN }
             }
             try await showGuide(client, profile: current)
         }
@@ -233,13 +230,27 @@ final class ViewerModel: ObservableObject {
             !Task.isCancelled && stage == .guide && generation == guideGeneration && self.client === client
         }
         do {
-            let latest = try await client.guide(for: profile)
+            let available = try await client.profiles()
             guard current() else { return }
+            profiles = available
+            // Do not leave an old lineup playing while a restricted replacement loads.
+            guard let updated = available.first(where: { $0.id == profile.id }),
+                  profile.canContinueViewing(as: updated) else {
+                leaveGuide()
+                stage = .profiles
+                error = "This profile changed or is no longer available. Choose a profile to continue."
+                return
+            }
+            let latest = try await client.guide(for: updated)
+            guard current() else { return }
+            self.profile = updated
             channels = latest
             if let selectedChannelID, !latest.contains(where: { $0.id == selectedChannelID }) {
                 playback.stop()
                 self.selectedChannelID = nil
                 showPlayer = false
+            } else {
+                playback.updatePreferences(updated)
             }
         } catch let error as ServerError where error.isSessionExpired {
             guard current() else { return }

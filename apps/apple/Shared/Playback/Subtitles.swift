@@ -3,7 +3,7 @@ import Foundation
 public struct PlaybackSubtitle: Decodable, Identifiable {
     let index: Int
     let language, title: String?
-    let forced: Bool?
+    let forced, sdh: Bool?
     public var id: Int { index }
     public var label: String {
         let text = [language, title].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -49,15 +49,36 @@ struct CaptionSource {
     }
 }
 
+// Match Android's ISO 639 comparison, including bibliographic tags from media files.
+private func captionLanguage(_ code: String?) -> String? {
+    let tag = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        .prefix { $0 != "-" && $0 != "_" }
+    guard let tag, !tag.isEmpty, tag != "und" else { return nil }
+    let aliases = ["fre": "fra", "ger": "deu", "chi": "zho",
+                   "dut": "nld", "cze": "ces", "gre": "ell"]
+    let canonical = aliases[String(tag)] ?? String(tag)
+    return Locale.LanguageCode(canonical).identifier(.alpha3) ?? canonical
+}
+
 extension TunedStream {
     func preferredSubtitle(for profile: Profile) -> Int? {
-        let mode = profile.subtitleMode ?? (profile.subtitlesEnabled == true ? "always" : "off")
-        if mode == "other_audio" {
-            guard let audio = audioTracks?.first(where: { $0.index == plan.audioTrackIndex })?.language,
-                  !audio.isEmpty, audio != "und", audio != profile.audioLanguage else { return nil }
-        } else if mode != "always" { return nil }
-        let language = profile.subtitleLanguage ?? "en"
-        let matches = subtitles?.filter { $0.language == language } ?? []
-        return (matches.first { $0.forced != true } ?? matches.first)?.index
+        let configuredMode = profile.subtitleMode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let legacyMode = profile.subtitlesEnabled == true ? "always" : "off"
+        let mode = configuredMode.isEmpty || configuredMode == "null" ? legacyMode : configuredMode
+        switch mode {
+        case "always":
+            break
+        case "other_audio":
+            guard let audio = captionLanguage(activeAudioLanguage),
+                  audio != captionLanguage(profile.preferredAudioLanguage) else { return nil }
+        default:
+            return nil
+        }
+
+        guard let language = captionLanguage(profile.subtitleLanguage ?? "en") else { return nil }
+        let matches = subtitles?.filter { captionLanguage($0.language) == language } ?? []
+        return (matches.first { $0.forced != true && $0.sdh != true }
+            ?? matches.first { $0.forced != true }
+            ?? matches.first)?.index
     }
 }

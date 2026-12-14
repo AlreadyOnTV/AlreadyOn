@@ -326,6 +326,12 @@ public final class ServerClient: Sendable {
             message = "TV pairing requires access from a local network approved by the server owner."
         case (404, _): message = "This profile or channel is unavailable."
         case (422, _): message = "This program cannot play on this device."
+        case (429, _) where path.hasSuffix("/verify-pin"):
+            if let retryAfter, (1...900).contains(retryAfter) {
+                message = "Too many incorrect profile PINs. Try again in \(Int(retryAfter)) seconds."
+            } else {
+                message = "Too many incorrect profile PINs. Wait a moment and try again."
+            }
         case (429, _): message = "Too many attempts. Wait a moment and try again."
         case (503, _): message = "The server is temporarily unavailable."
         default: message = "Server request failed (\(status))."

@@ -33,6 +33,32 @@ public struct Profile: Decodable, Identifiable, Sendable {
     public let guideTimeFormat: String?
     public let lastWatchedChannelId: Int64?
 
+    /// The server uses English when a profile has no audio preference.
+    public var preferredAudioLanguage: String {
+        let value = audioLanguage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.flatMap { $0.isEmpty ? nil : $0 } ?? "en"
+    }
+
+    public static func isValidPIN(_ value: String) -> Bool {
+        (4...6).contains(value.utf8.count) && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
+    /// Changes to access rules require a fresh choice at the profile picker.
+    public func canContinueViewing(as updated: Profile) -> Bool {
+        id == updated.id && hasPin == updated.hasPin && guideAudienceTier == updated.guideAudienceTier
+    }
+
+    public func guideClockLabel(_ date: Date, timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let hour = calendar.component(.hour, from: date)
+        let minute = calendar.component(.minute, from: date)
+        if guideTimeFormat == "24h" { return String(format: "%02d:%02d", hour, minute) }
+        let clockHour = (hour + 11) % 12 + 1
+        let format = guideTimeFormat == "12h-padded" ? "%02d:%02d" : "%d:%02d"
+        return String(format: format, clockHour, minute) + (hour < 12 ? " AM" : " PM")
+    }
+
     /// Unknown values use the youngest tier so a client cannot silently widen the lineup.
     public var guideAudienceTier: String {
         switch audienceTier {

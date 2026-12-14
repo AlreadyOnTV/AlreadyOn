@@ -149,7 +149,7 @@ private struct SignInForm: View {
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
                 .onSubmit(signIn)
-            actionLayout {
+            formActions {
                 Button("Sign In", action: signIn)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("signIn")
@@ -170,15 +170,6 @@ private struct SignInForm: View {
                 pin = "123456"
             }
         }
-        #endif
-    }
-
-    private var actionLayout: AnyLayout {
-        #if os(tvOS)
-        // Down from the full-width PIN field should reach Sign In first.
-        AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-        #else
-        AnyLayout(HStackLayout())
         #endif
     }
 
@@ -242,6 +233,15 @@ private struct ProfilePicker: View {
     }
 }
 
+private var formActions: AnyLayout {
+    #if os(tvOS)
+    // Down from the full-width PIN field should reach the primary action first.
+    AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+    #else
+    AnyLayout(HStackLayout())
+    #endif
+}
+
 private struct ProfilePINForm: View {
     @ObservedObject var model: ViewerModel
     let profile: Profile
@@ -252,6 +252,7 @@ private struct ProfilePINForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Unlock \(profile.name)").font(.largeTitle.bold())
+            Text("Enter the 4–6 digit profile PIN.").foregroundStyle(ViewerPalette.quiet)
             SecureField("Profile PIN", text: $pin)
                 #if os(iOS)
                 .textFieldStyle(.roundedBorder)
@@ -262,37 +263,42 @@ private struct ProfilePINForm: View {
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("profilePIN")
                 .onSubmit(unlock)
-            HStack {
+            formActions {
                 Button("Unlock", action: unlock)
                     .buttonStyle(.borderedProminent)
                     .focused($focus, equals: .unlock)
                     .accessibilityIdentifier("unlockProfile")
-                    .disabled(pin.isEmpty || model.isBusy)
+                    .disabled(!Profile.isValidPIN(pin) || model.isBusy)
                 Button("Go Back", action: model.cancelProfilePIN)
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("cancelProfilePIN")
                     .disabled(model.isBusy)
             }
         }
         #if os(tvOS)
-        .defaultFocus($focus, model.synthetic ? .unlock : .pin)
+        .defaultFocus($focus, .pin)
         #endif
         #if targetEnvironment(simulator)
         .onAppear {
             if model.synthetic {
-                pin = "1234"
-                #if os(tvOS)
-                focus = .unlock
-                #endif
+                pin = ProcessInfo.processInfo.arguments.contains("-SyntheticWrongPIN") ? "0000" : "1234"
             }
         }
         #endif
     }
 
     private func unlock() {
-        guard !pin.isEmpty && !model.isBusy else { return }
+        guard Profile.isValidPIN(pin) && !model.isBusy else { return }
         #if os(iOS)
         focus = nil
         #endif
-        Task { await model.chooseProfile(profile, pin: pin) }
+        let submitted = pin
+        Task {
+            await model.chooseProfile(profile, pin: submitted)
+            if model.lockedProfile?.id == profile.id {
+                pin = ""
+                focus = .pin
+            }
+        }
     }
 }

@@ -243,14 +243,7 @@ struct GuideView: View {
     }
 
     private func clockLabel(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        switch model.profile?.guideTimeFormat {
-        case "24h": formatter.dateFormat = "HH:mm"
-        case "12h-padded": formatter.dateFormat = "hh:mm a"
-        case "12h": formatter.dateFormat = "h:mm a"
-        default: formatter.timeStyle = .short
-        }
-        return formatter.string(from: date)
+        model.profile?.guideClockLabel(date) ?? ""
     }
 
     #if os(tvOS)

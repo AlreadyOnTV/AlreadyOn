@@ -87,6 +87,17 @@ public final class PlaybackController: ObservableObject {
         retry()
     }
 
+    /// Retune changed track defaults without resuming a suspended player.
+    public func updatePreferences(_ profile: Profile) {
+        guard let current = selection, current.profile.id == profile.id else { return }
+        let old = current.profile
+        guard old.preferredAudioLanguage != profile.preferredAudioLanguage ||
+              old.subtitleLanguage != profile.subtitleLanguage || old.subtitleMode != profile.subtitleMode ||
+              old.subtitlesEnabled != profile.subtitlesEnabled else { return }
+        selection = Selection(channel: current.channel, profile: profile, client: current.client)
+        if state != .idle { retry() }
+    }
+
     public func stop() {
         selection = nil
         suspend()
@@ -158,7 +169,7 @@ public final class PlaybackController: ObservableObject {
         do {
             try Task.checkCancellation()
             let body = TuneRequest(token: grant.token, profileId: s.profile.id,
-                                   audioLanguage: s.profile.audioLanguage ?? "en", maxHeight: maxHeight,
+                                   audioLanguage: s.profile.preferredAudioLanguage, maxHeight: maxHeight,
                                    audioTrackIndex: audio?.index, audioMediaFileId: audio?.file,
                                    forceEncode: forceEncode)
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",

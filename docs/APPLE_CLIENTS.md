@@ -12,6 +12,12 @@ Use the account username and 6–12 digit TV PIN set in the WebUI. A profile PIN
 
 The PIN login request omits any saved cookie. The viewer accepts a session only when that response contains both a signed-in status and a valid instance cookie. Management writes include the exact HTTPS origin and port. An incorrect profile PIN leaves the account signed in. When a guide or playback request reports account revocation, the viewer stops playback, clears the guide and returns to sign-in. An expired playback token alone can trigger a retune without signing you out.
 
+## Profiles and preferences
+
+A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The viewer requests the guide for the selected household audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
+
+The viewer checks profiles on guide refresh. If the active profile disappears or its tier or PIN requirement changes, playback stops and the profile picker returns. Only an on-air channel from the filtered lineup can resume. Set the clock format, audio language and subtitle preferences in the WebUI. The defaults are a 12-hour clock and English audio. For other audio, automatic subtitles depend on the selected track’s language. Unknown audio leaves them off.
+
 ## Watch
 
 The guide uses schedule UTC instants and the device clock for display. Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.

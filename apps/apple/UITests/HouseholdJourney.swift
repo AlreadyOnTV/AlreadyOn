@@ -14,6 +14,8 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("LockedSavedSession") { app.launchArguments.append("-SyntheticLockedSession") }
         if name.contains("RevokedSavedSession") { app.launchArguments.append("-SyntheticRevokedSession") }
         if name.contains("PlaybackRevocation") { app.launchArguments.append("-SyntheticPlaybackRevocation") }
+        if name.contains("WrongPIN") { app.launchArguments.append("-SyntheticWrongPIN") }
+        if name.contains("TierChange") { app.launchArguments.append("-SyntheticTierChange") }
         app.launch()
     }
 
@@ -123,12 +125,51 @@ final class HouseholdJourney: XCTestCase {
         _ = find("playbackReady")
     }
 
-    func testLockedProfile() {
-        signIn()
-        activate("profile-2")
-        _ = find("profilePIN")
-        activate("unlockProfile")
-        _ = find("channel-101")
-    }
     #endif
+
+    private func submitGuestPIN() {
+        signIn()
+        #if os(tvOS)
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        #endif
+        activate("profile-2")
+        #if os(tvOS)
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.down)
+        #else
+        _ = find("profilePIN")
+        #endif
+        activate("unlockProfile")
+    }
+
+    func testLockedProfileUsesFilteredGuideAndPreferredAudio() {
+        submitGuestPIN()
+        _ = find("channel-103")
+        _ = find("playbackReady")
+        // The guest's remembered channel 101 belongs to the adult lineup.
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.buttons["channel-102"].exists)
+    }
+
+    func testWrongPINStaysOnProfilePrompt() {
+        submitGuestPIN()
+        _ = find("viewerError")
+        _ = find("profilePIN")
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        XCTAssertFalse(app.buttons["channel-103"].exists)
+        #if os(iOS)
+        activate("cancelProfilePIN")
+        _ = find("profile-1")
+        #endif
+    }
+
+    func testSavedSessionTierChangeStopsTheOldGuide() {
+        _ = find("playbackReady")
+        // Allow a full 30-second refresh interval on the real guide timer.
+        XCTAssertTrue(app.buttons["profile-1"].waitForExistence(timeout: 50))
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+    }
 }
