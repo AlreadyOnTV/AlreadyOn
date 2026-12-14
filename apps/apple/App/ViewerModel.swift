@@ -29,6 +29,10 @@ final class ViewerModel: ObservableObject {
     private let defaults: UserDefaults
     private var client: ServerClient?
     private var candidate: ServerClient?
+    private var guideGeneration = 0
+    #if targetEnvironment(simulator)
+    private var fixtureServer: RememberedServer?
+    #endif
     private var started = false
     private var isBackgrounded = false
 
@@ -50,6 +54,23 @@ final class ViewerModel: ObservableObject {
     func start() async {
         guard !started else { return }
         started = true
+        playback.onSessionExpired = { [weak self] source in
+            guard let self, self.client === source, self.stage == .guide else { return }
+            self.sessionExpired()
+        }
+        #if targetEnvironment(simulator)
+        if synthetic && ProcessInfo.processInfo.arguments.contains("-SyntheticSavedSession") {
+            do {
+                try await ServerClient.seedSyntheticSession()
+                let locked = ProcessInfo.processInfo.arguments.contains("-SyntheticLockedSession")
+                fixtureServer = RememberedServer(name: "Household", lastProfile: locked ? 2 : 1)
+                await connect()
+                return
+            } catch {
+                self.error = Self.message(for: error)
+            }
+        }
+        #endif
         if synthetic || addressInput.isEmpty {
             stage = .server
         } else {
@@ -178,9 +199,14 @@ final class ViewerModel: ObservableObject {
         case .active:
             guard isBackgrounded else { return }
             isBackgrounded = false
-            guard stage == .guide, selectedChannelID != nil else { return }
-            if !isPaused { playback.retry() }
-            Task { await refreshGuide() }
+            guard stage == .guide else { return }
+            let generation = guideGeneration
+            Task {
+                await refreshGuide()
+                guard stage == .guide, generation == guideGeneration, !isBackgrounded,
+                      selectedChannelID != nil, !isPaused, playback.state == .idle else { return }
+                playback.retry()
+            }
         case .inactive:
             break
         @unknown default:
@@ -200,9 +226,15 @@ final class ViewerModel: ObservableObject {
 
     func refreshGuide() async {
         guard let client, let profile, stage == .guide, !isBackgrounded else { return }
+        // Returning to the same profile after a new login can reuse both the
+        // client and the profile ID. Ignore replies from the previous guide.
+        let generation = guideGeneration
+        func current() -> Bool {
+            !Task.isCancelled && stage == .guide && generation == guideGeneration && self.client === client
+        }
         do {
             let latest = try await client.guide(for: profile)
-            guard !Task.isCancelled, stage == .guide, self.profile?.id == profile.id else { return }
+            guard current() else { return }
             channels = latest
             if let selectedChannelID, !latest.contains(where: { $0.id == selectedChannelID }) {
                 playback.stop()
@@ -210,22 +242,29 @@ final class ViewerModel: ObservableObject {
                 showPlayer = false
             }
         } catch let error as ServerError where error.isSessionExpired {
-            guard !Task.isCancelled, self.client === client else { return }
+            guard current() else { return }
             sessionExpired()
         } catch where ServerConnectionError.isCertificateFailure(error) {
-            guard !Task.isCancelled, self.client === client, stage == .guide, !isBusy else { return }
+            guard current(), !isBusy else { return }
             requireReconnect()
         } catch {
             // Keep the displayed schedule during transient refresh failures.
         }
     }
 
-    func changeProfile() async {
-        showPlayer = false
+    private func leaveGuide() {
+        guideGeneration += 1
         playback.stop()
+        showPlayer = false
+        isPaused = false
         profile = nil
         lockedProfile = nil
+        channels = []
         selectedChannelID = nil
+    }
+
+    func changeProfile() async {
+        leaveGuide()
         error = nil
         stage = .profiles
         await reloadProfiles()
@@ -245,13 +284,8 @@ final class ViewerModel: ObservableObject {
     }
 
     func returnToServer() {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
+        leaveGuide()
         client = nil
-        channels = []
-        selectedChannelID = nil
         profiles = []
         candidate = nil
         offeredTrust = nil
@@ -260,27 +294,30 @@ final class ViewerModel: ObservableObject {
         stage = .server
     }
 
-    func signOut() async {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
-        selectedChannelID = nil
-        if let client {
-            await perform { try await client.signOut() }
-            if self.client === client { stage = .signIn }
-        } else {
-            returnToServer()
+    private func leaveAccount() {
+        leaveGuide()
+        profiles = []
+        if let client, var saved = savedServer(for: client.address) {
+            saved.lastProfile = nil
+            remember(saved, for: client.address)
         }
+        stage = client == nil ? .server : .signIn
+    }
+
+    func signOut() async {
+        guard !isBusy else { return }
+        guard let client else {
+            returnToServer()
+            return
+        }
+        leaveAccount()
+        await perform { try await client.signOut() }
     }
 
     private func restore(_ api: ServerClient, saved: RememberedServer?) async throws -> Bool {
-        guard !synthetic, try await api.hasSession() else { return false }
+        guard try await api.hasSession() else { return false }
         let status = try await api.authStatus()
-        guard status.authenticated else {
-            try await api.clearSession()
-            return false
-        }
+        guard status.authenticated else { return false }
         serverName = saved?.name ?? api.address.host
         try await openProfiles(api, status: status)
         if let profile = profiles.first(where: { $0.id == saved?.lastProfile && !$0.hasPin }) {
@@ -295,6 +332,7 @@ final class ViewerModel: ObservableObject {
         serverName = name
         var remembered = saved ?? RememberedServer(name: name)
         remembered.name = name
+        remembered.lastProfile = nil
         remember(remembered, for: api.address)
         stage = .signIn
     }
@@ -340,6 +378,8 @@ final class ViewerModel: ObservableObject {
         defer { isBusy = false }
         do {
             try await action()
+        } catch is CancellationError {
+            return
         } catch let failure as ServerError where failure.isSessionExpired {
             sessionExpired()
         } catch where ServerConnectionError.isCertificateFailure(error) && (stage == .profiles || stage == .signIn) {
@@ -350,12 +390,7 @@ final class ViewerModel: ObservableObject {
     }
 
     private func sessionExpired() {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
-        profiles = []
-        stage = .signIn
+        leaveAccount()
         error = "Your session expired. Sign in again."
     }
 
@@ -372,14 +407,21 @@ final class ViewerModel: ObservableObject {
     }
 
     private func savedServer(for address: ServerAddress) -> RememberedServer? {
-        guard !synthetic,
-              let data = defaults.data(forKey: Key.servers),
+        #if targetEnvironment(simulator)
+        if synthetic { return fixtureServer }
+        #endif
+        guard let data = defaults.data(forKey: Key.servers),
               let records = try? JSONDecoder().decode([String: RememberedServer].self, from: data) else { return nil }
         return records[address.origin.absoluteString]
     }
 
     private func remember(_ server: RememberedServer, for address: ServerAddress) {
-        guard !synthetic else { return }
+        #if targetEnvironment(simulator)
+        if synthetic {
+            fixtureServer = server
+            return
+        }
+        #endif
         var records = defaults.data(forKey: Key.servers).flatMap {
             try? JSONDecoder().decode([String: RememberedServer].self, from: $0)
         } ?? [:]

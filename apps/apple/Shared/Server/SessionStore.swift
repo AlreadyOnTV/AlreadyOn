@@ -86,7 +86,7 @@ actor SessionStore {
     static let shared = SessionStore()
     private let service = "org.alreadyontv.account-session"
     #if targetEnvironment(simulator)
-    private let synthetic: Bool
+    nonisolated let synthetic: Bool
     private var fixtureCookie: SessionCookie?
 
     init(synthetic: Bool = false) {
@@ -122,16 +122,17 @@ actor SessionStore {
         return cookie
     }
 
-    func write(_ cookie: SessionCookie, origin: URL, replacing previous: SessionCookie?) throws {
-        guard try read(origin) == previous else { return }
+    @discardableResult
+    func write(_ cookie: SessionCookie, origin: URL, replacing previous: SessionCookie?) throws -> Bool {
+        guard try read(origin) == previous else { return false }
         if cookie.isExpired || cookie.value.isEmpty {
             try clear(origin)
-            return
+            return false
         }
         #if targetEnvironment(simulator)
         if synthetic {
             fixtureCookie = cookie
-            return
+            return true
         }
         #endif
         let attributes = lookup(origin)
@@ -146,10 +147,22 @@ actor SessionStore {
         } else if status != errSecSuccess {
             throw ServerConnectionError.storageFailure
         }
+        return true
     }
 
-    func clear(_ origin: URL, matching cookie: SessionCookie) throws {
-        if try read(origin) == cookie { try clear(origin) }
+    // False means a different session is already active for this origin.
+    @discardableResult
+    func clear(_ origin: URL, matching cookie: SessionCookie) throws -> Bool {
+        guard let current = try read(origin) else { return true }
+        guard current == cookie else { return false }
+        try clear(origin)
+        return true
+    }
+
+    func take(_ origin: URL) throws -> SessionCookie? {
+        guard let cookie = try read(origin) else { return nil }
+        try clear(origin)
+        return cookie
     }
 
     func clear(_ origin: URL) throws {

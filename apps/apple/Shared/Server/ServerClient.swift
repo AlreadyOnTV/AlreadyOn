@@ -17,17 +17,35 @@ public final class ServerClient: Sendable {
     public var origin: URL { address.origin }
     private let transport: ServerTransportDelegate
     private let session: URLSession
+    private let store: SessionStore
 
     #if targetEnvironment(simulator)
     /// The viewer, API, session store and player share one process-wide fixture mode.
     public static let syntheticAddress: ServerAddress? = SyntheticHousehold.enabled ? SyntheticHousehold.address : nil
+    private let syntheticSend: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))?
+
+    init(syntheticStore: SessionStore,
+         syntheticSend: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
+        precondition(syntheticStore.synthetic && syntheticStore !== SessionStore.shared)
+        let address = SyntheticHousehold.address
+        let transport = ServerTransportDelegate(address: address, trust: nil)
+        self.address = address
+        self.transport = transport
+        self.session = Self.makeSession(delegate: transport)
+        self.store = syntheticStore
+        self.syntheticSend = syntheticSend
+    }
     #endif
 
     public init(address: ServerAddress, trust: ServerTrust? = nil) {
         self.address = address
+        self.store = .shared
         let transport = ServerTransportDelegate(address: address, trust: trust)
         self.transport = transport
         self.session = Self.makeSession(delegate: transport)
+        #if targetEnvironment(simulator)
+        self.syntheticSend = nil
+        #endif
     }
 
     deinit {
@@ -78,21 +96,31 @@ public final class ServerClient: Sendable {
     }
 
     public func hasSession() async throws -> Bool {
-        try await SessionStore.shared.read(origin) != nil
+        try await store.read(origin) != nil
     }
 
     public func clearSession() async throws {
-        try await SessionStore.shared.clear(origin)
+        try await store.clear(origin)
     }
 
     public func authStatus() async throws -> AuthStatus {
-        let previous = try await SessionStore.shared.read(origin)
+        let previous = try await store.read(origin)
         let (data, response) = try await exchange(path: "/api/auth/status", cookie: previous)
         let status = try Self.decode(AuthStatus.self, data: data)
-        if status.authenticated, let previous, let refresh = SessionCookie(response: response, origin: origin),
-           refresh.name == previous.name, !refresh.isExpired, !refresh.value.isEmpty {
-            try await SessionStore.shared.write(refresh, origin: origin, replacing: previous)
+        guard status.authenticated else {
+            if let previous { try await store.clear(origin, matching: previous) }
+            return status
         }
+        // A reply can validate only the cookie sent with its request.
+        guard let previous else { throw ServerConnectionError.sessionUnavailable }
+        let refresh = SessionCookie(response: response, origin: origin)
+        let current: Bool
+        if let refresh, refresh.name == previous.name, !refresh.isExpired, !refresh.value.isEmpty {
+            current = try await store.write(refresh, origin: origin, replacing: previous)
+        } else {
+            current = try await store.read(origin) == previous
+        }
+        guard current else { throw ServerConnectionError.sessionUnavailable }
         return status
     }
 
@@ -103,10 +131,10 @@ public final class ServerClient: Sendable {
     }
 
     public func signIn(username: String, pin: String) async throws -> AuthStatus {
-        let previous = try await SessionStore.shared.read(origin)
+        let previous = try await store.read(origin)
         let (data, response) = try await exchange(path: "/api/auth/tv-login", method: "POST",
                                                   body: TVLogin(username: username, pin: pin), cookie: nil)
-        return try await acceptLogin(data, response: response, replacing: previous, store: .shared)
+        return try await acceptLogin(data, response: response, replacing: previous, store: store)
     }
 
     // The PIN request carries no old credentials. Only its own response can
@@ -117,19 +145,16 @@ public final class ServerClient: Sendable {
         guard status.authenticated, !status.setupRequired,
               let cookie = SessionCookie(response: response, origin: origin),
               !cookie.isExpired, !cookie.value.isEmpty else { throw ServerConnectionError.sessionUnavailable }
-        try await store.write(cookie, origin: origin, replacing: previous)
-        guard try await store.read(origin) == cookie else { throw ServerConnectionError.sessionUnavailable }
+        guard try await store.write(cookie, origin: origin, replacing: previous) else {
+            throw ServerConnectionError.sessionUnavailable
+        }
         return status
     }
 
     public func signOut() async throws {
-        do {
-            _ = try await requestData(path: "/api/auth/logout", method: "POST", timeout: 5)
-        } catch {
-            try await clearSession()
-            throw error
-        }
-        try await clearSession()
+        // Take the cookie before networking so the response cannot clear a later sign-in.
+        guard let cookie = try await store.take(origin) else { return }
+        _ = try await exchange(path: "/api/auth/logout", method: "POST", cookie: cookie, timeout: 5)
     }
 
     public func profiles() async throws -> [Profile] {
@@ -169,7 +194,7 @@ public final class ServerClient: Sendable {
         useSession: Bool = true,
         timeout: TimeInterval? = nil
     ) async throws -> Data {
-        let cookie = useSession ? try await SessionStore.shared.read(origin) : nil
+        let cookie = useSession ? try await store.read(origin) : nil
         let (data, _) = try await exchange(path: path, method: method, body: body, query: query,
                                            cookie: cookie, timeout: timeout)
         return data
@@ -207,8 +232,9 @@ public final class ServerClient: Sendable {
         let (data, response) = try await send(request)
         if !(200..<300).contains(response.statusCode) {
             let error = Self.failure(response, path: path, data: data)
-            if error.isSessionExpired, let accountCookie {
-                try await SessionStore.shared.clear(origin, matching: accountCookie)
+            if error.isSessionExpired, let accountCookie,
+               try await store.clear(origin, matching: accountCookie) == false {
+                throw CancellationError()
             }
             throw error
         }
@@ -239,7 +265,18 @@ public final class ServerClient: Sendable {
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.data(for: request)
+            let result: (Data, URLResponse)
+            #if targetEnvironment(simulator)
+            if let syntheticSend {
+                let (data, response) = try await syntheticSend(request)
+                result = (data, response)
+            } else {
+                result = try await session.data(for: request)
+            }
+            #else
+            result = try await session.data(for: request)
+            #endif
+            let (data, response) = result
             guard let response = response as? HTTPURLResponse,
                   response.url.map(address.contains) == true else { throw ServerConnectionError.invalidResponse }
             return (data, response)
@@ -272,7 +309,9 @@ public final class ServerClient: Sendable {
         let status = response.statusCode
         let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.code
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-        let expires = status == 401 && response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer"
+        // Logout carries an already-cleared credential, never the active session.
+        let expires = path != "/api/auth/logout" && status == 401 &&
+            response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer"
         let message: String
         switch (status, code) {
         case (_, "server_starting"): message = "The server is starting. Try again shortly."

@@ -10,6 +10,10 @@ final class HouseholdJourney: XCTestCase {
         app.launchArguments = ["-SyntheticHousehold"]
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
+        if name.contains("SavedSession") { app.launchArguments.append("-SyntheticSavedSession") }
+        if name.contains("LockedSavedSession") { app.launchArguments.append("-SyntheticLockedSession") }
+        if name.contains("RevokedSavedSession") { app.launchArguments.append("-SyntheticRevokedSession") }
+        if name.contains("PlaybackRevocation") { app.launchArguments.append("-SyntheticPlaybackRevocation") }
         app.launch()
     }
 
@@ -47,6 +51,34 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.down)
         #endif
         activate("signIn")
+    }
+
+    func testRevokedSavedSessionRequiresSignIn() {
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    func testLockedSavedSessionStopsAtProfilesAndAllowsSignOut() {
+        _ = find("profile-2")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        #if os(tvOS)
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        waitForFocus("profile-2")
+        XCUIRemote.shared.press(.down)
+        #endif
+        activate("signOut")
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["profile-2"].exists)
+    }
+
+    func testSavedSessionRestoresGuideUntilPlaybackRevocation() {
+        _ = find("playbackReady")
+        _ = find("signIn")
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.buttons["retryPlayback"].exists)
     }
 
     func testCertificateFailureReturnsToServerWithoutApprovingTrust() {

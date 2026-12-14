@@ -51,6 +51,10 @@ public final class PlaybackController: ObservableObject {
         didSet { if maxHeight != oldValue { retry() } }
     }
 
+    /// Only a challenged account session ends the viewer. A scoped playback
+    /// token can expire independently and still use the usual retune path.
+    public var onSessionExpired: ((ServerClient) -> Void)?
+
     public init() {}
 
     public func selectSubtitle(index: Int?) {
@@ -120,6 +124,11 @@ public final class PlaybackController: ObservableObject {
                     guard !Task.isCancelled else { return }
                     player.replaceCurrentItem(with: nil)
                     let response = error as? ServerError
+                    if response?.isSessionExpired == true {
+                        stop()
+                        onSessionExpired?(selection.client)
+                        return
+                    }
                     let transient = error is URLError || error is PlaybackProblem ||
                         [409, 410, 503].contains(response?.status ?? 0) ||
                         (response?.status == 401 && response?.isSessionExpired == false)

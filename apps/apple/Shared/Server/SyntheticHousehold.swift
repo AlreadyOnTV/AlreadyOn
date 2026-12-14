@@ -1,10 +1,42 @@
 #if targetEnvironment(simulator)
 import Foundation
 
+extension ServerClient {
+    /// Simulate a cold launch with a saved credential without accessing Keychain.
+    public static func seedSyntheticSession() async throws {
+        let origin = SyntheticHousehold.origin
+        guard SyntheticHousehold.enabled,
+              let reply = HTTPURLResponse(url: origin, statusCode: 200, httpVersion: nil,
+                  headerFields: ["Set-Cookie": SyntheticHousehold.savedCookie + "; Path=/; Secure; HttpOnly"]),
+              let cookie = SessionCookie(response: reply, origin: origin) else {
+            throw ServerConnectionError.invalidResponse
+        }
+        try await SessionStore.shared.write(cookie, origin: origin, replacing: nil)
+    }
+}
+
 // Intercept every fixture request, including unknown routes. No test can fall
 // through to a real server. The CI video is generated only for simulator jobs.
 final class SyntheticHousehold: URLProtocol {
+    static let savedCookie = "alreadyon_0123456789abcdef0123456789abcdef=fixture-saved"
     private static let lock = NSLock()
+    private nonisolated(unsafe) static var savedSessionValidated = false
+
+    // Reject protected calls made before validation, after revocation or after logout.
+    private static func savedSessionAllowed(path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let arguments = ProcessInfo.processInfo.arguments
+        if path == "/api/auth/status" {
+            savedSessionValidated = !arguments.contains("-SyntheticRevokedSession")
+        } else if path == "/api/playback/status" && arguments.contains("-SyntheticPlaybackRevocation") {
+            savedSessionValidated = false
+        } else if path == "/api/auth/logout" {
+            savedSessionValidated = false
+        }
+        return savedSessionValidated
+    }
+
     private nonisolated(unsafe) static var capacityPending = ProcessInfo.processInfo.arguments.contains("-SyntheticCapacity")
 
     private static func consumeCapacityFailure() -> Bool {
@@ -65,8 +97,9 @@ final class SyntheticHousehold: URLProtocol {
             return (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] ?? [:]
         }
         let cookie = "alreadyon_0123456789abcdef0123456789abcdef=fixture-session"
-        let session = request.value(forHTTPHeaderField: "Cookie") == cookie
         let path = url.path
+        let supplied = request.value(forHTTPHeaderField: "Cookie")
+        let session = supplied == cookie || (supplied == Self.savedCookie && Self.savedSessionAllowed(path: path))
         let now = Date()
         let format = ISO8601DateFormatter()
         func stamp(_ delta: Double) -> String { format.string(from: now.addingTimeInterval(delta)) }
@@ -79,7 +112,7 @@ final class SyntheticHousehold: URLProtocol {
         case "/api/auth/tv-login":
             let login = body()
             guard login["username"] as? String == "viewer", login["pin"] as? String == "123456",
-                  !session else { return send(["error": "Invalid credentials"], status: 401) }
+                  supplied == nil else { return send(["error": "Invalid credentials"], status: 401) }
             headers["Set-Cookie"] = cookie + "; Path=/; Expires=Fri, 31 Dec 9999 23:59:59 GMT; HttpOnly; Secure; SameSite=Lax"
             return send(["authenticated": true, "setupRequired": false, "username": "viewer"])
         case "/api/auth/status":
