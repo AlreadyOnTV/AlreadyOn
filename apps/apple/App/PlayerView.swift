@@ -33,7 +33,7 @@ struct PlayerView: View {
                 }
             }
         }
-        .background(.black.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $options) {
             PlayerOptions(playback: playback)
         }
