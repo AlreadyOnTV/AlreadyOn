@@ -58,6 +58,10 @@ final class ViewerModel: ObservableObject {
     func start() async {
         guard !started else { return }
         started = true
+        playback.onCertificateFailure = { [weak self] source in
+            guard let self, self.client === source, self.stage == .guide else { return }
+            self.requireReconnect()
+        }
         playback.onSessionExpired = { [weak self] source in
             guard let self, self.client === source, self.stage == .guide else { return }
             self.sessionExpired()

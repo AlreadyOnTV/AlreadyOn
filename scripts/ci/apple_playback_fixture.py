@@ -3,13 +3,51 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
+import ssl
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Thread
+
+from apple_trust_fixtures import OPENSSL_CONFIG
+
+
+def instance_tls():
+    """Keep the generated private keys only until the server loads its leaf."""
+    with TemporaryDirectory(prefix='alreadyon-apple-tls-') as output:
+        directory = Path(output)
+        (directory / 'openssl.cnf').write_text(OPENSSL_CONFIG + """
+[loopback]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+""", encoding='ascii')
+
+        def openssl(*args):
+            subprocess.run(['openssl', *args], cwd=directory, check=True, timeout=15)
+
+        for name in ('ca', 'server'):
+            openssl('ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', f'{name}.key')
+        openssl('req', '-new', '-x509', '-sha256', '-days', '2', '-set_serial', '1',
+                '-key', 'ca.key', '-subj', '/CN=AlreadyOn private CA abcdef12',
+                '-config', 'openssl.cnf', '-extensions', 'authority', '-out', 'ca.pem')
+        openssl('req', '-new', '-sha256', '-key', 'server.key', '-subj', '/CN=127.0.0.1',
+                '-config', 'openssl.cnf', '-out', 'server.csr')
+        openssl('x509', '-req', '-sha256', '-days', '1', '-set_serial', '2',
+                '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
+                '-extfile', 'openssl.cnf', '-extensions', 'loopback', '-out', 'server.pem')
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(directory / 'server.pem', directory / 'server.key')
+        pem = (directory / 'ca.pem').read_text(encoding='ascii')
+        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+        return context, {'certificatePEM': pem, 'fingerprint': fingerprint}
 
 
 def media_files(movie):
@@ -34,9 +72,10 @@ def media_files(movie):
             elif line and not line.startswith('#'):
                 if not re.fullmatch(r'segment[0-9]{3}\.ts', line):
                     raise ValueError('Unexpected HLS segment name')
-                files['/' + line] = ('video/mp2t', (Path(output) / line).read_bytes())
+                files['/media/101/' + line] = ('video/mp2t', (Path(output) / line).read_bytes())
+                line += '?token=fixture'
             playlist.append(line)
-    files['/index.m3u8'] = ('application/vnd.apple.mpegurl', ('\n'.join(playlist) + '\n').encode('ascii'))
+    files['/media/101/index.m3u8'] = ('application/vnd.apple.mpegurl', ('\n'.join(playlist) + '\n').encode('ascii'))
     return files
 
 
@@ -54,16 +93,32 @@ def byte_range(header, size):
 @contextmanager
 def serve(movie):
     files = media_files(movie)
+    tls, config = instance_tls()
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def log_message(self, *args):
             pass
 
+        def handle(self):
+            try:
+                super().handle()
+            except (ssl.SSLError, ConnectionError, TimeoutError):
+                # A rejected certificate or a seek may cancel a connection.
+                pass
+
         def do_GET(self):
-            if self.path not in files:
+            path, _, query = self.path.partition('?')
+            if path not in files:
                 self.send_error(404)
                 return
-            mime, data = files[self.path]
+            # Every request, including a segment fetch or seek, must rely on
+            # the channel token alone. The fixture never accepts an account.
+            if query != 'token=fixture' or 'Cookie' in self.headers or 'Authorization' in self.headers:
+                self.send_error(403)
+                return
+            mime, data = files[path]
             size = len(data)
             if 'Range' in self.headers:
                 span = byte_range(self.headers['Range'], size)
@@ -85,19 +140,18 @@ def serve(movie):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             if self.command == 'GET':
-                try:
-                    self.wfile.write(data)
-                except (BrokenPipeError, ConnectionResetError):
-                    # The player may cancel a read when it seeks.
-                    pass
+                self.wfile.write(data)
 
         do_HEAD = do_GET
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        # Defer the handshake to the request thread so speculative connections
+        # cannot block other HLS segment requests or fixture shutdown.
+        server.socket = tls.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield server.server_port
+            yield {**config, 'port': server.server_port}
         finally:
             server.shutdown()
             thread.join()
@@ -115,9 +169,9 @@ def main():
     config = args.config
     if config.is_symlink() or (config.exists() and (not config.is_file() or config.stat().st_size)):
         parser.error('unexpected playback fixture configuration')
-    with serve(args.movie) as port:
+    with serve(args.movie) as settings:
         try:
-            config.write_text(json.dumps({'port': port}), encoding='ascii')
+            config.write_text(json.dumps(settings), encoding='ascii')
             return subprocess.run(args.command).returncode
         finally:
             config.unlink(missing_ok=True)

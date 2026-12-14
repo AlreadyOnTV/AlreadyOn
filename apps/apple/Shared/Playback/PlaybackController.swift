@@ -10,6 +10,8 @@ public enum PlaybackState: Equatable {
 // holds its resource loader delegate weakly, so retain it for the entire airing.
 private final class MediaTrust: NSObject, AVAssetResourceLoaderDelegate {
     let client: ServerClient
+    // Both the resource loader queue and the playback controller run on main.
+    private(set) var rejectedTrust = false
     init(_ client: ServerClient) { self.client = client }
 
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
@@ -18,6 +20,7 @@ private final class MediaTrust: NSObject, AVAssetResourceLoaderDelegate {
         guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = space.serverTrust, space.port == (client.origin.port ?? 443),
               client.accepts(trust, host: space.host) else {
+            rejectedTrust = space.authenticationMethod == NSURLAuthenticationMethodServerTrust
             challenge.sender?.cancel(challenge)
             return true
         }
@@ -60,6 +63,7 @@ public final class PlaybackController: ObservableObject {
     /// Only a challenged account session ends the viewer. A scoped playback
     /// token can expire independently and still use the usual retune path.
     public var onSessionExpired: ((ServerClient) -> Void)?
+    public var onCertificateFailure: ((ServerClient) -> Void)?
 
     public init() {}
 
@@ -147,6 +151,12 @@ public final class PlaybackController: ObservableObject {
                 } catch {
                     guard !Task.isCancelled else { return }
                     player.replaceCurrentItem(with: nil)
+                    if ServerConnectionError.isCertificateFailure(error) {
+                        stop()
+                        state = .failed(ServerConnectionError.invalidCertificate.localizedDescription)
+                        onCertificateFailure?(selection.client)
+                        return
+                    }
                     let response = error as? ServerError
                     if response?.isSessionExpired == true {
                         stop()
@@ -223,12 +233,9 @@ public final class PlaybackController: ObservableObject {
         let timing = try stream.timeline()
         guard timing.remaining > 0 else { throw PlaybackProblem.timeout }
         let start = ContinuousClock.now
-        var end = start + .seconds(timing.remaining)
         var url = try stream.mediaURL(origin: client.origin, channel: lease.channelId, token: lease.token)
         #if targetEnvironment(simulator)
-        if let port = client.playbackFixturePort {
-            url = try SyntheticHousehold.playbackURL(for: url, port: port)
-        } else if SyntheticHousehold.enabled {
+        if SyntheticHousehold.enabled {
             let local = Bundle.main.url(forResource: "household", withExtension: "mp4")
             url = try SyntheticHousehold.mediaURL(for: url, resource: local)
         }
@@ -237,9 +244,20 @@ public final class PlaybackController: ObservableObject {
         defer { withExtendedLifetime(trust) {} }
         // The server deliberately serves extensionless /source bytes as
         // application/octet-stream. MP4 is our only negotiated direct format.
-        let options = stream.plan.mode == .direct ? [AVURLAssetOverrideMIMETypeKey: "video/mp4"] : nil
+        var options: [String: Any] = [AVURLAssetHTTPCookiesKey: [HTTPCookie]()]
+        if stream.plan.mode == .direct { options[AVURLAssetOverrideMIMETypeKey] = "video/mp4" }
         let asset = AVURLAsset(url: url, options: options)
         asset.resourceLoader.setDelegate(trust, queue: .main)
+        do {
+            try await play(asset, stream: stream, client: client, lease: lease, start: start, timing: timing)
+        } catch where trust.rejectedTrust {
+            throw ServerConnectionError.invalidCertificate
+        }
+    }
+
+    private func play(_ asset: AVURLAsset, stream: TunedStream, client: ServerClient, lease: Lease,
+                      start: ContinuousClock.Instant, timing: (offset: Double, remaining: Double, date: Date?)) async throws {
+        var end = start + .seconds(timing.remaining)
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         while item.status == .unknown {

@@ -24,21 +24,17 @@ public final class ServerClient: Sendable {
     public static let syntheticAddress: ServerAddress? = SyntheticHousehold.enabled ? SyntheticHousehold.address : nil
     private let syntheticSend: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))?
 
-    // Only the isolated test transport can select the runner's loopback
-    // media fixture. The app and UI journeys never read a port from the API.
-    let playbackFixturePort: UInt16?
-
-    init(syntheticStore: SessionStore, playbackFixturePort: UInt16? = nil,
+    init(syntheticStore: SessionStore, fixtureAddress: ServerAddress = SyntheticHousehold.address,
+         fixtureTrust: ServerTrust? = nil,
          syntheticSend: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
         precondition(syntheticStore.synthetic && syntheticStore !== SessionStore.shared)
-        let address = SyntheticHousehold.address
-        let transport = ServerTransportDelegate(address: address, trust: nil)
-        self.address = address
+        precondition(fixtureAddress == SyntheticHousehold.address || fixtureAddress.host == "127.0.0.1")
+        let transport = ServerTransportDelegate(address: fixtureAddress, trust: fixtureTrust)
+        self.address = fixtureAddress
         self.transport = transport
         self.session = Self.makeSession(delegate: transport)
         self.store = syntheticStore
         self.syntheticSend = syntheticSend
-        self.playbackFixturePort = playbackFixturePort
     }
     #endif
 
@@ -50,7 +46,6 @@ public final class ServerClient: Sendable {
         self.session = Self.makeSession(delegate: transport)
         #if targetEnvironment(simulator)
         self.syntheticSend = nil
-        self.playbackFixturePort = nil
         #endif
     }
 
@@ -254,7 +249,10 @@ public final class ServerClient: Sendable {
     /// Scoped media requests share HTTPS verification and redirect restrictions
     /// with the API transport. Account credentials stay in the API client.
     public func mediaData(_ url: URL, headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
-        guard address.contains(url), url.path.hasPrefix("/media/"), url.fragment == nil else {
+        guard address.contains(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.fragment == nil,
+              parts.percentEncodedPath.wholeMatch(of: #/\/media\/[1-9][0-9]*\/(source|index\.m3u8|stream-[0-9]\.m3u8|segment-([0-9]-)?[0-9]{9}\.ts|subtitles\/-?[0-9]+)/#) != nil,
+              parts.percentEncodedQuery?.wholeMatch(of: #/token=[A-Za-z0-9_-]+/#) != nil else {
             throw ServerConnectionError.invalidAddress
         }
         var request = URLRequest(url: url)

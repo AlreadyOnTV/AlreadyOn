@@ -7,7 +7,18 @@ import XCTest
 // Only media bytes cross the runner's loopback interface. The real controller
 // negotiates, polls and releases its lease against an in-memory API.
 final class MediaPlaybackTests: XCTestCase {
-    private struct Fixture: Decodable { let port: UInt16 }
+    private struct Fixture: Decodable {
+        let port: UInt16
+        let certificatePEM, fingerprint: String
+    }
+
+    private func endpoint() throws -> (ServerAddress, ServerTrust) {
+        let bundle = Bundle(for: MediaPlaybackTests.self)
+        let config = try XCTUnwrap(bundle.url(forResource: "PlaybackFixture", withExtension: "json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: config))
+        return try (ServerAddress("127.0.0.1:\(fixture.port)"),
+                    ServerTrust(certificatePEM: fixture.certificatePEM, fingerprint: fixture.fingerprint))
+    }
 
     @MainActor
     func testDirectMP4SeeksAndAdvances() async throws {
@@ -26,11 +37,9 @@ final class MediaPlaybackTests: XCTestCase {
 
     @MainActor
     private func play(_ mode: TunedStream.Plan.Mode) async throws {
-        let bundle = Bundle(for: MediaPlaybackTests.self)
-        let config = try XCTUnwrap(bundle.url(forResource: "PlaybackFixture", withExtension: "json"))
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: config))
-        let api = MediaAPI(mode: mode)
-        let client = ServerClient(syntheticStore: SessionStore(synthetic: true), playbackFixturePort: fixture.port) {
+        let (address, trust) = try endpoint()
+        let api = MediaAPI(mode: mode, address: address)
+        let client = ServerClient(syntheticStore: SessionStore(synthetic: true), fixtureAddress: address, fixtureTrust: trust) {
             try await api.respond($0)
         }
         let channel = try ServerClient.decode(GuideChannel.self, data: Data(
@@ -60,8 +69,9 @@ final class MediaPlaybackTests: XCTestCase {
         let item = try XCTUnwrap(controller.player.currentItem)
         let asset = try XCTUnwrap(item.asset as? AVURLAsset)
         let direct = mode == .direct
-        XCTAssertEqual(asset.url.path, direct ? "/media/101/source" : "/index.m3u8")
-        XCTAssertNil(asset.url.query)
+        XCTAssertTrue(address.contains(asset.url))
+        XCTAssertEqual(asset.url.path, direct ? "/media/101/source" : "/media/101/index.m3u8")
+        XCTAssertEqual(asset.url.query, "token=fixture")
         // The live position is 16 - 8 + 2 seconds into the file. The HLS
         // worker started four seconds into it, on a separate muxer clock.
         let origin = try TunedStream.date("2026-01-01T00:00:00Z")
@@ -99,12 +109,20 @@ final class MediaPlaybackTests: XCTestCase {
         }
     }
 
-    func testLoopbackSubstitutionIsLimitedToTheFixture() throws {
-        for address in ["https://other.test/media/101/source", "https://fixture.alreadyon.test/media/102/source",
-                        "https://fixture.alreadyon.test/api/guide", "http://fixture.alreadyon.test/media/101/source"] {
-            let url = try XCTUnwrap(URL(string: address))
-            XCTAssertThrowsError(try SyntheticHousehold.playbackURL(for: url, port: 12345))
+    func testPrivateMediaNeedsApprovalBeforeRangeReads() async throws {
+        let (address, trust) = try endpoint()
+        let url = try XCTUnwrap(URL(string: "\(address.origin.absoluteString)/media/101/source?token=fixture"))
+        let system = ServerClient(address: address)
+        do {
+            _ = try await system.mediaData(url)
+            XCTFail("A private fixture authority passed system trust")
+        } catch {
+            XCTAssertTrue(ServerConnectionError.isCertificateFailure(error), "\(error)")
         }
+        let approved = ServerClient(address: address, trust: trust)
+        let (bytes, reply) = try await approved.mediaData(url, headers: ["Range": "bytes=0-1"])
+        XCTAssertEqual(reply.statusCode, 206)
+        XCTAssertEqual(bytes.count, 2)
     }
 }
 
@@ -113,7 +131,12 @@ private actor MediaAPI {
     private(set) var released = false
     private(set) var readyAt: ContinuousClock.Instant?
 
-    init(mode: TunedStream.Plan.Mode) { self.mode = mode }
+    let address: ServerAddress
+
+    init(mode: TunedStream.Plan.Mode, address: ServerAddress) {
+        self.mode = mode
+        self.address = address
+    }
 
     func respond(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try XCTUnwrap(request.url)
@@ -123,10 +146,10 @@ private actor MediaAPI {
             data = Data(#"{"token":"fixture"}"#.utf8)
         case ("POST", "/api/channels/101/tune"):
             if mode != .transcode { readyAt = .now }
-            data = Self.stream(mode, ready: mode != .transcode)
+            data = Self.stream(mode, ready: mode != .transcode, address: address)
         case ("POST", "/api/playback/status"):
             if readyAt == nil { readyAt = .now }
-            data = Self.stream(mode, ready: true)
+            data = Self.stream(mode, ready: true, address: address)
         case ("DELETE", "/api/playback/sessions"):
             released = true
             data = Data()
@@ -137,11 +160,12 @@ private actor MediaAPI {
         return (data, reply)
     }
 
-    static func stream(_ mode: TunedStream.Plan.Mode, ready: Bool, origin: String? = "2026-01-01T00:00:00Z") -> Data {
+    static func stream(_ mode: TunedStream.Plan.Mode, ready: Bool, address: ServerAddress = SyntheticHousehold.address,
+                       origin: String? = "2026-01-01T00:00:00Z") -> Data {
         let resource = mode == .direct ? "source" : "index.m3u8"
         let date = ready ? origin : nil
         return Data("""
-        {"url":"https://fixture.alreadyon.test/media/101/\(resource)?token=fixture",
+        {"url":"\(address.origin.absoluteString)/media/101/\(resource)?token=fixture",
          "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":42,
          "serverTime":"2026-05-01T12:00:16Z","entryStartsAt":"2026-05-01T12:00:00Z",
          "entryEndsAt":"2026-05-01T12:00:45Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,

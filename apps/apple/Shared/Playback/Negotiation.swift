@@ -157,7 +157,8 @@ struct TunedStream: Decodable {
               parts.scheme == "https", parts.host.map(ServerAddress.normalizedHost) == origin.host.map(ServerAddress.normalizedHost),
               (parts.port ?? 443) == (origin.port ?? 443), parts.user == nil, parts.password == nil,
               parts.fragment == nil, parts.percentEncodedPath == "/media/\(channel)/\(resource)",
-              !token.isEmpty, parts.queryItems == [URLQueryItem(name: "token", value: token)]
+              channel > 0, token.wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil,
+              parts.percentEncodedQuery == "token=\(token)"
         else { throw PlaybackProblem.invalidMedia }
         return result
     }
