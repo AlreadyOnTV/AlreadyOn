@@ -185,8 +185,10 @@ public final class PlaybackController: ObservableObject {
         var end = start + .seconds(timing.remaining)
         var url = try stream.mediaURL(origin: client.origin, channel: lease.channelId, token: lease.token)
         #if targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold"), url.host == "fixture.alreadyon.test",
-           let local = Bundle.main.url(forResource: "household", withExtension: "mp4") { url = local }
+        if SyntheticHousehold.enabled {
+            let local = Bundle.main.url(forResource: "household", withExtension: "mp4")
+            url = try SyntheticHousehold.mediaURL(for: url, resource: local)
+        }
         #endif
         let trust = MediaTrust(client)
         defer { withExtendedLifetime(trust) {} }

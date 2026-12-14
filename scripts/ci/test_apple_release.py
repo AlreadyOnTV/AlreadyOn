@@ -1,6 +1,7 @@
 """Exercise Apple publication boundaries without a Mac or distribution credentials."""
 from contextlib import nullcontext
 import json
+import plistlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -155,6 +156,21 @@ class TestFlightTests(unittest.TestCase):
                 patch.object(self.connect, 'processed_build') as lookup:
             self.assertIsNone(self.connect.stable_pair('app', note))
             lookup.assert_not_called()
+
+    def test_archive_rejects_nested_simulator_media_before_upload(self):
+        settings = dict(PRODUCT_BUNDLE_IDENTIFIER='test.app', MARKETING_VERSION='1.0',
+                        CURRENT_PROJECT_VERSION='1', ALREADYON_SOURCE='dev', ALREADYON_REVISION=SHA)
+        info = dict(CFBundleIdentifier='test.app', CFBundleShortVersionString='1.0', CFBundleVersion='1',
+                    CFBundleSupportedPlatforms=['iPhoneOS'], AlreadyOnSource='dev', AlreadyOnRevision=SHA)
+        with tempfile.TemporaryDirectory() as directory, patch.object(apple_testflight, 'command') as command:
+            archive = Path(directory)
+            app = archive / 'Products/Applications/Test.app'
+            (app / 'Resources').mkdir(parents=True)
+            (app / 'Info.plist').write_bytes(plistlib.dumps(info))
+            (app / 'Resources/household.mp4').touch()
+            with self.assertRaisesRegex(ValueError, 'synthetic simulator resource'):
+                apple_testflight.verify_archive(archive, 'iPhoneOS', {}, settings)
+            command.assert_called_once_with('codesign', '--verify', '--deep', '--strict', app)
 
     def test_workflows_isolate_apple_distribution_and_gate_signing_on_both_tests(self):
         workflow = (ROOT / '.github/workflows/apple_publish.yml').read_text()

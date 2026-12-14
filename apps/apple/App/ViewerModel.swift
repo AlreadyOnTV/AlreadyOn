@@ -32,11 +32,17 @@ final class ViewerModel: ObservableObject {
     private var started = false
     private var isBackgrounded = false
 
-    init(synthetic: Bool = false, defaults: UserDefaults = .standard) {
-        self.synthetic = synthetic
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if synthetic { addressInput = "fixture.alreadyon.test" }
-        else { addressInput = defaults.string(forKey: Key.recentServer) ?? "" }
+        #if targetEnvironment(simulator)
+        if let address = ServerClient.syntheticAddress {
+            synthetic = true
+            addressInput = address.host
+            return
+        }
+        #endif
+        synthetic = false
+        addressInput = defaults.string(forKey: Key.recentServer) ?? ""
     }
 
     var selectedChannel: GuideChannel? { channels.first { $0.id == selectedChannelID } }
@@ -54,6 +60,11 @@ final class ViewerModel: ObservableObject {
     func connect() async {
         await perform {
             let address = try ServerAddress(addressInput)
+            #if targetEnvironment(simulator)
+            if let fixture = ServerClient.syntheticAddress, address != fixture {
+                throw ServerConnectionError.invalidAddress
+            }
+            #endif
             let saved = savedServer(for: address)
             let api = try ServerClient(address: address, trust: saved?.trust())
             do {

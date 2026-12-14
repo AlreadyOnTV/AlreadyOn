@@ -1,5 +1,4 @@
 #if targetEnvironment(simulator)
-import AlreadyOnCore
 import Foundation
 
 // Intercept every fixture request, including unknown routes. No test can fall
@@ -16,8 +15,16 @@ final class SyntheticHousehold: URLProtocol {
         return pending
     }
 
-    static func install() {
-        ServerClient.simulatorProtocolClasses = [SyntheticHousehold.self]
+    static let enabled = ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold")
+    static let address = try! ServerAddress("fixture.alreadyon.test")
+    static let origin = address.origin
+
+    // AVFoundation does not use the API session's URLProtocol. Never let it
+    // fall back to a network request when the generated resource is missing.
+    static func mediaURL(for url: URL, resource: URL?) throws -> URL {
+        guard address.contains(url), let resource, resource.isFileURL,
+              resource.host?.isEmpty != false else { throw ServerConnectionError.invalidResponse }
+        return resource
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -25,7 +32,7 @@ final class SyntheticHousehold: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
-        guard let url = request.url, url.host == "fixture.alreadyon.test" else {
+        guard let url = request.url, Self.address.contains(url) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
@@ -63,7 +70,7 @@ final class SyntheticHousehold: URLProtocol {
         let now = Date()
         let format = ISO8601DateFormatter()
         func stamp(_ delta: Double) -> String { format.string(from: now.addingTimeInterval(delta)) }
-        if request.httpMethod != "GET", request.value(forHTTPHeaderField: "Origin") != "https://fixture.alreadyon.test" {
+        if request.httpMethod != "GET", request.value(forHTTPHeaderField: "Origin") != Self.origin.absoluteString {
             return send(["error": "Expected origin"], status: 403)
         }
         switch path {

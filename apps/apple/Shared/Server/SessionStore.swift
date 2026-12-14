@@ -29,19 +29,26 @@ actor SessionStore {
     static let shared = SessionStore()
     private let service = "org.alreadyontv.account-session"
     #if targetEnvironment(simulator)
+    private let synthetic: Bool
     private var fixtureCookie: SessionCookie?
 
-    // The synthetic household uses unsigned simulator builds and never
-    // accesses a real server or an installed app's account credentials.
-    private func isFixture(_ origin: URL) -> Bool {
-        origin.absoluteString == "https://fixture.alreadyon.test" &&
-            ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold")
+    init(synthetic: Bool = false) {
+        self.synthetic = synthetic || SyntheticHousehold.enabled
+    }
+
+    // Fixture mode isolates the entire store from the simulator's Keychain.
+    private func requireFixtureOrigin(_ origin: URL) throws {
+        guard origin == SyntheticHousehold.origin else { throw ServerConnectionError.invalidAddress }
     }
     #endif
 
     func read(_ origin: URL) throws -> SessionCookie? {
         #if targetEnvironment(simulator)
-        if isFixture(origin) { return fixtureCookie }
+        if synthetic {
+            try requireFixtureOrigin(origin)
+            if let cookie = fixtureCookie, cookie.isExpired || cookie.value.isEmpty { fixtureCookie = nil }
+            return fixtureCookie
+        }
         #endif
         var query = lookup(origin)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -65,7 +72,7 @@ actor SessionStore {
             return
         }
         #if targetEnvironment(simulator)
-        if isFixture(origin) {
+        if synthetic {
             fixtureCookie = cookie
             return
         }
@@ -90,7 +97,8 @@ actor SessionStore {
 
     func clear(_ origin: URL) throws {
         #if targetEnvironment(simulator)
-        if isFixture(origin) {
+        if synthetic {
+            try requireFixtureOrigin(origin)
             fixtureCookie = nil
             return
         }

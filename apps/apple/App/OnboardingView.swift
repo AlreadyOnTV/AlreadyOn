@@ -163,12 +163,14 @@ private struct SignInForm: View {
         #if os(tvOS)
         .defaultFocus($focus, .username)
         #endif
+        #if targetEnvironment(simulator)
         .onAppear {
             if model.synthetic {
                 username = "viewer"
                 pin = "123456"
             }
         }
+        #endif
     }
 
     private var actionLayout: AnyLayout {
@@ -274,6 +276,7 @@ private struct ProfilePINForm: View {
         #if os(tvOS)
         .defaultFocus($focus, model.synthetic ? .unlock : .pin)
         #endif
+        #if targetEnvironment(simulator)
         .onAppear {
             if model.synthetic {
                 pin = "1234"
@@ -282,6 +285,7 @@ private struct ProfilePINForm: View {
                 #endif
             }
         }
+        #endif
     }
 
     private func unlock() {

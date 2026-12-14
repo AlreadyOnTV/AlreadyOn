@@ -13,6 +13,7 @@ Each runner selects the newest available numeric runtime at or above version 17 
 - Repository policy tests inspect workflow triggers, permissions, provenance and distribution rules without invoking Apple tools.
 - Both simulator targets exercise address parsing, cookie requirements, scoped URLs, direct and HLS timing and caption boundaries.
 - UI tests use the simulator-only `-SyntheticHousehold` argument. Requests remain inside a fixture URL protocol and use an in-memory fixture session. Test Keychain separately on devices. The synthetic MP4 is generated on the runner and omitted from signed archives. Verify server entry, login, profile selection, channel list and player readiness. Check the locked profile, stream-limit retry and fullscreen journey on phone.
+- The fixture accepts only the HTTPS origin `fixture.alreadyon.test` on port 443. Its API interceptor rejects other origins and handles unknown routes locally. It bypasses saved preferences and keeps cookies in memory. After normal media scope checks, playback requires the bundled local MP4. A missing movie stops playback without attempting network video. Project generation rejects a preexisting fixture, and archive verification rejects bundled fixture media.
 - The fixture does not prove real TLS, live HLS decoding, remote hardware behavior or physical device performance. Treat simulator and device results separately.
 
 ## Household checks

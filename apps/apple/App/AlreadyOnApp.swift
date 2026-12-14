@@ -7,17 +7,7 @@ import SwiftUI
 @MainActor
 struct AlreadyOnApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var model: ViewerModel
-
-    init() {
-        #if targetEnvironment(simulator)
-        let synthetic = ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold")
-        if synthetic { SyntheticHousehold.install() }
-        #else
-        let synthetic = false
-        #endif
-        _model = StateObject(wrappedValue: ViewerModel(synthetic: synthetic))
-    }
+    @StateObject private var model = ViewerModel()
 
     var body: some Scene {
         WindowGroup {

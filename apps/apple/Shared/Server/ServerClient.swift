@@ -19,7 +19,8 @@ public final class ServerClient: Sendable {
     private let session: URLSession
 
     #if targetEnvironment(simulator)
-    public nonisolated(unsafe) static var simulatorProtocolClasses: [AnyClass]?
+    /// The viewer, API, session store and player share one process-wide fixture mode.
+    public static let syntheticAddress: ServerAddress? = SyntheticHousehold.enabled ? SyntheticHousehold.address : nil
     #endif
 
     public init(address: ServerAddress, trust: ServerTrust? = nil) {
@@ -43,7 +44,7 @@ public final class ServerClient: Sendable {
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 60
         #if targetEnvironment(simulator)
-        if let protocolClasses = simulatorProtocolClasses { configuration.protocolClasses = protocolClasses }
+        if SyntheticHousehold.enabled { configuration.protocolClasses = [SyntheticHousehold.self] }
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
