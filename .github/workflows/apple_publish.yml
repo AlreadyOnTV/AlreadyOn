@@ -63,10 +63,8 @@ jobs:
         include:
           - platform: iOS
             scheme: AlreadyOnPhone
-            destination: platform=iOS Simulator,name=iPhone 17,OS=26.5
           - platform: tvOS
             scheme: AlreadyOnTV
-            destination: platform=tvOS Simulator,name=Apple TV 4K (3rd generation),OS=26.5
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,15 +76,34 @@ jobs:
         working-directory: apps/apple
         env:
           SCHEME: ${{ matrix.scheme }}
-          DESTINATION: ${{ matrix.destination }}
+          PLATFORM: ${{ matrix.platform }}
           SOURCE: ${{ needs.select.outputs.origin }}
           REVISION: ${{ needs.select.outputs.revision }}
           MARKETING: ${{ needs.select.outputs.marketing }}
         run: |
+          destination=$(python3 ../../scripts/ci/apple_simulator.py "$PLATFORM")
+          echo "Testing $SCHEME at $REVISION on $destination"
           xcodebuild -project AlreadyOn.xcodeproj -scheme "$SCHEME" -configuration Release \
-            -destination "$DESTINATION" -parallel-testing-enabled NO \
+            -destination "$destination" -resultBundlePath "$RUNNER_TEMP/Viewer.xcresult" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES MARKETING_VERSION="$MARKETING" \
             ALREADYON_SOURCE="$SOURCE" ALREADYON_REVISION="$REVISION" test
+
+      - name: Record simulator results
+        if: always()
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          REVISION: ${{ needs.select.outputs.revision }}
+        run: |
+          result="$RUNNER_TEMP/Viewer.xcresult"
+          echo "### $SCHEME at $REVISION" >> "$GITHUB_STEP_SUMMARY"
+          if [[ ! -d "$result" ]]; then
+            echo "No test results were produced. Check project generation and build logs." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/summary.json"
+          jq -r '"Passed \(.passedTests), failed \(.failedTests), skipped \(.skippedTests)"' \
+            "$RUNNER_TEMP/summary.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
 
   distribute:
     name: Sign and deliver both apps to internal TestFlight

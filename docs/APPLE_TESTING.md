@@ -2,6 +2,12 @@
 
 Use [Apple Build and Publish](APPLE_RELEASES.md) for every Apple compilation and automated Apple test. Keep release suites and real-device acceptance under maintainer control. Store evidence with the development work item.
 
+## First unsigned run
+
+Once the workflow is on the default branch, confirm that `APPLE_DISTRIBUTION_ENABLED` is unset. With approval, dispatch **Apple Build and Publish** on dev with all inputs blank. Check that the resolved revision matches the dispatch commit and that delivery was skipped.
+
+Each runner selects the newest available numeric runtime at or above version 17 with an iPhone or Apple TV. The workflow prefers iPhone 17 and Apple TV 4K (3rd generation) on that runtime and passes the selected device ID to Xcode. Review both job summaries for the revision and test counts. Missing results, zero passes or failed tests block delivery. Confirm the household journey ran on each platform before recording C02 acceptance. If a job stops before producing results, inspect the project generation and build logs.
+
 ## Automated checks
 
 - Repository policy tests inspect workflow triggers, permissions, provenance and distribution rules without invoking Apple tools.
