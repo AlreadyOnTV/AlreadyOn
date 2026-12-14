@@ -55,10 +55,16 @@ final class HouseholdJourney: XCTestCase {
         activate("closePlayer")
         _ = find("channel-102")
         #else
+        // The initial focus can also land on a header control during layout.
+        for _ in 0..<2 {
+            if app.buttons["channel-101"].hasFocus { break }
+            guard app.buttons["changeProfile"].hasFocus || app.buttons["openPlayer"].hasFocus else { break }
+            XCUIRemote.shared.press(.down)
+        }
         activate("channel-101")
         _ = find("closePlayer")
         XCUIRemote.shared.press(.menu)
-        _ = find("channel-101")
+        waitForFocus("channel-101")
         XCUIRemote.shared.press(.down)
         activate("channel-102")
         _ = find("closePlayer")

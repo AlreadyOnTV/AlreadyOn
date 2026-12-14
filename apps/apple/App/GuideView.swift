@@ -10,7 +10,6 @@ struct GuideView: View {
     @FocusState private var focusedChannel: Int64?
     #if os(tvOS)
     @Namespace private var guideFocus
-    @Environment(\.resetFocus) private var resetFocus
     #endif
 
     var body: some View {
@@ -49,13 +48,13 @@ struct GuideView: View {
             #endif
             .onAppear {
                 #if os(tvOS)
-                restoreFocus(in: scroll, scrolls: false)
+                restoreFocus(in: scroll)
                 #endif
             }
             .fullScreenCover(isPresented: $model.showPlayer, onDismiss: {
                 model.playerDidClose()
                 #if os(tvOS)
-                restoreFocus(in: scroll, scrolls: true)
+                restoreFocus(in: scroll)
                 #endif
             }) {
                 PlayerView(model: model, playback: playback)
@@ -255,11 +254,15 @@ struct GuideView: View {
     }
 
     #if os(tvOS)
-    private func restoreFocus(in scroll: ScrollViewProxy, scrolls: Bool) {
+    private func restoreFocus(in scroll: ScrollViewProxy) {
         guard let id = model.selectedChannelID ?? model.channels.first?.id else { return }
-        if scrolls { scroll.scrollTo(id, anchor: .center) }
-        focusedChannel = id
-        resetFocus(in: guideFocus)
+        // Lazy rows must be on screen before tvOS can give one remote focus.
+        scroll.scrollTo(id, anchor: .center)
+        Task { @MainActor in
+            await Task.yield()
+            guard !model.showPlayer, model.selectedChannelID == id else { return }
+            focusedChannel = id
+        }
     }
     #endif
 
