@@ -1,0 +1,115 @@
+#if targetEnvironment(simulator)
+import AlreadyOnCore
+import Foundation
+
+// Intercept every fixture request, including unknown routes. No test can fall
+// through to a real server. The CI video is generated only for simulator jobs.
+final class SyntheticHousehold: URLProtocol {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var capacityPending = ProcessInfo.processInfo.arguments.contains("-SyntheticCapacity")
+
+    private static func consumeCapacityFailure() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = capacityPending
+        capacityPending = false
+        return pending
+    }
+
+    static func install() {
+        ServerClient.simulatorProtocolClasses = [SyntheticHousehold.self]
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, url.host == "fixture.alreadyon.test" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        var headers = ["Content-Type": "application/json"]
+        func send(_ object: Any, status: Int = 200) {
+            guard let data = try? JSONSerialization.data(withJSONObject: object),
+                  let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
+            else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        // URLSession can move the request body into a stream before invoking
+        // the protocol. Validate the real encoded body in either representation.
+        func body() -> [String: Any] {
+            var payload = request.httpBody ?? Data()
+            if payload.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while payload.count < 65_536 {
+                    let count = stream.read(&buffer, maxLength: 4096)
+                    if count <= 0 { break }
+                    payload.append(contentsOf: buffer.prefix(count))
+                }
+            }
+            return (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] ?? [:]
+        }
+        let cookie = "alreadyon_fixture=fixture-session"
+        let session = request.value(forHTTPHeaderField: "Cookie") == cookie
+        let path = url.path
+        let now = Date()
+        let format = ISO8601DateFormatter()
+        func stamp(_ delta: Double) -> String { format.string(from: now.addingTimeInterval(delta)) }
+        if request.httpMethod != "GET", request.value(forHTTPHeaderField: "Origin") != "https://fixture.alreadyon.test" {
+            return send(["error": "Expected origin"], status: 403)
+        }
+        switch path {
+        case "/api/tv/server":
+            return send(["name": "Household", "service": "alreadyon", "protocol": 1, "pairingEnabled": true])
+        case "/api/auth/tv-login":
+            let login = body()
+            guard login["username"] as? String == "viewer", login["pin"] as? String == "123456",
+                  !session else { return send(["error": "Invalid credentials"], status: 401) }
+            headers["Set-Cookie"] = cookie + "; Path=/; Secure; HttpOnly"
+            return send(["authenticated": true, "setupRequired": false, "username": "viewer"])
+        case "/api/auth/status":
+            return send(["authenticated": session, "setupRequired": false, "username": "viewer"])
+        default: break
+        }
+        guard session else { return send(["error": "Sign in"], status: 401) }
+        switch path {
+        case "/api/auth/logout": send([String: String](), status: 204)
+        case "/api/profiles":
+            send([["id": 1, "name": "Family", "audienceTier": "adult", "hasPin": false],
+                  ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true]])
+        case "/api/profiles/2/verify-pin": send(["valid": body()["pin"] as? String == "1234"])
+        case "/api/guide":
+            let rows: [[String: Any]] = [101, 102].map { channel in
+                ["channelId": channel, "number": channel, "name": "Channel \(channel)",
+                 "programs": [["mediaFileId": channel, "kind": "program", "title": "Test show \(channel)",
+                               "startsAt": stamp(-30), "endsAt": stamp(1200)]]]
+            }
+            send(rows)
+        case "/api/playback/sessions":
+            if request.httpMethod == "DELETE" { send([String: String](), status: 204) }
+            else if Self.consumeCapacityFailure() {
+                send(["code": "stream_limit"], status: 429)
+            } else { send(["token": "fixture-token"]) }
+        case "/api/channels/101/tune", "/api/channels/102/tune", "/api/playback/status":
+            let tune = body()
+            guard tune["token"] as? String == "fixture-token" else {
+                return send(["error": "Invalid scope"], status: 401)
+            }
+            let channel = (tune["channelId"] as? Int) ?? (path.contains("/102/") ? 102 : 101)
+            send(["url": "https://fixture.alreadyon.test/media/\(channel)/source?token=fixture-token",
+                  "ready": true, "plan": ["mode": "direct"], "serverTime": stamp(0),
+                  "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
+                  "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0])
+        default: send(["error": "Unknown test endpoint"], status: 404)
+        }
+    }
+}
+#endif

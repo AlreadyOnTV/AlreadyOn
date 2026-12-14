@@ -3,11 +3,82 @@ package httpapi
 
 import (
 	"crypto/tls"
-	"github.com/alreadyonapp/alreadyon/server/internal/auth"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/alreadyonapp/alreadyon/server/internal/auth"
 )
+
+func TestTVPairingTrustedNetworks(t *testing.T) {
+	db := openTestDB(t)
+	handler := auth.RequireAuth(db, NewRouter(t.TempDir(), t.TempDir(), db))
+	owner := newAuthClientForHandler(t, db, handler)
+	if rec := owner.do("POST", "/api/auth/setup", `{"username":"owner","password":"synthetic-owner-pass"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("setup: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := owner.do("PUT", "/api/auth/tv-pin", `{"pin":"123456"}`); rec.Code != http.StatusOK {
+		t.Fatalf("set PIN: %d %s", rec.Code, rec.Body.String())
+	}
+	check := func(peer string, secure bool, forwardHeader string, want int) []*http.Cookie {
+		t.Helper()
+		var cookies []*http.Cookie
+		for _, endpoint := range []struct{ method, path, body string }{
+			{"GET", "/api/tv/server", ""},
+			{"POST", "/api/auth/tv-login", `{"username":"owner","pin":"123456"}`},
+		} {
+			r := httptest.NewRequest(endpoint.method, endpoint.path, strings.NewReader(endpoint.body))
+			r.RemoteAddr = peer
+			r.Header.Set("User-Agent", "AlreadyOn-Android/TV")
+			if secure {
+				r.TLS = &tls.ConnectionState{}
+			}
+			if forwardHeader != "" {
+				r.Header.Set(forwardHeader, "for=192.168.50.31")
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, r)
+			if rec.Code != want {
+				t.Fatalf("%s from %s (TLS %t, header %q): got %d, want %d: %s", endpoint.path, peer, secure, forwardHeader, rec.Code, want, rec.Body.String())
+			}
+			cookies = append(cookies, rec.Result().Cookies()...)
+		}
+		return cookies
+	}
+	for _, peer := range []string{"192.168.70.42:1234", "127.0.0.1:1234", "169.254.1.1:1234", "[fe80::10]:1234"} {
+		check(peer, true, "", http.StatusOK)
+	}
+	if rec := owner.do("PUT", "/api/settings/server", `{"tvPairingNetworkMode":"allowlist","tvPairingAllowedSubnets":["192.168.50.0/24","192.168.60.0/24","fd12::/64"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("save allowlist: %d %s", rec.Code, rec.Body.String())
+	}
+	check("192.168.50.42:1234", true, "", http.StatusOK)
+	durableCookies := check("192.168.60.42:1234", true, "", http.StatusOK)
+	check("[::ffff:192.168.60.42]:1234", true, "", http.StatusOK)
+	check("[fd12::42]:1234", true, "", http.StatusOK)
+	for _, peer := range []string{"192.168.70.42:1234", "127.0.0.1:1234", "169.254.1.1:1234", "[fe80::10]:1234", "[fd13::42]:1234", "8.8.8.8:1234"} {
+		check(peer, true, "", http.StatusForbidden)
+	}
+	check("192.168.50.42:1234", false, "", http.StatusForbidden)
+	check("192.168.50.42:1234", true, "Forwarded", http.StatusForbidden)
+	check("192.168.50.42:1234", true, "X-Forwarded-For", http.StatusForbidden)
+	if rec := owner.do("PUT", "/api/settings/server", `{"tvPairingAllowedSubnets":["192.168.50.0/24"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("remove subnet: %d %s", rec.Code, rec.Body.String())
+	}
+	check("192.168.60.42:1234", true, "", http.StatusForbidden)
+	if len(durableCookies) != 1 || !durableCookies[0].Secure || durableCookies[0].Expires.Year() != 9999 {
+		t.Fatalf("expected a durable secure session cookie, got %v", durableCookies)
+	}
+	r := httptest.NewRequest("GET", "/api/auth/status", nil)
+	r.RemoteAddr = "192.168.60.42:1234"
+	r.TLS = &tls.ConnectionState{}
+	r.AddCookie(durableCookies[0])
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"authenticated":true`) {
+		t.Fatalf("session should survive removing its original subnet: %d %s", rec.Code, rec.Body.String())
+	}
+}
 
 func TestTVPairingAccountIsolationAndLocalBoundary(t *testing.T) {
 	db := openTestDB(t)

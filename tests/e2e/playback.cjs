@@ -3580,6 +3580,7 @@ const noWorkers = async (unreleased = () => 0) => {
       JSON.stringify(names) ===
         JSON.stringify([
           "Server Name",
+          "TV Pairing Networks",
           "Video Transcoding",
           "Loudness Detection",
           "TMDb API Key",
@@ -4358,6 +4359,8 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("sessions-inactivity"))
       await sessionsAndInactivity();
     if (!only || only.includes("admin")) await adminTabs();
+    if (!only || only.includes("tv-pairing-networks"))
+      await require("./tv-pairing-networks.cjs")({ browser, login, url });
     if (!only || only.includes("admin-metrics-logs"))
       await require("./admin-metrics-logs.cjs")({
         browser,

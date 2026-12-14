@@ -1,0 +1,171 @@
+name: Apple Build and Publish
+run-name: Apple iOS and tvOS • ${{ inputs.stable_source && format('Stable {0}', inputs.stable_source) || github.ref_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      stable_source:
+        description: Automation only. Leave blank for a manual build.
+        type: string
+      stable_run:
+        description: Automation only. Stable publication run ID.
+        type: string
+      stable_attempt:
+        description: Automation only. Stable publication run attempt.
+        type: string
+
+permissions:
+  contents: read
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+# A shared queue prevents manual and Stable runs racing on a single Apple app.
+concurrency:
+  group: apple-internal-testflight
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  select:
+    name: Resolve exact Apple source
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+      origin: ${{ steps.source.outputs.origin }}
+      marketing: ${{ steps.source.outputs.marketing }}
+      release_day: ${{ steps.source.outputs.release_day }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and Stable publication provenance
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STABLE_SOURCE: ${{ inputs.stable_source }}
+          STABLE_RUN: ${{ inputs.stable_run }}
+          STABLE_ATTEMPT: ${{ inputs.stable_attempt }}
+          APPLE_DISTRIBUTION_ENABLED: ${{ vars.APPLE_DISTRIBUTION_ENABLED }}
+        run: python3 scripts/ci/apple_source.py
+
+  simulator:
+    name: ${{ matrix.platform }} simulator tests
+    needs: select
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: iOS
+            scheme: AlreadyOnPhone
+          - platform: tvOS
+            scheme: AlreadyOnTV
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.select.outputs.revision }}
+          persist-credentials: false
+      - name: Generate simulator project with synthetic playback fixture
+        run: bash scripts/ci/apple_project.sh apps/apple --simulator-fixture
+      - name: Run Release unit and UI tests
+        working-directory: apps/apple
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          PLATFORM: ${{ matrix.platform }}
+          SOURCE: ${{ needs.select.outputs.origin }}
+          REVISION: ${{ needs.select.outputs.revision }}
+          MARKETING: ${{ needs.select.outputs.marketing }}
+        run: |
+          destination=$(python3 ../../scripts/ci/apple_simulator.py "$PLATFORM")
+          echo "Testing $SCHEME at $REVISION on $destination"
+          xcodebuild -project AlreadyOn.xcodeproj -scheme "$SCHEME" -configuration Release \
+            -destination "$destination" -resultBundlePath "$RUNNER_TEMP/Viewer.xcresult" -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES MARKETING_VERSION="$MARKETING" \
+            ALREADYON_SOURCE="$SOURCE" ALREADYON_REVISION="$REVISION" test
+
+      - name: Record simulator results
+        if: always()
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          REVISION: ${{ needs.select.outputs.revision }}
+        run: |
+          result="$RUNNER_TEMP/Viewer.xcresult"
+          echo "### $SCHEME at $REVISION" >> "$GITHUB_STEP_SUMMARY"
+          if [[ ! -d "$result" ]]; then
+            echo "No test results were produced. Check project generation and build logs." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/summary.json"
+          jq -r '"Passed \(.passedTests), failed \(.failedTests), skipped \(.skippedTests)"' \
+            "$RUNNER_TEMP/summary.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
+
+  distribute:
+    name: Sign and deliver both apps to internal TestFlight
+    needs: [select, simulator]
+    if: vars.APPLE_DISTRIBUTION_ENABLED == 'true'
+    runs-on: macos-26
+    timeout-minutes: 100
+    environment: apple-testflight
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: policy
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.select.outputs.revision }}
+          path: source
+          persist-credentials: false
+      - name: Generate the release project
+        run: bash policy/scripts/ci/apple_project.sh source/apps/apple
+      - name: Archive both apps, upload internal-only, and verify the tester group
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_BUNDLE_ID: ${{ vars.APPLE_BUNDLE_ID || 'io.github.alreadyonapp.alreadyon' }}
+          APPLE_DISTRIBUTION_CERTIFICATE_BASE64: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_BASE64 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APPLE_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TVOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_TVOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_ASC_KEY_ID: ${{ secrets.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ secrets.APPLE_ASC_ISSUER_ID }}
+          APPLE_ASC_PRIVATE_KEY: ${{ secrets.APPLE_ASC_PRIVATE_KEY }}
+          SOURCE: ${{ needs.select.outputs.origin }}
+          REVISION: ${{ needs.select.outputs.revision }}
+          MARKETING: ${{ needs.select.outputs.marketing }}
+          RELEASE_DAY: ${{ needs.select.outputs.release_day }}
+        run: python3 policy/scripts/ci/apple_testflight.py source/apps/apple
+
+  summary:
+    name: Report Apple validation and delivery
+    if: always()
+    needs: [select, simulator, distribute]
+    runs-on: ubuntu-26.04
+    permissions: {}
+    steps:
+      - name: Summarize this independent run
+        env:
+          ORIGIN: ${{ needs.select.outputs.origin }}
+          REVISION: ${{ needs.select.outputs.revision }}
+          VALIDATION: ${{ needs.simulator.result }}
+          DELIVERY: ${{ needs.distribute.result }}
+          ENABLED: ${{ vars.APPLE_DISTRIBUTION_ENABLED }}
+        run: |
+          {
+            echo "### AlreadyOn Apple"
+            echo "Source $ORIGIN $REVISION"
+            echo
+            echo "- iPhone and Apple TV simulator validation — $VALIDATION"
+            echo "- Internal TestFlight delivery — $DELIVERY"
+            if [[ "$ENABLED" != true ]]; then
+              echo "Distribution is disabled during enrollment. No signing or upload was attempted."
+            elif [[ "$DELIVERY" == failure ]]; then
+              echo "Inspect both platform records in App Store Connect before retrying. An earlier upload may have succeeded."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

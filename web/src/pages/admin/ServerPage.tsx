@@ -46,7 +46,7 @@ const TRANSCODING_OPTIONS = [
   { value: 'nvidia-nvenc', label: 'NVIDIA' },
 ];
 
-type InfoKey = 'name' | 'encoding' | 'benchmark-results' | 'tmdb' | 'tls';
+type InfoKey = 'name' | 'tv-pairing-networks' | 'encoding' | 'benchmark-results' | 'tmdb' | 'tls';
 
 // A grid row: the wrapper is display: contents, so the three cells (and an
 // optional note beneath them) lay out on the shared grid.
@@ -66,6 +66,57 @@ const Button = ({ children, onClick, disabled, primary }: { children: ReactNode;
     {children}
   </button>
 );
+
+function TvPairingNetworkRows({ settings, subnet, setSubnet, onChange, onInfo }: {
+  subnet: string;
+  setSubnet: (value: string) => void;
+  settings: ServerSettings;
+  onChange: (patch: Partial<ServerSettings>) => void;
+  onInfo: () => void;
+}) {
+  const { tvPairingNetworkMode: mode, tvPairingAllowedSubnets: subnets } = settings;
+  const candidate = subnet.trim();
+  const canAdd = candidate !== '' && !subnets.includes(candidate);
+  const addSubnet = () => {
+    if (canAdd) {
+      onChange({ tvPairingAllowedSubnets: [...subnets, candidate] });
+      setSubnet('');
+    }
+  };
+  return (
+    <>
+      <Row name={<label htmlFor="tv-pairing-network-mode">TV Pairing Networks</label>}
+        control={<select id="tv-pairing-network-mode" value={mode} onChange={(e) => onChange({
+          tvPairingNetworkMode: e.target.value === 'allowlist' ? 'allowlist' : 'private',
+        })}>
+          <option value="private">Private networks (default)</option>
+          <option value="allowlist">Trusted subnets only</option>
+        </select>}
+        actions={<Button onClick={onInfo}>More Info</Button>}
+      />
+      {mode === 'allowlist' && (
+        <Row sub name={<label htmlFor="tv-pairing-subnet">Trusted Subnet</label>}
+          control={<input id="tv-pairing-subnet" type="text" value={subnet} autoCapitalize="none" spellCheck={false}
+            placeholder="192.168.50.0/24" onChange={(e) => setSubnet(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addSubnet();
+              }
+            }} />}
+          actions={<Button onClick={addSubnet} disabled={!canAdd}>Add Subnet</Button>}
+          note={subnets.length > 0 && <ul className="setting-note tv-pairing-subnet-list" aria-label="Trusted subnets">
+            {subnets.map((entry) => <li key={entry}>
+              <code>{entry}</code>
+              <button type="button" className="admin-btn admin-btn-secondary" aria-label={`Remove ${entry}`}
+                onClick={() => onChange({ tvPairingAllowedSubnets: subnets.filter((subnet) => subnet !== entry) })}>Remove</button>
+            </li>)}
+          </ul>}
+        />
+      )}
+    </>
+  );
+}
 
 // A saved key is never sent back from the server once it's set (see
 // api/client.ts's MetadataSettingsStatus) — Inspect Element on this
@@ -186,6 +237,7 @@ export default function ServerPage() {
   const [ddnsDirty, setDdnsDirty] = useState(false);
   const [saved, setSaved] = useState<ServerSettings | null>(null);
   const [draft, setDraft] = useState<ServerSettings | null>(null);
+  const [subnet, setSubnet] = useState('');
   const [serverLoadError, setServerLoadError] = useState<string | null>(null);
   const [info, setInfo] = useState<InfoKey | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkStatus | null>(null);
@@ -229,13 +281,24 @@ export default function ServerPage() {
       .finally(() => setMetadataLoading(false));
   }, []);
 
-  const hasChanges = tlsDirty || ddnsDirty || saved !== null && draft !== null && (Object.keys(saved) as (keyof ServerSettings)[]).some((k) => saved[k] !== draft[k]);
+  // Save reloads the page. Never discard an unfinished subnet or silently trust it.
+  const pendingSubnet = draft?.tvPairingNetworkMode === 'allowlist' && subnet.trim() !== '';
+  const hasChanges = pendingSubnet || tlsDirty || ddnsDirty || saved !== null && draft !== null && (Object.keys(saved) as (keyof ServerSettings)[]).some((k) => saved[k] !== draft[k]);
 
   const handleSave = async () => {
+    if (pendingSubnet) {
+      throw new Error('Choose Add Subnet or clear the Trusted Subnet field before saving.');
+    }
+    if (draft?.tvPairingNetworkMode === 'allowlist' && draft.tvPairingAllowedSubnets.length === 0) {
+      throw new Error('Add at least one trusted subnet to restrict TV pairing');
+    }
     await ddnsRef.current?.save();
     await tlsRef.current?.save();
     if (draft) await updateServerSettings({ serverName: draft.serverName, transcoding: draft.transcoding, hardwareDecoding: draft.hardwareDecoding,
-      tlsMode: draft.tlsMode, acmeProvider: draft.acmeProvider, acmeDomain: draft.acmeDomain });
+      tlsMode: draft.tlsMode, acmeProvider: draft.acmeProvider, acmeDomain: draft.acmeDomain,
+      tvPairingNetworkMode: draft.tvPairingNetworkMode !== saved?.tvPairingNetworkMode ? draft.tvPairingNetworkMode : undefined,
+      tvPairingAllowedSubnets: draft.tvPairingAllowedSubnets !== saved?.tvPairingAllowedSubnets ? draft.tvPairingAllowedSubnets : undefined,
+    });
   };
 
   const selectVendor = async (transcoding: string) => {
@@ -316,6 +379,7 @@ export default function ServerPage() {
       <div className="admin-card">
         <div className="settings-grid">
           <Row name="Server Name" control={<input aria-label="Server Name" type="text" value={draft.serverName} maxLength={64} required onChange={(e) => setDraft({ ...draft, serverName: e.target.value })} />} actions={<Button onClick={() => setInfo('name')}>More Info</Button>} />
+          <TvPairingNetworkRows settings={draft} subnet={subnet} setSubnet={setSubnet} onChange={change} onInfo={() => setInfo('tv-pairing-networks')} />
           <Row name="Video Transcoding"
             control={<select aria-label="Video Transcoding" value={draft.transcoding} disabled={requesting || testRunning}
               onChange={e => void selectVendor(e.target.value)}>
@@ -392,6 +456,10 @@ export default function ServerPage() {
 
       <InfoModal open={info === 'name'} title="Server Name" onClose={() => setInfo(null)}>
         <p>Choose a recognizable name for this AlreadyOn server. Phones, tablets and TVs show this name when searching your home network, so you can tell servers apart before signing in. Save a new name to update what clients see during discovery.</p>
+      </InfoModal>
+      <InfoModal open={info === 'tv-pairing-networks'} title="TV Pairing Networks" onClose={() => setInfo(null)}>
+        <p>Server discovery and PIN sign-in require a direct HTTPS connection. Private networks mode accepts private, loopback and link-local connections.</p>
+        <p>Choose Trusted subnets only to limit discovery and PIN sign-in to specific private IPv4 or IPv6 unique-local CIDRs. Add each network and save your changes. Devices already signed in keep their sessions.</p>
       </InfoModal>
       <InfoModal open={info === 'encoding'} title="Video Transcoding" onClose={() => setInfo(null)}>
         <p>CPU Only is the default. Intel, AMD and NVIDIA let AlreadyOn test compatible GPU decoding, scaling, HDR tone mapping and encoding, retaining CPU fallbacks for unsupported sources.</p>

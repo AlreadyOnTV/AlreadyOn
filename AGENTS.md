@@ -28,3 +28,19 @@ Use the repository PR template and assign every PR to @mlynch1985 by default. PR
 ## Release descriptions
 
 Follow [release naming](docs/RELEASE_NAMING.md) and [release notes](docs/RELEASE_NOTES.md). Titles are `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Preserve downloads, known issues and signed provenance. Author each release change in its PR's `## Release Notes` section. The workflow publishes these bullets under one `## Changes` heading. Never write repository fragments.
+
+## Apple Phase 1 — household TestFlight
+
+Android remains the primary iteration platform. Read the [work packages](docs/APPLE_ROADMAP.md), [client contracts](docs/APPLE_CLIENTS.md) and [Apple release procedure](docs/APPLE_RELEASES.md) before Apple work. Default to GPT-6.2 SOL at medium reasoning for the coordinator and two or three sub-agents. Give agents independent implementation, synthetic test and review assignments with exclusive file ownership. The coordinator controls shared interfaces, integration, Git operations and the final evidence review. Use one checkout on dev.
+
+Start with one bounded package. Aim below one five-hour credit allowance, reserve the last quarter for review and handoff, and split large tasks before exhausting the budget. Record the package, changes, checks actually run, limitations, dependencies and next action in the private development tracker. Never claim a simulator or device result based on source inspection.
+
+1. A01–A04 maintain governance, compatibility and dispatch rules.
+2. B01–B04 cover [owner-controlled pairing networks](docs/TV_PAIRING_NETWORKS.md). Preserve default access on upgrade. Restrict both discovery and new PIN login when the owner selects private CIDRs. Preserve direct HTTPS and separate profile restrictions.
+3. C01–C07 establish the project, fixtures, trust, account and profile handling. D01–D08 cover scheduling, scoped playback and recovery.
+4. E01–E06 and F01–F06 deliver iPhone and Apple TV interfaces and journeys. Share the Swift package. Respect touch and remote focus differences.
+5. G01–G09 cover [account onboarding](docs/APPLE_TESTFLIGHT.md), signing, delivery and [acceptance](docs/APPLE_TESTING.md). H01–H05 cover household feedback and feature parity.
+
+Build, sign, test and upload Apple apps only in GitHub Actions. No Apple compiler, simulator or publishing jobs on pushes, PRs, Nightlies or schedules. CI policy checks may inspect workflow text. Before enrollment, authorized manual runs validate without distribution. Once activated, a successful main Stable automatically dispatches an independent Apple run for its selected Nightly SHA. Manual Apple runs use the exact dev or main dispatch commit. Never start other releases from Apple or gate existing releases on it.
+
+Both platforms must validate before signing. Deliver only internal-only builds to AlreadyOn Internal Testers, clearly labeled dev, main or stable. Never commit credentials, invite testers automatically or enable release settings without approval. The demo server, external TestFlight and App Store publication require separate future authorization.

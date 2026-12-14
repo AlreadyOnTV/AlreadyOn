@@ -1,0 +1,391 @@
+import AlreadyOnCore
+import AVFoundation
+import Foundation
+import SwiftUI
+
+// One viewer session owns both the guide preview and the fullscreen player.
+@MainActor
+final class ViewerModel: ObservableObject {
+    enum Stage { case starting, server, trust, signIn, profiles, guide }
+
+    @Published private(set) var stage = Stage.starting
+    @Published private(set) var isBusy = false
+    @Published private(set) var serverName = ""
+    @Published private(set) var offeredTrust: ServerTrust?
+    @Published private(set) var isReplacingTrust = false
+    @Published private(set) var profiles = [Profile]()
+    @Published private(set) var lockedProfile: Profile?
+    @Published private(set) var profile: Profile?
+    @Published private(set) var channels = [GuideChannel]()
+    @Published private(set) var selectedChannelID: Int64?
+    @Published private(set) var error: String?
+    @Published private(set) var isPaused = false
+    @Published private(set) var isMuted = false
+    @Published var addressInput = ""
+    @Published var showPlayer = false
+
+    let playback = PlaybackController()
+    let synthetic: Bool
+    private let defaults: UserDefaults
+    private var client: ServerClient?
+    private var candidate: ServerClient?
+    private var started = false
+    private var isBackgrounded = false
+
+    init(synthetic: Bool = false, defaults: UserDefaults = .standard) {
+        self.synthetic = synthetic
+        self.defaults = defaults
+        if synthetic { addressInput = "fixture.alreadyon.test" }
+        else { addressInput = defaults.string(forKey: Key.recentServer) ?? "" }
+    }
+
+    var selectedChannel: GuideChannel? { channels.first { $0.id == selectedChannelID } }
+
+    func start() async {
+        guard !started else { return }
+        started = true
+        if synthetic || addressInput.isEmpty {
+            stage = .server
+        } else {
+            await connect()
+        }
+    }
+
+    func connect() async {
+        await perform {
+            let address = try ServerAddress(addressInput)
+            let saved = savedServer(for: address)
+            let api = try ServerClient(address: address, trust: saved?.trust())
+            do {
+                if try await restore(api, saved: saved) { return }
+                let info = try await api.pairingServer()
+                try prepareSignIn(api, name: info.name, enabled: info.pairingEnabled, saved: saved)
+            } catch where ServerConnectionError.isCertificateFailure(error) {
+                let trust = try await ServerClient.offerTrust(at: address)
+                guard saved?.fingerprint != trust.fingerprint else { throw ServerConnectionError.invalidCertificate }
+                let pinned = ServerClient(address: address, trust: trust)
+                let info = try await pinned.pairingServer()
+                guard info.pairingEnabled else { throw ServerConnectionError.pairingUnavailable }
+                candidate = pinned
+                serverName = info.name
+                offeredTrust = trust
+                isReplacingTrust = saved?.fingerprint != nil
+                stage = .trust
+            }
+        }
+        if stage == .starting { stage = .server }
+    }
+
+    func acceptTrust() async {
+        await perform {
+            guard let candidate, let offeredTrust else { return }
+            try await candidate.clearSession()
+            let saved = RememberedServer(name: serverName, certificate: offeredTrust.certificatePEM, fingerprint: offeredTrust.fingerprint)
+            try prepareSignIn(candidate, name: serverName, enabled: true, saved: saved)
+            self.candidate = nil
+            self.offeredTrust = nil
+        }
+    }
+
+    func signIn(username: String, pin: String) async {
+        await perform {
+            guard let client else { return }
+            let status = try await client.signIn(username: username.trimmingCharacters(in: .whitespacesAndNewlines), pin: pin)
+            try await openProfiles(client, status: status)
+        }
+    }
+
+    func chooseProfile(_ selected: Profile, pin: String? = nil) async {
+        error = nil
+        if selected.hasPin && pin == nil {
+            lockedProfile = selected
+            return
+        }
+        await perform {
+            guard let client else { return }
+            let available = try await client.profiles()
+            profiles = available
+            guard let current = available.first(where: { $0.id == selected.id }) else {
+                throw ViewerError.profileUnavailable
+            }
+            if current.hasPin {
+                guard let pin else {
+                    lockedProfile = current
+                    return
+                }
+                guard try await client.unlock(current, pin: pin) else { throw ViewerError.invalidPIN }
+            }
+            try await showGuide(client, profile: current)
+        }
+    }
+
+    func cancelProfilePIN() {
+        lockedProfile = nil
+        error = nil
+    }
+
+    func watch(_ channel: GuideChannel, fullscreen: Bool = true) {
+        guard let profile, let client else { return }
+        if selectedChannelID != channel.id || (playback.state == .idle && !isPaused) {
+            selectedChannelID = channel.id
+            isPaused = false
+            playback.tune(channel: channel, profile: profile, client: client)
+            if isBackgrounded { playback.suspend() }
+        }
+        if fullscreen { showPlayer = true }
+        applyMute()
+    }
+
+    func playerDidClose() { applyMute() }
+
+    func togglePause() {
+        guard selectedChannelID != nil, isPaused || playback.state == .playing else { return }
+        isPaused.toggle()
+        if isPaused { playback.suspend() }
+        else { playback.retry() }
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        applyMute()
+    }
+
+    private func applyMute() {
+        #if os(iOS)
+        playback.player.isMuted = isMuted || !showPlayer
+        #else
+        playback.player.isMuted = isMuted
+        #endif
+    }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .background:
+            isBackgrounded = true
+            if selectedChannelID != nil { playback.suspend() }
+        case .active:
+            guard isBackgrounded else { return }
+            isBackgrounded = false
+            guard stage == .guide, selectedChannelID != nil else { return }
+            if !isPaused { playback.retry() }
+            Task { await refreshGuide() }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    func stepChannel(_ offset: Int) {
+        let playable = channels.filter { $0.currentAiring(at: Date()) != nil }
+        guard !playable.isEmpty else { return }
+        guard let index = playable.firstIndex(where: { $0.id == selectedChannelID }) else {
+            if let first = playable.first { watch(first) }
+            return
+        }
+        watch(playable[(index + offset + playable.count) % playable.count])
+    }
+
+    func refreshGuide() async {
+        guard let client, let profile, stage == .guide, !isBackgrounded else { return }
+        do {
+            let latest = try await client.guide(for: profile)
+            guard !Task.isCancelled, stage == .guide, self.profile?.id == profile.id else { return }
+            channels = latest
+            if let selectedChannelID, !latest.contains(where: { $0.id == selectedChannelID }) {
+                playback.stop()
+                self.selectedChannelID = nil
+                showPlayer = false
+            }
+        } catch let error as ServerError where error.isSessionExpired {
+            guard !Task.isCancelled, self.client === client else { return }
+            sessionExpired()
+        } catch {
+            // Keep the displayed schedule during transient refresh failures.
+        }
+    }
+
+    func changeProfile() async {
+        showPlayer = false
+        playback.stop()
+        profile = nil
+        lockedProfile = nil
+        selectedChannelID = nil
+        error = nil
+        stage = .profiles
+        await reloadProfiles()
+    }
+
+    func reloadProfiles() async {
+        await perform {
+            if let client { profiles = try await client.profiles() }
+        }
+    }
+
+    func returnToServer() {
+        playback.stop()
+        showPlayer = false
+        profile = nil
+        lockedProfile = nil
+        candidate = nil
+        offeredTrust = nil
+        error = nil
+        stage = .server
+    }
+
+    func signOut() async {
+        playback.stop()
+        showPlayer = false
+        profile = nil
+        lockedProfile = nil
+        selectedChannelID = nil
+        if let client {
+            await perform { try await client.signOut() }
+            stage = .signIn
+        } else {
+            returnToServer()
+        }
+    }
+
+    private func restore(_ api: ServerClient, saved: RememberedServer?) async throws -> Bool {
+        guard !synthetic, try await api.hasSession() else { return false }
+        let status = try await api.authStatus()
+        guard status.authenticated else {
+            try await api.clearSession()
+            return false
+        }
+        serverName = saved?.name ?? api.address.host
+        try await openProfiles(api, status: status)
+        if let profile = profiles.first(where: { $0.id == saved?.lastProfile && !$0.hasPin }) {
+            try await showGuide(api, profile: profile)
+        }
+        return true
+    }
+
+    private func prepareSignIn(_ api: ServerClient, name: String, enabled: Bool, saved: RememberedServer?) throws {
+        guard enabled else { throw ServerConnectionError.pairingUnavailable }
+        client = api
+        serverName = name
+        var remembered = saved ?? RememberedServer(name: name)
+        remembered.name = name
+        remember(remembered, for: api.address)
+        stage = .signIn
+    }
+
+    private func openProfiles(_ api: ServerClient, status: AuthStatus) async throws {
+        guard status.authenticated else { throw ServerConnectionError.sessionUnavailable }
+        if status.mustChangePassword == true {
+            try await api.signOut()
+            throw ViewerError.passwordChangeRequired
+        }
+        client = api
+        do {
+            profiles = try await api.profiles()
+        } catch {
+            profiles = []
+            stage = .profiles
+            throw error
+        }
+        stage = .profiles
+    }
+
+    private func showGuide(_ api: ServerClient, profile: Profile) async throws {
+        let guide = try await api.guide(for: profile)
+        self.profile = profile
+        self.isPaused = false
+        self.channels = guide
+        self.lockedProfile = nil
+        self.stage = .guide
+        var saved = savedServer(for: api.address) ?? RememberedServer(name: serverName)
+        saved.lastProfile = profile.id
+        remember(saved, for: api.address)
+        let now = Date()
+        let onAir = guide.filter { $0.currentAiring(at: now) != nil }
+        if let startingChannel = onAir.first(where: { $0.id == profile.lastWatchedChannelId }) ?? onAir.first {
+            watch(startingChannel, fullscreen: false)
+        }
+    }
+
+    private func perform(_ action: () async throws -> Void) async {
+        guard !isBusy else { return }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        do {
+            try await action()
+        } catch let failure as ServerError where failure.isSessionExpired {
+            sessionExpired()
+        } catch {
+            if !Task.isCancelled { self.error = Self.message(for: error) }
+        }
+    }
+
+    private func sessionExpired() {
+        playback.stop()
+        showPlayer = false
+        profile = nil
+        lockedProfile = nil
+        profiles = []
+        stage = .signIn
+        error = "Your session expired. Sign in again."
+    }
+
+    private static func message(for error: Error) -> String {
+        if ServerConnectionError.isCertificateFailure(error) { return ServerConnectionError.invalidCertificate.localizedDescription }
+        if let error = error as? URLError {
+            switch error.code {
+            case .timedOut: return "The server took too long to respond."
+            case .cannotFindHost, .dnsLookupFailed: return "The server’s hostname could not be found."
+            default: return "Unable to reach the server. Check the address and your connection."
+            }
+        }
+        return error.localizedDescription
+    }
+
+    private func savedServer(for address: ServerAddress) -> RememberedServer? {
+        guard !synthetic,
+              let data = defaults.data(forKey: Key.servers),
+              let records = try? JSONDecoder().decode([String: RememberedServer].self, from: data) else { return nil }
+        return records[address.origin.absoluteString]
+    }
+
+    private func remember(_ server: RememberedServer, for address: ServerAddress) {
+        guard !synthetic else { return }
+        var records = defaults.data(forKey: Key.servers).flatMap {
+            try? JSONDecoder().decode([String: RememberedServer].self, from: $0)
+        } ?? [:]
+        records[address.origin.absoluteString] = server
+        defaults.set(try? JSONEncoder().encode(records), forKey: Key.servers)
+        defaults.set(address.origin.absoluteString, forKey: Key.recentServer)
+        addressInput = address.origin.absoluteString
+    }
+
+    private enum Key {
+        static let servers = "trustedServers"
+        static let recentServer = "recentServer"
+    }
+}
+
+private struct RememberedServer: Codable {
+    var name: String
+    var certificate: String?
+    var fingerprint: String?
+    var lastProfile: Int64?
+
+    func trust() throws -> ServerTrust? {
+        if let certificate, let fingerprint { return try ServerTrust(certificatePEM: certificate, fingerprint: fingerprint) }
+        return nil
+    }
+}
+
+private enum ViewerError: LocalizedError {
+    case profileUnavailable, invalidPIN, passwordChangeRequired
+
+    var errorDescription: String? {
+        switch self {
+        case .profileUnavailable: "This profile is no longer available."
+        case .invalidPIN: "Profile PIN was not accepted."
+        case .passwordChangeRequired: "Change your password in the server’s web interface before signing in."
+        }
+    }
+}

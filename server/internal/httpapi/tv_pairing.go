@@ -3,32 +3,47 @@ package httpapi
 import (
 	"database/sql"
 	"errors"
-	"github.com/alreadyonapp/alreadyon/server/internal/auth"
-	"github.com/alreadyonapp/alreadyon/server/internal/serversettings"
-	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
+
+	"github.com/alreadyonapp/alreadyon/server/internal/auth"
+	"github.com/alreadyonapp/alreadyon/server/internal/serversettings"
 )
 
 // Direct private socket peers only: proxy headers never grant LAN pairing.
-func tvLAN(w http.ResponseWriter, r *http.Request) bool {
-	ip := net.ParseIP(auth.ClientAddress(r))
-	if r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" || r.TLS == nil || ip == nil || !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()) {
+func tvLANPeer(w http.ResponseWriter, r *http.Request) netip.Addr {
+	peer, _ := netip.ParseAddr(auth.ClientAddress(r))
+	if len(r.Header.Values("Forwarded")) != 0 || len(r.Header.Values("X-Forwarded-For")) != 0 || r.TLS == nil || peer.Zone() != "" ||
+		!(peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast()) {
 		writeJSONError(w, http.StatusForbidden, "TV pairing requires HTTPS on the local network")
-		return false
+		return netip.Addr{}
 	}
-	return true
+	return peer.Unmap()
+}
+
+func tvPairingSettings(w http.ResponseWriter, r *http.Request, db *sql.DB) (serversettings.Settings, bool) {
+	peer := tvLANPeer(w, r)
+	if !peer.IsValid() {
+		return serversettings.Settings{}, false
+	}
+	settings, err := serversettings.Get(r.Context(), db)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "could not read TV pairing settings")
+		return serversettings.Settings{}, false
+	}
+	if !settings.AllowsTVPairingPeer(peer) {
+		writeJSONError(w, http.StatusForbidden, "TV pairing is unavailable on this network")
+		return serversettings.Settings{}, false
+	}
+	return settings, true
 }
 
 func handleTVServer(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !tvLAN(w, r) {
-			return
-		}
-		settings, err := serversettings.Get(r.Context(), db)
-		if err != nil {
-			writeJSONError(w, 500, "could not read server name")
+		settings, ok := tvPairingSettings(w, r, db)
+		if !ok {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"name": settings.ServerName, "service": "alreadyon", "pairingEnabled": auth.TVPairingEnabled(r.Context(), db), "protocol": 1})
@@ -79,7 +94,7 @@ func handleTVPIN(db *sql.DB) http.HandlerFunc {
 
 func handleTVLogin(db *sql.DB, limiter *auth.Limiter, cookieName string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !tvLAN(w, r) {
+		if _, ok := tvPairingSettings(w, r, db); !ok {
 			return
 		}
 		client := "tv:" + auth.ClientAddress(r)

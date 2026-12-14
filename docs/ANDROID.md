@@ -8,6 +8,8 @@ Use [the app guide](../apps/android/README.md) to build. Keep `io.github.already
 
 ## Boundaries
 
+Server owners can [limit new TV PIN sign-ins to selected private subnets](TV_PAIRING_NETWORKS.md).
+
 Management calls use authenticated sessions; media delivery uses scoped credentials. Profile and account permissions remain server-enforced. Persist only necessary session state and review storage, backup and logout behavior before release.
 
 Native onboarding accepts the instance certificate on first connection without a fingerprint confirmation screen and validates subsequent HTTPS requests against that instance certificate. PIN sign-in requires a direct LAN connection. Phone/tablet and TV use the installed numeric keyboard for the visible **TV Pairing Pin**, without an eye control or permanent PIN instruction. Entry remains limited to 12 ASCII digits. Username Next moves to the PIN; Done dismisses the keyboard and focuses Connect when valid. **Connect**, **Go Back** and **Help** share one row. Go Back retains the address draft; Help explains WebUI Settings and the separate profile PIN. Phone **Check Server / Rescan** actions also share a row, with matching extra spacing above both sign-on button rows.

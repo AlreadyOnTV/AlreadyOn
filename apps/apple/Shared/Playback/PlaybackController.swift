@@ -1,0 +1,249 @@
+import AVFoundation
+import Combine
+import Foundation
+
+public enum PlaybackState: Equatable {
+    case idle, tuning, playing, recovering, failed(String)
+}
+
+// Keep media authentication independent from the management session. AVFoundation
+// holds its resource loader delegate weakly, so retain it for the entire airing.
+private final class MediaTrust: NSObject, AVAssetResourceLoaderDelegate {
+    let client: ServerClient
+    init(_ client: ServerClient) { self.client = client }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForResponseTo challenge: URLAuthenticationChallenge) -> Bool {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = space.serverTrust, space.port == (client.origin.port ?? 443),
+              client.accepts(trust, host: space.host) else {
+            challenge.sender?.cancel(challenge)
+            return true
+        }
+        challenge.sender?.use(URLCredential(trust: trust), for: challenge)
+        return true
+    }
+}
+
+@MainActor
+public final class PlaybackController: ObservableObject {
+    private struct Selection {
+        let channel: GuideChannel
+        let profile: Profile
+        let client: ServerClient
+    }
+    private struct Grant: Decodable { let token: String }
+    private struct Lease: Encodable { let channelId: Int64; let token: String }
+    private var selection: Selection?
+    private var task: Task<Void, Never>?
+    private var audio: (index: Int, file: Int64)?
+    private var file: Int64?
+    private var captionTask: Task<Void, Never>?
+    private var captionSource: CaptionSource?
+    private var cues: SubtitleCues?
+    @Published public private(set) var subtitleTracks: [PlaybackSubtitle] = []
+    @Published public private(set) var caption = ""
+    public let player = AVPlayer()
+    @Published public private(set) var state: PlaybackState = .idle
+    @Published public private(set) var audioTracks: [PlaybackAudio] = []
+    @Published public var maxHeight = 0 {
+        didSet { if maxHeight != oldValue { retry() } }
+    }
+
+    public init() {}
+
+    public func selectSubtitle(index: Int?) {
+        captionTask?.cancel()
+        cues = nil
+        caption = ""
+        guard let index, let source = captionSource else { return }
+        captionTask = Task { [weak self] in
+            let result = try? await source.load(index)
+            if !Task.isCancelled { self?.cues = result }
+        }
+    }
+
+    private func clearCaptions() {
+        selectSubtitle(index: nil)
+        captionSource = nil
+        subtitleTracks = []
+    }
+
+    public func selectAudio(index: Int?) {
+        audio = index.flatMap { index in file.map { (index, $0) } }
+        retry()
+    }
+
+    public func tune(channel: GuideChannel, profile: Profile, client: ServerClient) {
+        audio = nil
+        file = nil
+        audioTracks = []
+        selection = Selection(channel: channel, profile: profile, client: client)
+        retry()
+    }
+
+    public func stop() {
+        selection = nil
+        suspend()
+    }
+
+    // Release the lease on pause or background. Retry retunes at the live
+    // position instead of continuing an expired or unscheduled item.
+    public func suspend() {
+        clearCaptions()
+        task?.cancel()
+        player.replaceCurrentItem(with: nil)
+        state = .idle
+        audioTracks = []
+    }
+
+    public func retry() {
+        guard let selection else { return }
+        let previous = task
+        clearCaptions()
+        previous?.cancel()
+        player.replaceCurrentItem(with: nil)
+        state = .tuning
+        // A new tune must wait for the old lease to be released on accounts
+        // with a one-stream limit, including rapid changes from the TV remote.
+        task = Task {
+            await previous?.value
+            var failures = 0
+            var forceEncode = false
+            while !Task.isCancelled {
+                do {
+                    try await playEntry(selection, forceEncode: forceEncode)
+                    failures = 0
+                    forceEncode = false
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    player.replaceCurrentItem(with: nil)
+                    let response = error as? ServerError
+                    let transient = error is URLError || error is PlaybackProblem ||
+                        [409, 410, 503].contains(response?.status ?? 0) ||
+                        (response?.status == 401 && response?.isSessionExpired == false)
+                    guard transient, failures < 5 else {
+                        state = .failed(response?.localizedDescription ?? PlaybackProblem.player.localizedDescription)
+                        return
+                    }
+                    if case PlaybackProblem.player = error { forceEncode = true }
+                    failures += 1
+                    state = .recovering
+                    try? await Task.sleep(for: .seconds(max(1, response?.retryAfter ?? 5)))
+                }
+            }
+        }
+    }
+
+    private func playEntry(_ s: Selection, forceEncode: Bool) async throws {
+        let id = s.channel.id, client = s.client
+        state = .tuning
+        // Cancellation must not discard an issued authorization before cleanup.
+        let grant = try await Task {
+            try await client.request(Grant.self, path: "/api/playback/sessions",
+                                     method: "POST", body: ["channelId": id])
+        }.value
+        let lease = Lease(channelId: id, token: grant.token)
+        let result: Result<Void, Error>
+        do {
+            try Task.checkCancellation()
+            let body = TuneRequest(token: grant.token, profileId: s.profile.id,
+                                   audioLanguage: s.profile.audioLanguage ?? "en", maxHeight: maxHeight,
+                                   audioTrackIndex: audio?.index, audioMediaFileId: audio?.file,
+                                   forceEncode: forceEncode)
+            var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
+                                                  method: "POST", body: body)
+            let deadline = ContinuousClock.now + .seconds(60)
+            while !stream.ready {
+                guard ContinuousClock.now < deadline else { throw PlaybackProblem.timeout }
+                try await Task.sleep(for: .milliseconds(500))
+                stream = try await status(client, lease)
+            }
+            try Task.checkCancellation()
+            try await present(stream, client, lease)
+            result = .success(())
+        } catch { result = .failure(error) }
+        if !Task.isCancelled {
+            clearCaptions()
+            player.replaceCurrentItem(with: nil)
+        }
+        await Task {
+            _ = try? await client.requestData(path: "/api/playback/sessions", method: "DELETE", body: lease)
+        }.value
+        try result.get()
+    }
+
+    private func status(_ client: ServerClient, _ lease: Lease) async throws -> TunedStream {
+        try await client.request(TunedStream.self, path: "/api/playback/status", method: "POST", body: lease)
+    }
+
+    private func present(_ stream: TunedStream, _ client: ServerClient, _ lease: Lease) async throws {
+        let timing = try stream.timeline()
+        guard timing.remaining > 0 else { throw PlaybackProblem.timeout }
+        let start = ContinuousClock.now
+        var end = start + .seconds(timing.remaining)
+        var url = try stream.mediaURL(origin: client.origin, channel: lease.channelId, token: lease.token)
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold"), url.host == "fixture.alreadyon.test",
+           let local = Bundle.main.url(forResource: "household", withExtension: "mp4") { url = local }
+        #endif
+        let trust = MediaTrust(client)
+        defer { withExtendedLifetime(trust) {} }
+        let asset = AVURLAsset(url: url)
+        asset.resourceLoader.setDelegate(trust, queue: .main)
+        let item = AVPlayerItem(asset: asset)
+        player.replaceCurrentItem(with: item)
+        while item.status == .unknown {
+            guard ContinuousClock.now < start + .seconds(30) else { throw PlaybackProblem.timeout }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
+        guard item.status == .readyToPlay else { throw PlaybackProblem.player }
+        let elapsed = start.duration(to: .now).components
+        let adjustment = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        if let date = timing.date {
+            guard item.seek(to: date.addingTimeInterval(adjustment), completionHandler: nil) else { throw PlaybackProblem.player }
+        } else {
+            let target = CMTime(seconds: timing.offset + adjustment, preferredTimescale: 600)
+            guard await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                else { throw PlaybackProblem.player }
+        }
+        try Task.checkCancellation()
+        file = stream.mediaFileId
+        audioTracks = stream.audioTracks ?? []
+        subtitleTracks = stream.subtitles ?? []
+        captionSource = CaptionSource(client: client, channel: lease.channelId, token: lease.token)
+        if let profile = selection?.profile { selectSubtitle(index: stream.preferredSubtitle(for: profile)) }
+        player.play()
+        while player.timeControlStatus != .playing {
+            guard item.status != .failed, ContinuousClock.now < start + .seconds(45) else {
+                throw PlaybackProblem.player
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
+        state = .playing
+        var nextRenewal = start + .seconds(10)
+        while ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(250))
+            guard item.status != .failed else { throw PlaybackProblem.player }
+            if let cues {
+                var seconds = item.currentTime().seconds
+                if stream.plan.mode != "direct" {
+                    if let date = item.currentDate(), let origin = timing.date {
+                        seconds = date.timeIntervalSince(origin) + timing.offset
+                    }
+                    seconds += stream.streamOffsetSeconds
+                }
+                let text = cues.text(at: seconds)
+                if caption != text { caption = text }
+            }
+            if ContinuousClock.now >= nextRenewal {
+                let renewed = try await status(client, lease)
+                end = ContinuousClock.now + .seconds(try renewed.timeline().remaining)
+                nextRenewal = ContinuousClock.now + .seconds(10)
+            }
+        }
+    }
+}

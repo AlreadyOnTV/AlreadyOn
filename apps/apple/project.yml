@@ -1,0 +1,115 @@
+# Generate on the macOS runner from the exact checkout selected for release.
+name: AlreadyOn
+options:
+  deploymentTarget:
+    iOS: "17.0"
+    tvOS: "17.0"
+packages:
+  AlreadyOnCore:
+    path: Shared
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0"
+    ALREADYON_SOURCE: development
+    ALREADYON_REVISION: unknown
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targetTemplates:
+  Viewer:
+    type: application
+    sources:
+      - App
+      - path: Resources/household.mp4
+        optional: true
+      - Resources/PrivacyInfo.xcprivacy
+    dependencies:
+      - package: AlreadyOnCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.alreadyonapp.alreadyon
+        INFOPLIST_FILE: Generated/${target_name}.plist
+    info:
+      path: Generated/${target_name}.plist
+      properties:
+        CFBundleDisplayName: AlreadyOn
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AlreadyOnSource: $(ALREADYON_SOURCE)
+        AlreadyOnRevision: $(ALREADYON_REVISION)
+        NSLocalNetworkUsageDescription: Connect to your household AlreadyOn server to sign in and watch your channels.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UILaunchScreen: {}
+  Unit:
+    type: bundle.unit-test
+    sources: [Tests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.alreadyonapp.${target_name}
+    dependencies:
+      - package: AlreadyOnCore
+  Journey:
+    type: bundle.ui-testing
+    sources: [UITests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.alreadyonapp.${target_name}
+      TEST_TARGET_NAME: ${viewer}
+    dependencies:
+      - target: ${viewer}
+targets:
+  AlreadyOnPhone:
+    templates: [Viewer]
+    platform: iOS
+    sources: [Resources/Phone.xcassets]
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      properties:
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+  AlreadyOnTV:
+    templates: [Viewer]
+    platform: tvOS
+    sources: [Resources/TV.xcassets]
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_APPICON_NAME: Brand
+  PhoneTests:
+    templates: [Unit]
+    platform: iOS
+  TVTests:
+    templates: [Unit]
+    platform: tvOS
+  PhoneJourney:
+    templates: [Journey]
+    templateAttributes: {viewer: AlreadyOnPhone}
+    platform: iOS
+  TVJourney:
+    templates: [Journey]
+    templateAttributes: {viewer: AlreadyOnTV}
+    platform: tvOS
+schemes:
+  AlreadyOnPhone:
+    build:
+      targets:
+        AlreadyOnPhone: all
+    test:
+      config: Release
+      targets: [PhoneTests, PhoneJourney]
+    archive:
+      config: Release
+  AlreadyOnTV:
+    build:
+      targets:
+        AlreadyOnTV: all
+    test:
+      config: Release
+      targets: [TVTests, TVJourney]
+    archive:
+      config: Release

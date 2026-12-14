@@ -203,7 +203,7 @@ paths:
       tags: [auth]
       security: []
       summary: Read local server name and TV pairing availability
-      description: Requires HTTPS and a direct private, loopback or link-local socket peer. Never lists accounts.
+      description: Requires HTTPS and a direct peer eligible under the server's TV pairing network settings. Never lists accounts.
       responses:
         "200":
           description: Server name, pairingEnabled flag and protocol version
@@ -218,7 +218,7 @@ paths:
                   pairingEnabled: { type: boolean }
                   protocol: { type: integer, enum: [1] }
         "403":
-          description: Not a local HTTPS request
+          description: Request failed the HTTPS, direct peer or configured pairing network check
   /api/tv/trust:
     get:
       x-alreadyon-roles: [public]
@@ -247,7 +247,7 @@ paths:
       tags: [auth]
       security: []
       summary: Sign in with username and account TV PIN on the LAN
-      description: Requires HTTPS and a direct LAN peer. Subject to per-peer and aggregate failed-attempt limits and bounded credential concurrency. Disabled accounts or accounts requiring password changes cannot pair. Issues a persistent session until explicit sign-out or device revocation.
+      description: Requires HTTPS and a direct peer eligible under the server's TV pairing network settings. Subject to per-peer and aggregate failed-attempt limits and bounded credential concurrency. Disabled accounts or accounts requiring password changes cannot pair. Issues a persistent session until explicit sign-out or device revocation.
       requestBody:
         required: true
         content:
@@ -269,7 +269,7 @@ paths:
         "401":
           description: Username or PIN not accepted
         "403":
-          description: Not a local HTTPS request
+          description: Request failed the HTTPS, direct peer or configured pairing network check
         "429":
           description: Pairing rate or concurrency limit reached
   /api/auth/tv-pin:
@@ -2126,12 +2126,13 @@ paths:
       x-alreadyon-roles: [owner]
       operationId: getServerSettings
       tags: [settings]
-      summary: Transcoding, TLS, ACME and DDNS choices
+      summary: TV pairing network, transcoding, TLS, ACME and DDNS choices
       description: >
         The Server tab's choices. `transcoding` is applied to playback and
         evaluated through `/api/settings/transcoding/benchmark`; TLS/ACME are
         activated through dedicated TLS endpoints and DDNS through its provider
-        endpoint. Legacy preferences do not activate certificates.
+        endpoint. Legacy preferences do not activate certificates. TV pairing
+        network settings apply to discovery and PIN sign-in immediately.
       responses:
         "200":
           description: Current settings
@@ -2146,7 +2147,8 @@ paths:
       summary: Save Server tab choices
       description: >
         Every field is optional; an absent field is left unchanged.
-        Unknown fields (for example credentials) are rejected.
+        Unknown fields (for example credentials) are rejected. The saved subnet
+        list must be nonempty while the network mode is `allowlist`.
       requestBody:
         required: true
         content:
@@ -4815,6 +4817,17 @@ components:
           minLength: 1
           maxLength: 64
           description: Friendly name returned to native LAN discovery clients; defaults to AlreadyOn. Surrounding whitespace is trimmed; control characters are rejected.
+        tvPairingNetworkMode:
+          type: string
+          enum: [private, allowlist]
+          default: private
+          description: Private mode accepts private, loopback and link-local peers. Allowlist mode requires a peer from a saved subnet. Both modes require direct HTTPS. Changes do not revoke existing sessions.
+        tvPairingAllowedSubnets:
+          type: array
+          items: { type: string }
+          default: []
+          example: [192.168.50.0/24, 192.168.60.0/24, 'fd12:3456::/64']
+          description: CIDRs wholly contained within RFC 1918 IPv4 or IPv6 unique-local address space. Host bits are masked, duplicate prefixes are removed, and an allowlist must contain at least one subnet. Private mode retains the list for future use.
         transcoding:
           type: string
           enum: [software, intel, nvidia-nvenc, amd-vaapi]

@@ -1,0 +1,29 @@
+# Apple viewer development
+
+The [Apple project](../apps/apple/project.yml) targets iPhone on iOS 17+ and Apple TV on tvOS 17+. The two SwiftUI targets use one [Swift package](../apps/apple/Shared/Package.swift) for the viewer protocol and playback. XcodeGen creates the project in [GitHub Actions](APPLE_RELEASES.md). Neither application is a server or an administration tool.
+
+## Connect to the household server
+
+Enter the server hostname or IP and optional port. For example, use `media.local:19900` for a server listening on 19900. A missing port uses HTTPS port 443. Bracket IPv6 addresses when supplying a port. On iPhone, allow local network access. Manual entry is useful when a router separates devices into [different subnets](TV_PAIRING_NETWORKS.md).
+
+The viewer tries normal HTTPS trust first. For a private certificate it retrieves the public trust offer without credentials, checks its fingerprint and retries against that instance. Compare the displayed fingerprint with the owner's server information before approval. Replacing a saved certificate requires another decision. Never install a device-wide trust exception.
+
+Use the account username and 6–12 digit TV PIN set in the WebUI. A profile PIN is a separate check. The client keeps an origin-specific session cookie in Keychain and remembers the selected server and profile in app preferences. A saved session must pass server validation. Sign Out clears local session access and requests server logout. If the server was unreachable, use session management to revoke any remaining remote session.
+
+## Watch
+
+The guide uses schedule UTC instants and the device clock for display. Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.
+
+The viewer requests a channel-specific playback lease, tunes with the selected profile and periodically renews status. It sends account cookies only on management requests. Direct media and HLS use scoped URLs on the connected origin. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks use the muxer programme date. Sidecar and embedded text cues use source time.
+
+## Differences from Android
+
+| Area | Apple development target |
+| --- | --- |
+| Discovery | Manual address entry across routed networks. Automatic discovery needs separate validation. |
+| Login | Same LAN PIN and profile rules. Explicit trust approval and explicit sign-out. |
+| Quality | Conservative H.264 SDR and AAC stereo capabilities with manual ceilings and server Auto startup. Advanced adaptation and HDR require [device evidence](APPLE_TESTING.md). |
+| Updates | Internal TestFlight handles installation. No APK updater. |
+| Device features | Verify PiP, sleep, rotation and remote controls independently of Android results. |
+
+The [work packages](APPLE_ROADMAP.md) separate implementation from physical acceptance. Do not infer Apple codec or certificate compatibility from browser WebKit or Android tests.

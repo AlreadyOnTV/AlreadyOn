@@ -657,6 +657,26 @@ button.admin-badge:disabled {
   color: var(--text-muted);
 }
 
+.tv-pairing-subnet-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tv-pairing-subnet-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tv-pairing-subnet-list code {
+  overflow-wrap: anywhere;
+}
+
 .benchmark-results-link {
   background: none;
   border: 0;
