@@ -47,8 +47,14 @@ public final class PlaybackController: ObservableObject {
     public let player = AVPlayer()
     @Published public private(set) var state: PlaybackState = .idle
     @Published public private(set) var audioTracks: [PlaybackAudio] = []
-    @Published public var maxHeight = 0 {
-        didSet { if maxHeight != oldValue { retry() } }
+    private var capabilities = CapabilityCache()
+    public var qualityHeights: [Int] { capabilities.snapshot.qualityHeights }
+    @Published public private(set) var maxHeight = 0
+
+    public func selectQuality(_ height: Int) {
+        guard qualityHeights.contains(height), height != maxHeight else { return }
+        maxHeight = height
+        retry()
     }
 
     /// Only a challenged account session ends the viewer. A scoped playback
@@ -127,8 +133,15 @@ public final class PlaybackController: ObservableObject {
             var failures = 0
             var forceEncode = false
             while !Task.isCancelled {
+                capabilities.refreshIfNeeded()
+                let report = capabilities.snapshot
+                guard report.isUsable else {
+                    state = .failed("This device could not confirm H.264 and AAC playback. Retry to check again.")
+                    return
+                }
+                if !report.qualityHeights.contains(maxHeight) { maxHeight = 0 }
                 do {
-                    try await playEntry(selection, forceEncode: forceEncode)
+                    try await playEntry(selection, forceEncode: forceEncode, report: report)
                     failures = 0
                     forceEncode = false
                 } catch {
@@ -147,7 +160,13 @@ public final class PlaybackController: ObservableObject {
                         state = .failed(response?.localizedDescription ?? PlaybackProblem.player.localizedDescription)
                         return
                     }
-                    if case PlaybackProblem.player = error { forceEncode = true }
+                    if case PlaybackProblem.player = error {
+                        guard report.hls else {
+                            state = .failed("Direct playback failed and HLS is unavailable on this device.")
+                            return
+                        }
+                        forceEncode = true
+                    }
                     failures += 1
                     state = .recovering
                     try? await Task.sleep(for: .seconds(max(1, response?.retryAfter ?? 5)))
@@ -156,7 +175,7 @@ public final class PlaybackController: ObservableObject {
         }
     }
 
-    private func playEntry(_ s: Selection, forceEncode: Bool) async throws {
+    private func playEntry(_ s: Selection, forceEncode: Bool, report: ViewerCapabilities) async throws {
         let id = s.channel.id, client = s.client
         state = .tuning
         // Cancellation must not discard an issued authorization before cleanup.
@@ -171,11 +190,13 @@ public final class PlaybackController: ObservableObject {
             let body = TuneRequest(token: grant.token, profileId: s.profile.id,
                                    audioLanguage: s.profile.preferredAudioLanguage, maxHeight: maxHeight,
                                    audioTrackIndex: audio?.index, audioMediaFileId: audio?.file,
-                                   forceEncode: forceEncode)
+                                   forceEncode: forceEncode, capabilities: report)
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
                                                   method: "POST", body: body)
             let deadline = ContinuousClock.now + .seconds(60)
-            while !stream.ready {
+            while true {
+                guard stream.plan.supported(by: report) else { throw ServerConnectionError.invalidResponse }
+                if stream.ready { break }
                 guard ContinuousClock.now < deadline else { throw PlaybackProblem.timeout }
                 try await Task.sleep(for: .milliseconds(500))
                 stream = try await status(client, lease)
@@ -252,7 +273,7 @@ public final class PlaybackController: ObservableObject {
             guard item.status != .failed else { throw PlaybackProblem.player }
             if let cues {
                 var seconds = item.currentTime().seconds
-                if stream.plan.mode != "direct" {
+                if stream.plan.mode != .direct {
                     if let date = item.currentDate(), let origin = timing.date {
                         seconds = date.timeIntervalSince(origin) + timing.offset
                     }

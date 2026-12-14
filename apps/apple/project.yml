@@ -46,6 +46,8 @@ targetTemplates:
     type: bundle.unit-test
     sources:
       - Tests
+      - path: ../../server/internal/playback/testdata/apple-capabilities.json
+        buildPhase: resources
       - path: Generated/TrustFixtures
         optional: true
         buildPhase: resources

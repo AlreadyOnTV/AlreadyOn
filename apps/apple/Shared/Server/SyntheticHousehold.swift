@@ -209,6 +209,23 @@ final class SyntheticHousehold: URLProtocol {
             if path == "/api/playback/status", let id = tune["channelId"] as? Int {
                 channel = id
             } else {
+                // Check the actual serialized tune request before handing the
+                // simulator its local MP4. A status renewal has no report.
+                #if os(tvOS)
+                let expectedKind = "tv", start = 720
+                #else
+                let expectedKind = "phone", start = 480
+                #endif
+                guard let caps = tune["capabilities"] as? [String: Any],
+                      caps["clientKind"] as? String == expectedKind,
+                      let height = tune["maxHeight"] as? Int,
+                      (caps["autoMaxHeight"] as? Int) == (height == 0 ? start : nil),
+                      let videos = caps["video"] as? [[String: Any]], !videos.isEmpty,
+                      videos.allSatisfy({ $0["codec"] as? String == "h264" }),
+                      let audio = caps["audio"] as? [[String: Any]],
+                      audio.first?["codec"] as? String == "aac" else {
+                    return send(["error": "Unexpected playback capabilities"], status: 400)
+                }
                 guard let id = Int(path.split(separator: "/")[2]),
                       let profile = tune["profileId"] as? Int, let language = tune["audioLanguage"] as? String,
                       (profile == 1 && language == "en") || (profile == 2 && language == "es" && id == 103)

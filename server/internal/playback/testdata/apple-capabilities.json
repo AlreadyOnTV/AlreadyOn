@@ -1,0 +1,30 @@
+{
+  "clientKind": "tv",
+  "autoMaxHeight": 720,
+  "hls": true,
+  "containers": ["mp4"],
+  "video": [
+    {
+      "container": "mp4", "codec": "h264", "pixelFormat": "yuv420p", "profile": "High",
+      "level": 41, "width": 1920, "height": 1080, "fps": 30, "bitrate": 20000000
+    },
+    {
+      "container": "mp4", "codec": "h264", "pixelFormat": "yuv420p", "profile": "Main",
+      "level": 41, "width": 1920, "height": 1080, "fps": 30, "bitrate": 20000000
+    },
+    {
+      "container": "mp4", "codec": "h264", "pixelFormat": "yuv420p", "profile": "Constrained Baseline",
+      "level": 41, "width": 1920, "height": 1080, "fps": 30, "bitrate": 20000000
+    },
+    {
+      "container": "mp4", "codec": "h264", "pixelFormat": "yuv420p", "profile": "Baseline",
+      "level": 41, "width": 1920, "height": 1080, "fps": 30, "bitrate": 20000000
+    }
+  ],
+  "audio": [
+    {
+      "container": "mp4", "codec": "aac", "profile": "LC", "channels": 2,
+      "sampleRate": 48000, "bitrate": 320000, "hls": true
+    }
+  ]
+}

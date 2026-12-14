@@ -185,9 +185,9 @@ private struct PlayerOptions: View {
         NavigationStack {
             List {
                 Section("Quality") {
-                    ForEach([0, 240, 360, 480, 720, 1080], id: \.self) { height in
+                    ForEach(playback.qualityHeights, id: \.self) { height in
                         Button {
-                            playback.maxHeight = height
+                            playback.selectQuality(height)
                             dismiss()
                         } label: {
                             HStack {

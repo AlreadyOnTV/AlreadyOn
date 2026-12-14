@@ -28,6 +28,8 @@ The guide clock shows device-local time in the profile’s clock format. The clo
 
 Select a channel for fullscreen playback. Both targets share a player between preview and fullscreen. Phone interactions use touch. TV interaction uses focus and remote selection.
 
+The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support separately. It reuses the results in memory for up to 24 hours. If no compatible pair is available, Retry checks again before requesting a stream. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the reported decoder limit, at most 1080p.
+
 The viewer requests a channel-specific playback lease, tunes with the selected profile and periodically renews status. It sends account cookies only on management requests. Direct media and HLS use scoped URLs on the connected origin. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks use the muxer programme date. Sidecar and embedded text cues use source time.
 
 ## Differences from Android
