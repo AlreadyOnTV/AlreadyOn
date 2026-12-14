@@ -39,7 +39,8 @@ final class MediaPlaybackTests: XCTestCase {
     private func play(_ mode: TunedStream.Plan.Mode) async throws {
         let (address, trust) = try endpoint()
         let api = MediaAPI(mode: mode, address: address)
-        let client = ServerClient(syntheticStore: SessionStore(synthetic: true), fixtureAddress: address, fixtureTrust: trust) {
+        let store = SessionStore(synthetic: true, fixtureAddress: address)
+        let client = ServerClient(syntheticStore: store, fixtureAddress: address, fixtureTrust: trust) {
             try await api.respond($0)
         }
         let channel = try ServerClient.decode(GuideChannel.self, data: Data(

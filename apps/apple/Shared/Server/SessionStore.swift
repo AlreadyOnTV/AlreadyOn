@@ -87,15 +87,18 @@ actor SessionStore {
     private let service = "org.alreadyontv.account-session"
     #if targetEnvironment(simulator)
     nonisolated let synthetic: Bool
+    nonisolated let fixtureOrigin: URL
     private var fixtureCookie: SessionCookie?
 
-    init(synthetic: Bool = false) {
+    init(synthetic: Bool = false, fixtureAddress: ServerAddress = SyntheticHousehold.address) {
+        precondition(fixtureAddress == SyntheticHousehold.address || (synthetic && fixtureAddress.host == "127.0.0.1"))
         self.synthetic = synthetic || SyntheticHousehold.enabled
+        self.fixtureOrigin = fixtureAddress.origin
     }
 
     // Fixture mode isolates the entire store from the simulator's Keychain.
     private func requireFixtureOrigin(_ origin: URL) throws {
-        guard origin == SyntheticHousehold.origin else { throw ServerConnectionError.invalidAddress }
+        guard origin == fixtureOrigin else { throw ServerConnectionError.invalidAddress }
     }
     #endif
 

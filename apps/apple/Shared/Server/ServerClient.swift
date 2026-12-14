@@ -28,7 +28,7 @@ public final class ServerClient: Sendable {
          fixtureTrust: ServerTrust? = nil,
          syntheticSend: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
         precondition(syntheticStore.synthetic && syntheticStore !== SessionStore.shared)
-        precondition(fixtureAddress == SyntheticHousehold.address || fixtureAddress.host == "127.0.0.1")
+        precondition(syntheticStore.fixtureOrigin == fixtureAddress.origin)
         let transport = ServerTransportDelegate(address: fixtureAddress, trust: fixtureTrust)
         self.address = fixtureAddress
         self.transport = transport
