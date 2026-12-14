@@ -58,7 +58,7 @@ def media_files(movie):
             'ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file',
             '-i', str(movie.resolve()), '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy',
             '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
-            '-hls_segment_filename', 'segment%03d.ts', 'index.m3u8',
+            '-hls_segment_filename', 'segment-%09d.ts', 'index.m3u8',
         ], cwd=output, check=True)
 
         # Anchor AVPlayer's date seeks to the synthetic tune response, regardless
@@ -70,7 +70,7 @@ def media_files(movie):
                 playlist.append('#EXT-X-PROGRAM-DATE-TIME:' + date.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z')
                 date += timedelta(seconds=float(line.split(':', 1)[1].split(',')[0]))
             elif line and not line.startswith('#'):
-                if not re.fullmatch(r'segment[0-9]{3}\.ts', line):
+                if not re.fullmatch(r'segment-[0-9]{9}\.ts', line):
                     raise ValueError('Unexpected HLS segment name')
                 files['/media/101/' + line] = ('video/mp2t', (Path(output) / line).read_bytes())
                 line += '?token=fixture'

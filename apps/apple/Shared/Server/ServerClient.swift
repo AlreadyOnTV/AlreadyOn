@@ -15,6 +15,7 @@ public struct ServerError: LocalizedError, Sendable {
 public final class ServerClient: Sendable {
     public let address: ServerAddress
     public var origin: URL { address.origin }
+    var requiresMediaRelay: Bool { transport.trust != nil }
     private let transport: ServerTransportDelegate
     private let session: URLSession
     private let store: SessionStore
@@ -274,7 +275,8 @@ public final class ServerClient: Sendable {
         do {
             let result: (Data, URLResponse)
             #if targetEnvironment(simulator)
-            if let syntheticSend {
+            // The ephemeral HTTPS fixture serves real media alongside its in-memory API.
+            if let syntheticSend, !(address.host == "127.0.0.1" && request.url?.path.hasPrefix("/media/") == true) {
                 let (data, response) = try await syntheticSend(request)
                 result = (data, response)
             } else {

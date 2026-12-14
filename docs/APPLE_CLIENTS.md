@@ -30,7 +30,7 @@ Select a channel for fullscreen playback. Both targets share a player between pr
 
 The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support separately. It reuses the results in memory for up to 24 hours. If no compatible pair is available, Retry checks again before requesting a stream. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the reported decoder limit, at most 1080p.
 
-The viewer requests a channel-specific playback lease, tunes with the selected profile and periodically renews status. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. The player rejects a missing origin to avoid seeking from the wrong point in the playlist. Sidecar and embedded text cues use source time.
+The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. A new tune waits for prior lease cleanup. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. The player rejects a missing origin to avoid seeking from the wrong point in the playlist. Sidecar and embedded text cues use source time.
 
 ## Differences from Android
 

@@ -70,9 +70,11 @@ final class MediaPlaybackTests: XCTestCase {
         let item = try XCTUnwrap(controller.player.currentItem)
         let asset = try XCTUnwrap(item.asset as? AVURLAsset)
         let direct = mode == .direct
-        XCTAssertTrue(address.contains(asset.url))
-        XCTAssertEqual(asset.url.path, direct ? "/media/101/source" : "/media/101/index.m3u8")
-        XCTAssertEqual(asset.url.query, "token=fixture")
+        XCTAssertEqual(asset.url.scheme, "http")
+        XCTAssertEqual(asset.url.host, "127.0.0.1")
+        XCTAssertEqual(asset.url.lastPathComponent, direct ? "source.mp4" : "index.m3u8")
+        XCTAssertNil(asset.url.query)
+        XCTAssertFalse(asset.url.absoluteString.contains("fixture"))
         // The live position is 16 - 8 + 2 seconds into the file. The HLS
         // worker started four seconds into it, on a separate muxer clock.
         let origin = try TunedStream.date("2026-01-01T00:00:00Z")

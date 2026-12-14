@@ -70,7 +70,7 @@ class PlaybackFixtureTests(unittest.TestCase):
                 connection.close()
 
     def test_all_resources_require_the_scoped_token_alone(self):
-        for resource in ('source', 'index.m3u8', 'segment000.ts'):
+        for resource in ('source', 'index.m3u8', 'segment-000000000.ts'):
             path = '/media/101/' + resource
             for query in ('', '?token=wrong', '?token=fixture&token=duplicate', '?token=fixture&other=1'):
                 with self.subTest(path=path, query=query):
@@ -106,7 +106,7 @@ class PlaybackFixtureTests(unittest.TestCase):
         dates = [line for line in lines if line.startswith('#EXT-X-PROGRAM-DATE-TIME:')]
         self.assertEqual(dates, [f'#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:{s:02d}.000Z' for s in (0, 2, 4)])
         segments = [line for line in lines if line and not line.startswith('#')]
-        self.assertEqual(segments, [f'segment{i:03d}.ts?token=fixture' for i in range(3)])
+        self.assertEqual(segments, [f'segment-{i:09d}.ts?token=fixture' for i in range(3)])
         for segment in segments:
             status, headers, data = self.request('/media/101/' + segment)
             self.assertEqual((status, headers.get_content_type()), (200, 'video/mp2t'))
@@ -116,7 +116,7 @@ class PlaybackFixtureTests(unittest.TestCase):
 
     def test_only_expected_media_routes_are_exposed(self):
         self.movie.with_name('extra.mp4').write_bytes(b'not a fixture')
-        for path in ('/', '/household.mp4', '/media/102/source', '/extra.mp4', '/media/101/segment999.ts?token=fixture',
+        for path in ('/', '/household.mp4', '/media/102/source', '/extra.mp4', '/media/101/segment-000000999.ts?token=fixture',
                      '/media/102/source?token=fixture'):
             with self.subTest(path=path):
                 self.assertEqual(self.request(path)[0], 404)

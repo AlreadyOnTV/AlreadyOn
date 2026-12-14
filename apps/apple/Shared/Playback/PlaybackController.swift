@@ -240,6 +240,14 @@ public final class PlaybackController: ObservableObject {
             url = try SyntheticHousehold.mediaURL(for: url, resource: local)
         }
         #endif
+        let relay = client.requiresMediaRelay && !url.isFileURL
+            ? try InstanceMediaRelay(client: client, channel: lease.channelId, token: lease.token,
+                                     direct: stream.plan.mode == .direct) : nil
+        defer { relay?.stop() }
+        if let relay {
+            url = try await relay.start()
+            try Task.checkCancellation()
+        }
         let trust = MediaTrust(client)
         defer { withExtendedLifetime(trust) {} }
         // The server deliberately serves extensionless /source bytes as
@@ -250,7 +258,7 @@ public final class PlaybackController: ObservableObject {
         asset.resourceLoader.setDelegate(trust, queue: .main)
         do {
             try await play(asset, stream: stream, client: client, lease: lease, start: start, timing: timing)
-        } catch where trust.rejectedTrust {
+        } catch where trust.rejectedTrust || relay?.rejectedTrust == true {
             throw ServerConnectionError.invalidCertificate
         }
     }
