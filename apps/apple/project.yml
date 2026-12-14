@@ -44,7 +44,11 @@ targetTemplates:
         UILaunchScreen: {}
   Unit:
     type: bundle.unit-test
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: Generated/TrustFixtures
+        optional: true
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: io.github.alreadyonapp.${target_name}
     dependencies:

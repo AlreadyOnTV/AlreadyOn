@@ -66,21 +66,22 @@ final class ViewerModel: ObservableObject {
             }
             #endif
             let saved = savedServer(for: address)
-            let api = try ServerClient(address: address, trust: saved?.trust())
+            let approved = try ServerTrust.saved(certificatePEM: saved?.certificate, fingerprint: saved?.fingerprint)
+            let api = ServerClient(address: address, trust: approved)
             do {
                 if try await restore(api, saved: saved) { return }
                 let info = try await api.pairingServer()
                 try prepareSignIn(api, name: info.name, enabled: info.pairingEnabled, saved: saved)
             } catch where ServerConnectionError.isCertificateFailure(error) {
                 let trust = try await ServerClient.offerTrust(at: address)
-                guard saved?.fingerprint != trust.fingerprint else { throw ServerConnectionError.invalidCertificate }
+                guard approved?.fingerprint != trust.fingerprint else { throw ServerConnectionError.invalidCertificate }
                 let pinned = ServerClient(address: address, trust: trust)
                 let info = try await pinned.pairingServer()
                 guard info.pairingEnabled else { throw ServerConnectionError.pairingUnavailable }
                 candidate = pinned
                 serverName = info.name
                 offeredTrust = trust
-                isReplacingTrust = saved?.fingerprint != nil
+                isReplacingTrust = approved != nil
                 stage = .trust
             }
         }
@@ -211,6 +212,9 @@ final class ViewerModel: ObservableObject {
         } catch let error as ServerError where error.isSessionExpired {
             guard !Task.isCancelled, self.client === client else { return }
             sessionExpired()
+        } catch where ServerConnectionError.isCertificateFailure(error) {
+            guard !Task.isCancelled, self.client === client, stage == .guide, !isBusy else { return }
+            requireReconnect()
         } catch {
             // Keep the displayed schedule during transient refresh failures.
         }
@@ -233,13 +237,25 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    // Stop using the active viewer without discarding its saved pin or cookie.
+    // Reconnecting runs the credentialless probe before any replacement decision.
+    private func requireReconnect() {
+        returnToServer()
+        error = "Could not verify the server certificate. Reconnect and check the fingerprint with the server owner."
+    }
+
     func returnToServer() {
         playback.stop()
         showPlayer = false
         profile = nil
         lockedProfile = nil
+        client = nil
+        channels = []
+        selectedChannelID = nil
+        profiles = []
         candidate = nil
         offeredTrust = nil
+        isReplacingTrust = false
         error = nil
         stage = .server
     }
@@ -252,7 +268,7 @@ final class ViewerModel: ObservableObject {
         selectedChannelID = nil
         if let client {
             await perform { try await client.signOut() }
-            stage = .signIn
+            if self.client === client { stage = .signIn }
         } else {
             returnToServer()
         }
@@ -326,6 +342,8 @@ final class ViewerModel: ObservableObject {
             try await action()
         } catch let failure as ServerError where failure.isSessionExpired {
             sessionExpired()
+        } catch where ServerConnectionError.isCertificateFailure(error) && (stage == .profiles || stage == .signIn) {
+            if !Task.isCancelled { requireReconnect() }
         } catch {
             if !Task.isCancelled { self.error = Self.message(for: error) }
         }
@@ -382,11 +400,6 @@ private struct RememberedServer: Codable {
     var certificate: String?
     var fingerprint: String?
     var lastProfile: Int64?
-
-    func trust() throws -> ServerTrust? {
-        if let certificate, let fingerprint { return try ServerTrust(certificatePEM: certificate, fingerprint: fingerprint) }
-        return nil
-    }
 }
 
 private enum ViewerError: LocalizedError {

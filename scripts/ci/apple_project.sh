@@ -21,6 +21,7 @@ unzip -q "$archive" -d "$tool_dir"
 xcodebuild -version
 cd "$project_dir"
 if [[ ${2:-} == --simulator-fixture ]]; then
+  python3 ../../scripts/ci/apple_trust_fixtures.py Generated/TrustFixtures
   command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
   mkdir -p Resources
   ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=24 \

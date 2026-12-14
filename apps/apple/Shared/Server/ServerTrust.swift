@@ -9,14 +9,36 @@ public struct ServerTrust: Sendable {
     public let certificatePEM: String
     private let anchor: Data
 
-    public init(certificatePEM: String, fingerprint: String) throws {
-        let expression = #/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/#
-        let certificates = certificatePEM.matches(of: expression).compactMap { match in
-            Data(base64Encoded: String(match.output.1.filter { !$0.isWhitespace }))
+    /// An incomplete saved pin must never silently switch an account to system trust.
+    public static func saved(certificatePEM: String?, fingerprint: String?) throws -> ServerTrust? {
+        switch (certificatePEM, fingerprint) {
+        case (nil, nil): return nil
+        case let (pem?, digest?): return try ServerTrust(certificatePEM: pem, fingerprint: digest)
+        default: throw ServerConnectionError.invalidCertificate
         }
-        guard !certificates.isEmpty, certificates.count <= 8,
-              certificates.allSatisfy({ SecCertificateCreateWithData(nil, $0 as CFData) != nil }),
-              let anchor = certificates.first(where: { Self.digest($0) == fingerprint.lowercased() }) else {
+    }
+
+    public init(certificatePEM: String, fingerprint: String) throws {
+        // Reject mixed or partially malformed bundles before saving any of
+        // the offer. A chain can include intermediates before its anchor.
+        var remaining = certificatePEM[...]
+        var certificates = [Data]()
+        let begin = "-----BEGIN CERTIFICATE-----"
+        let end = "-----END CERTIFICATE-----"
+        while !remaining.isEmpty {
+            remaining = remaining.drop(while: { $0.isWhitespace })
+            if remaining.isEmpty { break }
+            guard certificates.count < 8, remaining.hasPrefix(begin),
+                  let boundary = remaining.range(of: end),
+                  let data = Data(base64Encoded: String(remaining[..<boundary.lowerBound]
+                    .dropFirst(begin.count).filter { !$0.isWhitespace })),
+                  SecCertificateCreateWithData(nil, data as CFData) != nil else {
+                throw ServerConnectionError.invalidCertificate
+            }
+            certificates.append(data)
+            remaining = remaining[boundary.upperBound...]
+        }
+        guard let anchor = certificates.first(where: { Self.digest($0) == fingerprint.lowercased() }) else {
             throw ServerConnectionError.invalidCertificate
         }
         self.certificatePEM = certificatePEM
@@ -29,7 +51,7 @@ public struct ServerTrust: Sendable {
         let subject = SecCertificateCopySubjectSummary(certificate).map { $0 as String }
         // Generated instance certificates can omit a LAN alias. Requiring
         // the accepted instance CA authenticates that origin after approval.
-        let generated = subject?.hasPrefix("AlreadyOn private CA ") == true
+        let generated = subject?.wholeMatch(of: #/AlreadyOn private CA [0-9a-f]+/#) != nil
         let policy = SecPolicyCreateSSL(true, generated ? nil : host as CFString)
         guard SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,

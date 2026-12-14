@@ -9,6 +9,7 @@ final class HouseholdJourney: XCTestCase {
         continueAfterFailure = false
         app.launchArguments = ["-SyntheticHousehold"]
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
+        if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
         app.launch()
     }
 
@@ -36,7 +37,7 @@ final class HouseholdJourney: XCTestCase {
         #endif
     }
 
-    func testWatchHouseholdChannel() {
+    private func signIn() {
         activate("connectServer")
         #if os(tvOS)
         // The fixture supplies credentials, but the remote follows the real form.
@@ -46,6 +47,17 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.down)
         #endif
         activate("signIn")
+    }
+
+    func testCertificateFailureReturnsToServerWithoutApprovingTrust() {
+        signIn()
+        _ = find("connectServer")
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["acceptServerTrust"].exists)
+    }
+
+    func testWatchHouseholdChannel() {
+        signIn()
         activate("profile-1")
         _ = find("channel-101")
         _ = find("playbackReady")
@@ -73,16 +85,14 @@ final class HouseholdJourney: XCTestCase {
 
     #if os(iOS)
     func testCapacityRetryKeepsSession() {
-        activate("connectServer")
-        activate("signIn")
+        signIn()
         activate("profile-1")
         activate("retryPlayback")
         _ = find("playbackReady")
     }
 
     func testLockedProfile() {
-        activate("connectServer")
-        activate("signIn")
+        signIn()
         activate("profile-2")
         _ = find("profilePIN")
         activate("unlockProfile")

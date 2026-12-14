@@ -93,6 +93,10 @@ final class SyntheticHousehold: URLProtocol {
         }
         switch path {
         case "/api/profiles":
+            if ProcessInfo.processInfo.arguments.contains("-SyntheticCertificateFailure") {
+                client?.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
+                return
+            }
             send([["id": 1, "name": "Family", "audienceTier": "adult", "hasPin": false],
                   ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true]])
         case "/api/profiles/2/verify-pin":

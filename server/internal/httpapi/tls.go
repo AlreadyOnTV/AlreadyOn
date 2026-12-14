@@ -15,7 +15,8 @@ func RegisterTLS(mux *http.ServeMux, manager *instancetls.Manager) {
 		if !tvLANPeer(w, r).IsValid() {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"certificate": string(manager.TrustPEM()), "fingerprint": manager.Status().Fingerprint})
+		certificate, fingerprint := manager.TrustOffer()
+		writeJSON(w, http.StatusOK, map[string]string{"certificate": string(certificate), "fingerprint": fingerprint})
 	})
 	mux.HandleFunc("PUT /api/settings/tls/acme", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
