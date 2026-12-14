@@ -23,9 +23,11 @@ cd "$project_dir"
 if [[ ${2:-} == --simulator-fixture ]]; then
   python3 ../../scripts/ci/apple_trust_fixtures.py Generated/TrustFixtures
   command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+  # XcodeGen needs the test-only resource path before the runner chooses a port.
+  (set -C; : > Generated/PlaybackFixture.json)
   mkdir -p Resources
   ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=320x180:rate=24 \
     -f lavfi -i sine=frequency=440:sample_rate=48000 -t 20 \
-    -c:v libx264 -pix_fmt yuv420p -c:a aac Resources/household.mp4
+    -c:v libx264 -g 48 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -movflags +faststart Resources/household.mp4
 fi
 "$tool_dir/xcodegen/bin/xcodegen" generate

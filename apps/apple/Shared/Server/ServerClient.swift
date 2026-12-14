@@ -24,7 +24,11 @@ public final class ServerClient: Sendable {
     public static let syntheticAddress: ServerAddress? = SyntheticHousehold.enabled ? SyntheticHousehold.address : nil
     private let syntheticSend: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))?
 
-    init(syntheticStore: SessionStore,
+    // Only the isolated test transport can select the runner's loopback
+    // media fixture. The app and UI journeys never read a port from the API.
+    let playbackFixturePort: UInt16?
+
+    init(syntheticStore: SessionStore, playbackFixturePort: UInt16? = nil,
          syntheticSend: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
         precondition(syntheticStore.synthetic && syntheticStore !== SessionStore.shared)
         let address = SyntheticHousehold.address
@@ -34,6 +38,7 @@ public final class ServerClient: Sendable {
         self.session = Self.makeSession(delegate: transport)
         self.store = syntheticStore
         self.syntheticSend = syntheticSend
+        self.playbackFixturePort = playbackFixturePort
     }
     #endif
 
@@ -45,6 +50,7 @@ public final class ServerClient: Sendable {
         self.session = Self.makeSession(delegate: transport)
         #if targetEnvironment(simulator)
         self.syntheticSend = nil
+        self.playbackFixturePort = nil
         #endif
     }
 

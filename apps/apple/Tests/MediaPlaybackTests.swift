@@ -1,0 +1,138 @@
+#if targetEnvironment(simulator)
+import AVFoundation
+import Foundation
+import XCTest
+@testable import AlreadyOnCore
+
+// Only media bytes cross the runner's loopback interface. The real controller
+// negotiates, polls and releases its lease against an in-memory API.
+final class MediaPlaybackTests: XCTestCase {
+    private struct Fixture: Decodable { let port: UInt16 }
+
+    @MainActor
+    func testDirectMP4SeeksAndAdvances() async throws {
+        try await play(.direct)
+    }
+
+    @MainActor
+    func testRemuxHLSSeeksByProgramDateAndAdvances() async throws {
+        try await play(.remux)
+    }
+
+    @MainActor
+    func testTranscodePlanWaitsForReadyHLS() async throws {
+        try await play(.transcode)
+    }
+
+    @MainActor
+    private func play(_ mode: TunedStream.Plan.Mode) async throws {
+        let bundle = Bundle(for: MediaPlaybackTests.self)
+        let config = try XCTUnwrap(bundle.url(forResource: "PlaybackFixture", withExtension: "json"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: config))
+        let api = MediaAPI(mode: mode)
+        let client = ServerClient(syntheticStore: SessionStore(synthetic: true), playbackFixturePort: fixture.port) {
+            try await api.respond($0)
+        }
+        let channel = try ServerClient.decode(GuideChannel.self, data: Data(
+            #"{"channelId":101,"number":101,"name":"Test","programs":[]}"#.utf8
+        ))
+        let profile = try ServerClient.decode(Profile.self, data: Data(
+            #"{"id":1,"name":"Test","audienceTier":"adult","hasPin":false}"#.utf8
+        ))
+        let controller = PlaybackController()
+        controller.player.isMuted = true
+        defer { controller.stop() }
+        controller.tune(channel: channel, profile: profile, client: client)
+        let deadline = ContinuousClock.now + .seconds(35)
+        while controller.state == .tuning && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard controller.state == .playing else {
+            return XCTFail("Expected playback for \(mode), got \(controller.state)")
+        }
+        let item = try XCTUnwrap(controller.player.currentItem)
+        let asset = try XCTUnwrap(item.asset as? AVURLAsset)
+        let direct = mode == .direct
+        XCTAssertEqual(asset.url.path, direct ? "/media/101/source" : "/index.m3u8")
+        XCTAssertNil(asset.url.query)
+        // The live position is 16 - 8 + 2 seconds into the file. The HLS
+        // worker started four seconds into it, on a separate muxer clock.
+        let origin = try TunedStream.date("2026-01-01T00:00:00Z")
+        func position() throws -> Double {
+            if direct { return item.currentTime().seconds }
+            return try XCTUnwrap(item.currentDate()).timeIntervalSince(origin)
+        }
+        let first = try position()
+        XCTAssertEqual(first, direct ? 10 : 6, accuracy: 2.5)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertGreaterThan(try position(), first + 0.3)
+        XCTAssertEqual(item.presentationSize.width, 320, accuracy: 1)
+        XCTAssertEqual(item.presentationSize.height, 180, accuracy: 1)
+        XCTAssertEqual(controller.state, .playing)
+        controller.stop()
+        let cleanup = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < cleanup {
+            if await api.released { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let released = await api.released
+        XCTAssertTrue(released)
+        XCTAssertNil(controller.player.currentItem)
+    }
+
+    func testHLSRejectsMissingOrUninitializedProgramDate() throws {
+        for value in [nil, "0001-01-01T00:00:00Z", "bad-date"] as [String?] {
+            let data = MediaAPI.stream(.remux, ready: true, origin: value)
+            let stream = try ServerClient.decode(TunedStream.self, data: data)
+            XCTAssertThrowsError(try stream.timeline())
+        }
+    }
+
+    func testLoopbackSubstitutionIsLimitedToTheFixture() throws {
+        for address in ["https://other.test/media/101/source", "https://fixture.alreadyon.test/media/102/source",
+                        "https://fixture.alreadyon.test/api/guide", "http://fixture.alreadyon.test/media/101/source"] {
+            let url = try XCTUnwrap(URL(string: address))
+            XCTAssertThrowsError(try SyntheticHousehold.playbackURL(for: url, port: 12345))
+        }
+    }
+}
+
+private actor MediaAPI {
+    let mode: TunedStream.Plan.Mode
+    private(set) var released = false
+
+    init(mode: TunedStream.Plan.Mode) { self.mode = mode }
+
+    func respond(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let url = try XCTUnwrap(request.url)
+        let data: Data
+        switch (request.httpMethod, url.path) {
+        case ("POST", "/api/playback/sessions"):
+            data = Data(#"{"token":"fixture"}"#.utf8)
+        case ("POST", "/api/channels/101/tune"):
+            data = Self.stream(mode, ready: mode != .transcode)
+        case ("POST", "/api/playback/status"):
+            data = Self.stream(mode, ready: true)
+        case ("DELETE", "/api/playback/sessions"):
+            released = true
+            data = Data()
+        default:
+            throw ServerConnectionError.invalidResponse
+        }
+        let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (data, reply)
+    }
+
+    static func stream(_ mode: TunedStream.Plan.Mode, ready: Bool, origin: String? = "2026-01-01T00:00:00Z") -> Data {
+        let resource = mode == .direct ? "source" : "index.m3u8"
+        let date = ready ? origin : nil
+        return Data("""
+        {"url":"https://fixture.alreadyon.test/media/101/\(resource)?token=fixture",
+         "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":42,
+         "serverTime":"2026-05-01T12:00:16Z","entryStartsAt":"2026-05-01T12:00:00Z",
+         "entryEndsAt":"2026-05-01T12:00:20Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
+         "streamOffsetSeconds":4,"hlsOrigin":\(date.map { "\"\($0)\"" } ?? "null")}
+        """.utf8)
+    }
+}
+#endif

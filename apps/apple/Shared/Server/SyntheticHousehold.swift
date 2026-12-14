@@ -60,6 +60,22 @@ final class SyntheticHousehold: URLProtocol {
     static let address = try! ServerAddress("fixture.alreadyon.test")
     static let origin = address.origin
 
+    // The unhosted media tests substitute only these runner endpoints after
+    // normal scope validation. Never forward a server token to loopback.
+    static func playbackURL(for url: URL, port: UInt16) throws -> URL {
+        guard address.contains(url), port > 0 else { throw ServerConnectionError.invalidResponse }
+        let path: String
+        switch url.path {
+        case "/media/101/source": path = "/media/101/source"
+        case "/media/101/index.m3u8": path = "/index.m3u8"
+        default: throw ServerConnectionError.invalidResponse
+        }
+        guard let local = URL(string: "http://127.0.0.1:\(port)\(path)") else {
+            throw ServerConnectionError.invalidResponse
+        }
+        return local
+    }
+
     // AVFoundation does not use the API session's URLProtocol. Never let it
     // fall back to a network request when the generated resource is missing.
     static func mediaURL(for url: URL, resource: URL?) throws -> URL {

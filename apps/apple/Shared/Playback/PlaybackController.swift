@@ -226,7 +226,9 @@ public final class PlaybackController: ObservableObject {
         var end = start + .seconds(timing.remaining)
         var url = try stream.mediaURL(origin: client.origin, channel: lease.channelId, token: lease.token)
         #if targetEnvironment(simulator)
-        if SyntheticHousehold.enabled {
+        if let port = client.playbackFixturePort {
+            url = try SyntheticHousehold.playbackURL(for: url, port: port)
+        } else if SyntheticHousehold.enabled {
             let local = Bundle.main.url(forResource: "household", withExtension: "mp4")
             url = try SyntheticHousehold.mediaURL(for: url, resource: local)
         }

@@ -179,7 +179,8 @@ struct TunedStream: Decodable {
         let offset = max(0, source - (direct ? 0 : streamOffsetSeconds))
         // The muxer clock is independent of schedule UTC. A sliding window must
         // seek by its programme date, not by seconds from the current window.
-        let origin = direct ? nil : try hlsOrigin.map(Self.date)
-        return (offset, remaining, origin?.addingTimeInterval(offset))
+        if direct { return (offset, remaining, nil) }
+        guard let hlsOrigin, !hlsOrigin.hasPrefix("0001-") else { throw PlaybackProblem.invalidMedia }
+        return (offset, remaining, try Self.date(hlsOrigin).addingTimeInterval(offset))
     }
 }

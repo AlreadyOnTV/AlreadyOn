@@ -186,6 +186,8 @@ class TestFlightTests(unittest.TestCase):
         self.assertIn('apple_simulator.py "$PLATFORM"', simulator)
         self.assertIn('-destination "$destination"', simulator)
         self.assertIn('CODE_SIGNING_ALLOWED=NO', simulator)
+        self.assertIn('apple_playback_fixture.py Resources/household.mp4 Generated/PlaybackFixture.json', simulator)
+        self.assertNotIn('apple_playback_fixture.py', distribution)
         self.assertIn('xcresulttool get test-results summary', simulator)
         self.assertIn('.passedTests > 0 and .failedTests == 0', simulator)
         self.assertNotIn('secrets.', simulator)
