@@ -147,7 +147,7 @@ struct GuideView: View {
                 ZStack(alignment: .bottomTrailing) {
                     VideoSurface(player: model.showPlayer ? nil : playback.player)
                         .overlay(alignment: .bottom) {
-                            PlaybackCaption(text: playback.caption)
+                            if !model.showPlayer { PlaybackCaption(text: playback.caption) }
                         }
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.headline)
@@ -176,7 +176,7 @@ struct GuideView: View {
             Text(airing?.displayTitle ?? "No program airing")
                 .font(.title.bold())
                 .lineLimit(2)
-                .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "currentProgram")
+                .accessibilityIdentifier(!model.showPlayer && playback.state == .playing ? "playbackReady" : "currentProgram")
             if let airing {
                 let episode = airing.title == airing.displayTitle ? nil : airing.title
                 let duration = "\(clockLabel(airing.startsAt)) – \(clockLabel(airing.endsAt))"

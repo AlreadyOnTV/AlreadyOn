@@ -26,7 +26,7 @@ Ended programs are history only. Up Next skips commercials and resumed segments 
 
 Guide rows, clock and preview follow device-local time and profile format. They update at minute and program boundaries, on return and during 30-second refreshes. UTC intervals exclude their end, distinguishing repeated daylight saving hours.
 
-Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player.
+Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
 
 The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support separately. It reuses the results in memory for up to 24 hours. If no compatible pair is available, Retry checks again before requesting a stream. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the reported decoder limit, at most 1080p.
 
