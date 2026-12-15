@@ -100,10 +100,7 @@ private func captionLanguage(_ code: String?) -> String? {
 
 extension TunedStream {
     func preferredSubtitle(for profile: Profile) -> Int? {
-        let configuredMode = profile.subtitleMode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let legacyMode = profile.subtitlesEnabled == true ? "always" : "off"
-        let mode = configuredMode.isEmpty || configuredMode == "null" ? legacyMode : configuredMode
-        switch mode {
+        switch profile.effectiveSubtitleMode {
         case "always":
             break
         case "other_audio":

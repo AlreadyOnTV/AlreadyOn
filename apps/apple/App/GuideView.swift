@@ -16,6 +16,8 @@ struct GuideView: View {
     @FocusState private var focusedChannel: Int64?
     #if os(tvOS)
     @Namespace private var guideFocus
+    #else
+    @State private var showingSettings = false
     #endif
 
     private struct ClockInputs: Equatable {
@@ -29,6 +31,9 @@ struct GuideView: View {
             Group {
                 #if os(iOS)
                 phoneGuide(scroll)
+                    .sheet(isPresented: $showingSettings) {
+                        PhoneSettings(model: model, playback: playback)
+                    }
                 #else
                 ScrollView {
                     VStack(alignment: .leading, spacing: Self.spacing) {
@@ -171,7 +176,9 @@ struct GuideView: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 BrandHeader()
+                #if os(tvOS)
                 BuildStamp()
+                #endif
             }
             Spacer(minLength: 0)
             Button { Task { await model.changeProfile() } } label: {
@@ -184,6 +191,16 @@ struct GuideView: View {
             .buttonStyle(.bordered)
             .accessibilityLabel("Change profile")
             .accessibilityIdentifier("changeProfile")
+            #if os(iOS)
+            Button { showingSettings = true } label: {
+                Image(systemName: "gearshape")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("viewerSettings")
+            #endif
         }
     }
 
@@ -233,8 +250,8 @@ struct GuideView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open player for \(channel.name)")
             .accessibilityIdentifier("openPlayer")
-            .disabled(channel.currentAiring(at: date) == nil)
-            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+            .disabled(model.resumeState != .ready || channel.currentAiring(at: date) == nil)
+            if !model.showPlayer { ViewerFeedback(model: model, playback: playback) }
         }
     }
 
@@ -351,7 +368,7 @@ struct GuideView: View {
         #endif
         .accessibilityIdentifier("channel-\(channel.id)")
         .accessibilityLabel(label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? ""))
-        .disabled(current == nil)
+        .disabled(model.resumeState != .ready || current == nil)
     }
 
     private func clockLabel(_ date: Date) -> String {

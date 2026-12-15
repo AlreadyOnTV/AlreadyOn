@@ -6,7 +6,7 @@ The [SwiftUI targets](../apps/apple/project.yml) for iOS 17+ and tvOS 17+ share 
 
 On iPhone, follow the server, sign-in and profile steps. Allow local network access when prompted. Enter the hostname or IP and optional port, for example `media.local:19900`. HTTPS defaults to port 443. Bracket IPv6 addresses with ports. Manual entry works across [routed networks](TV_PAIRING_NETWORKS.md). Change Server returns to the address field.
 
-For a new server the viewer tries normal HTTPS trust first. For a private certificate it retrieves the public trust offer without credentials, checks its fingerprint and retries against that instance. Compare the displayed fingerprint with the owner's server information before approval. A renewed server certificate signed by the same approved authority can reconnect without a new prompt. If verification fails during profile loading, guide refresh or playback, reconnect from the server screen. A different authority requires a new fingerprint check and approval on a network allowed to pair. Going back preserves the saved authority. Approving its replacement clears the old local session and requires a new sign-in. Never install a device-wide trust exception.
+The viewer tries normal HTTPS first. For private certificates, it retrieves a public trust offer without credentials and verifies the server. Compare the fingerprint with the owner before approving. Renewals under the same authority work automatically. A changed authority requires new approval on an allowed network. Going back preserves the old authority. Approving a replacement clears the local session. Never install device-wide exceptions.
 
 Sign in with your username and 6–12 digit TV PIN from the WebUI. iPhone clears rejected PINs. The viewer stores the server cookie in Keychain and validates it before restoring an unlocked profile. Sign Out clears the local session and profile selection before requesting logout. Revoke remaining sessions on the server if unreachable.
 
@@ -16,7 +16,11 @@ Login sends no saved cookie and requires authenticated status and an instance co
 
 Tap the profile name in the guide to switch. This clears the previous selection without signing out. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The viewer requests the guide for the selected household audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
 
-The viewer checks profiles on guide refresh. If the active profile disappears or its tier or PIN requirement changes, playback stops and the profile picker returns. Only an on-air channel from the filtered lineup can resume. Set the clock format, audio language and subtitle preferences in the WebUI. The defaults are a 12-hour clock and English audio. For other audio, automatic subtitles depend on the selected track’s language. Unknown audio leaves them off.
+A missing profile or changed tier or PIN requirement stops playback. Edit preferences in the WebUI. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
+
+On iPhone, open Settings from the guide to review your server and preferences, adjust quality, reconnect or sign out. Reconnect validates the saved session and requires locked profiles to unlock again.
+
+Backgrounding releases playback. Returning checks your account, profile and lineup before rejoining live. Paused playback stays paused. If offline, use Try Again after reconnecting.
 
 ## Watch
 

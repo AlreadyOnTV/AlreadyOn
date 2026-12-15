@@ -6,6 +6,9 @@ import SwiftUI
 // One viewer session owns both the guide preview and the fullscreen player.
 @MainActor
 final class ViewerModel: ObservableObject {
+    enum ResumeState { case ready, checking, offline }
+    @Published private(set) var resumeState = ResumeState.ready
+
     enum Stage { case starting, server, trust, signIn, profiles, guide }
 
     @Published private(set) var stage = Stage.starting
@@ -58,6 +61,18 @@ final class ViewerModel: ObservableObject {
         #endif
         synthetic = false
         addressInput = defaults.string(forKey: Key.recentServer) ?? ""
+    }
+
+    var connectedOrigin: String { client?.origin.absoluteString ?? "" }
+
+    // Reuse the full connection path, including Keychain validation,
+    // changed certificate approval and the locked-profile picker.
+    func reconnect() async {
+        guard stage == .guide, !isBusy, let origin = client?.origin else { return }
+        returnToServer()
+        addressInput = origin.absoluteString
+        stage = .starting
+        await connect()
     }
 
     var selectedChannel: GuideChannel? { channels.first { $0.id == selectedChannelID } }
@@ -171,13 +186,16 @@ final class ViewerModel: ObservableObject {
 
     func watch(_ row: GuideChannel, fullscreen: Bool = true) {
         // A tap or remote press can land after a refresh or an airing end.
-        guard let profile, let client, let channel = channels.first(where: { $0.id == row.id }),
+        guard resumeState == .ready, let profile, let client, let channel = channels.first(where: { $0.id == row.id }),
               channel.currentAiring(at: Date()) != nil else { return }
         if selectedChannelID != channel.id || (playback.state == .idle && !isPaused) {
             selectedChannelID = channel.id
             isPaused = false
             playback.tune(channel: channel, profile: profile, client: client)
-            if isBackgrounded { playback.suspend() }
+            if isBackgrounded {
+                playback.suspend()
+                resumeState = .checking
+            }
         }
         if fullscreen { showPlayer = true }
         applyMute()
@@ -186,7 +204,7 @@ final class ViewerModel: ObservableObject {
     func playerDidClose() { applyMute() }
 
     func togglePause() {
-        guard selectedChannelID != nil, isPaused || playback.state == .playing else { return }
+        guard resumeState == .ready, selectedChannelID != nil, isPaused || playback.state == .playing else { return }
         isPaused.toggle()
         if isPaused { playback.suspend() }
         else { playback.retry() }
@@ -209,18 +227,16 @@ final class ViewerModel: ObservableObject {
         switch phase {
         case .background:
             isBackgrounded = true
-            if selectedChannelID != nil { playback.suspend() }
+            guard stage == .guide else { return }
+            // A request started before suspension cannot authorize a new tune.
+            invalidateRefresh()
+            playback.suspend()
+            resumeState = .checking
         case .active:
             guard isBackgrounded else { return }
             isBackgrounded = false
             guard stage == .guide else { return }
-            let generation = guideGeneration
-            Task {
-                await refreshGuide()
-                guard stage == .guide, generation == guideGeneration, !isBackgrounded,
-                      selectedChannelID != nil, !isPaused, playback.state == .idle else { return }
-                playback.retry()
-            }
+            Task { await refreshGuide() }
         case .inactive:
             break
         @unknown default:
@@ -235,6 +251,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func refreshGuide() async {
+        guard stage == .guide, !isBackgrounded else { return }
         // A pull, timer tick and foreground transition can coincide. Share
         // one request so an older response cannot replace the new lineup.
         if let guideRefresh {
@@ -254,9 +271,24 @@ final class ViewerModel: ObservableObject {
         // client and the profile ID. Ignore replies from the previous guide.
         let generation = guideGeneration
         func current() -> Bool {
-            !Task.isCancelled && stage == .guide && generation == guideGeneration && self.client === client
+            !Task.isCancelled && !isBackgrounded && stage == .guide && generation == guideGeneration && self.client === client
         }
+        let resuming = resumeState != .ready
         do {
+            if resuming {
+                resumeState = .checking
+                let status = try await client.authStatus()
+                guard current() else { return }
+                guard status.authenticated else {
+                    sessionExpired()
+                    return
+                }
+                if status.mustChangePassword == true {
+                    leaveAccount()
+                    error = ViewerError.passwordChangeRequired.localizedDescription
+                    return
+                }
+            }
             let available = try await client.profiles()
             guard current() else { return }
             profiles = available
@@ -273,6 +305,7 @@ final class ViewerModel: ObservableObject {
             guard current() else { return }
             self.profile = updated
             channels = latest
+            resumeState = .ready
             if let selectedChannelID,
                latest.first(where: { $0.id == selectedChannelID })?.currentAiring(at: Date()) == nil {
                 playback.stop()
@@ -281,6 +314,9 @@ final class ViewerModel: ObservableObject {
                 showPlayer = false
             } else {
                 playback.updatePreferences(updated)
+                if resuming, selectedChannelID != nil, !isPaused, playback.state == .idle {
+                    playback.retry()
+                }
             }
         } catch let error as ServerError where error.isSessionExpired {
             guard current() else { return }
@@ -289,14 +325,21 @@ final class ViewerModel: ObservableObject {
             guard current(), !isBusy else { return }
             requireReconnect()
         } catch {
-            // Keep the displayed schedule during transient refresh failures.
+            // A routine refresh can retain a playing stream. On return
+            // keep the player suspended until the fresh checks succeed.
+            if current() && resuming { resumeState = .offline }
         }
     }
 
-    private func leaveGuide() {
+    private func invalidateRefresh() {
         guideGeneration += 1
         guideRefresh?.cancel()
         guideRefresh = nil
+    }
+
+    private func leaveGuide() {
+        invalidateRefresh()
+        resumeState = .ready
         playback.stop()
         showPlayer = false
         isPaused = false

@@ -13,6 +13,8 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
         if name.contains("FullscreenRotation") { app.launchArguments.append("-SyntheticRotation") }
         if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
+        if name.contains("ViewerSettings") { app.launchArguments.append("-SyntheticSettings") }
+        if name.contains("BackgroundResumes") { app.launchArguments.append("-SyntheticResume") }
         #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
@@ -273,6 +275,76 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertEqual(find("toggleMute").label, "Unmute")
         activate("toggleMute")
         XCTAssertEqual(find("toggleMute").label, "Mute")
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
+    }
+
+    private func waitForPlayingTitle(_ title: String) {
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playbackReady", title)
+        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 25),
+                      "Expected active playback after refreshing the guide: \(title)")
+    }
+
+    private func tapSettingsRow(_ id: String) {
+        let button = app.buttons[id]
+        for _ in 0..<3 {
+            if button.exists && button.isHittable { break }
+            app.swipeUp()
+        }
+        activate(id)
+    }
+
+    func testSavedSessionViewerSettingsAndReconnect() {
+        _ = find("playbackReady")
+        XCTAssertEqual(find("viewerSettings").label, "Settings")
+        activate("viewerSettings")
+        XCTAssertEqual(find("settingsServer").label, "Household")
+        XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
+        XCTAssertEqual(find("settingsProfile").label, "Family")
+        tapSettingsRow("settingsQuality-360")
+        XCTAssertTrue(find("settingsQuality-360").isSelected)
+        activate("settingsDone")
+        _ = find("playbackReady")
+        activate("viewerSettings")
+        tapSettingsRow("settingsReconnect")
+        // This title is available only after revalidating the saved session.
+        waitForPlayingTitle("Reconnected")
+        _ = selectedGuideRow(101)
+        XCTAssertFalse(app.buttons["signIn"].exists)
+    }
+
+    private func backgroundAndReturn() {
+        // Activate the existing process. Relaunching would test cold startup.
+        XCUIDevice.shared.press(.home)
+        let background = NSPredicate { object, _ in
+            guard let app = object as? XCUIApplication else { return false }
+            return app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }
+        let hidden = XCTNSPredicateExpectation(predicate: background, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 15), .completed)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+    }
+
+    func testSavedSessionBackgroundResumesLiveButKeepsPause() {
+        openFirstChannel()
+        waitForChannel(101)
+        backgroundAndReturn()
+        _ = find("retryResume")
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+        activate("retryResume")
+        waitForPlayingTitle("Channel 101 resumed")
+        activate("playPause")
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        backgroundAndReturn()
+        let paused = NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                 "playingChannel", "Channel 101 paused return")
+        XCTAssertTrue(app.staticTexts.matching(paused).firstMatch.waitForExistence(timeout: 25))
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        XCTAssertTrue(find("playPause").isEnabled)
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+        activate("playPause")
+        waitForPlayingTitle("Channel 101 paused return")
         activate("closePlayer")
         _ = selectedGuideRow(101)
     }

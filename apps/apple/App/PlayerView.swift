@@ -55,7 +55,7 @@ struct PlayerView: View {
                 ZStack {
                     FullscreenVideo(player: playback.player)
                         .frame(width: geometry.size.width, height: geometry.size.height)
-                    PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+                    ViewerFeedback(model: model, playback: playback)
                     VStack {
                         Spacer()
                         PlaybackCaption(text: playback.caption)
@@ -81,7 +81,7 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(showingControls ? "Hide controls" : "Show controls")
             .accessibilityIdentifier("togglePlayerControls")
-            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+            ViewerFeedback(model: model, playback: playback)
             VStack(spacing: 0) {
                 if showingControls {
                     HStack(spacing: 8) {
@@ -135,6 +135,7 @@ struct PlayerView: View {
         Button { model.stepChannel(-1) } label: {
             Image(systemName: "chevron.up")
         }
+        .disabled(model.resumeState != .ready)
         .accessibilityLabel("Previous channel")
         .accessibilityIdentifier("previousChannel")
         #if os(tvOS)
@@ -146,6 +147,7 @@ struct PlayerView: View {
         Button { model.stepChannel(1) } label: {
             Image(systemName: "chevron.down")
         }
+        .disabled(model.resumeState != .ready)
         .accessibilityLabel("Next channel")
         .accessibilityIdentifier("nextChannel")
         #if os(tvOS)
@@ -157,7 +159,7 @@ struct PlayerView: View {
         Button(action: model.togglePause) {
             Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
         }
-        .disabled(!model.isPaused && playback.state != .playing)
+        .disabled(model.resumeState != .ready || (!model.isPaused && playback.state != .playing))
         .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
         .accessibilityIdentifier("playPause")
         #if os(tvOS)
@@ -205,6 +207,33 @@ private struct PhonePlayerButtonStyle: ButtonStyle {
     }
 }
 #endif
+
+// A failed foreground check must retry the account and guide, never
+// send the old playback selection directly to the tune endpoint.
+struct ViewerFeedback: View {
+    @ObservedObject var model: ViewerModel
+    @ObservedObject var playback: PlaybackController
+
+    var body: some View {
+        switch model.resumeState {
+        case .ready:
+            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+        case .checking:
+            ProgressView("Refreshing guide…")
+                .padding()
+                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
+        case .offline:
+            VStack(spacing: 8) {
+                Text("Couldn’t refresh the guide.").font(.callout)
+                Button("Try Again") { Task { await model.refreshGuide() } }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("retryResume")
+            }
+            .padding()
+            .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
 
 struct PlaybackFeedback: View {
     let state: PlaybackState

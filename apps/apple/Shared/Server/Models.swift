@@ -39,6 +39,13 @@ public struct Profile: Decodable, Identifiable, Sendable {
         return value.flatMap { $0.isEmpty ? nil : $0 } ?? "en"
     }
 
+    /// Older servers used a Boolean instead of the subtitle mode string.
+    public var effectiveSubtitleMode: String {
+        let configured = subtitleMode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if configured.isEmpty || configured == "null" { return subtitlesEnabled == true ? "always" : "off" }
+        return configured
+    }
+
     public static func isValidPIN(_ value: String) -> Bool {
         (4...6).contains(value.utf8.count) && value.utf8.allSatisfy { (48...57).contains($0) }
     }

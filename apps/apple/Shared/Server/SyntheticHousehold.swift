@@ -37,6 +37,7 @@ final class SyntheticHousehold: URLProtocol {
         defer { lock.unlock() }
         let arguments = ProcessInfo.processInfo.arguments
         if path == "/api/auth/status" {
+            validations += 1
             savedSessionValidated = !arguments.contains("-SyntheticRevokedSession")
         } else if path == "/api/playback/status" && arguments.contains("-SyntheticPlaybackRevocation") {
             savedSessionValidated = false
@@ -57,21 +58,42 @@ final class SyntheticHousehold: URLProtocol {
     }
 
     private static let rotationJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticRotation")
-    private nonisolated(unsafe) static var rotationGrants = 0
-    private nonisolated(unsafe) static var rotationActive = false
+    private static let resumeJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticResume")
+    private static let settingsJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticSettings")
+    private nonisolated(unsafe) static var validations = 0
+    private nonisolated(unsafe) static var profileCheck = 0
+    private nonisolated(unsafe) static var guideCheck = 0
+    private nonisolated(unsafe) static var grants = 0
+    private nonisolated(unsafe) static var activeLease = false
 
-    // Only the initial preview and explicit Rejoin Live may take a lease.
-    // Rebuilding the player on rotation would exhaust this fixture's grants.
-    private static func rotationLease(method: String?) -> Bool {
+    // Expose a new title only after a fresh session, profile and guide.
+    // Simulate one outage during the first return from the background.
+    private static func checkedGuide(profiles: Bool = false) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        if profiles { profileCheck = validations }
+        else if profileCheck == validations { guideCheck = validations }
+        return guideCheck
+    }
+
+    private static func lifecycleLease(method: String?) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if method == "DELETE" {
-            rotationActive = false
+            activeLease = false
             return true
         }
-        guard method == "POST", !rotationActive, rotationGrants < 2 else { return false }
-        rotationGrants += 1
-        rotationActive = true
+        guard method == "POST", !activeLease else { return false }
+        if rotationJourney {
+            // Only preview and Rejoin Live may acquire streams.
+            guard grants < 2 else { return false }
+        } else {
+            // Launch, successful retry after the outage, then explicit rejoin.
+            let expected = [1, 3, 4]
+            guard grants < expected.count, guideCheck == expected[grants] else { return false }
+        }
+        grants += 1
+        activeLease = true
         return true
     }
 
@@ -188,6 +210,7 @@ final class SyntheticHousehold: URLProtocol {
                 client?.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
                 return
             }
+            _ = Self.checkedGuide(profiles: true)
             var family: [String: Any] = ["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false]
             if Self.trackJourney {
                 family["subtitleMode"] = "other_audio"
@@ -202,6 +225,11 @@ final class SyntheticHousehold: URLProtocol {
             let valid = body()["pin"] as? String == "1234"
             send(["valid": valid], status: valid ? 200 : 401)
         case "/api/guide":
+            let check = Self.checkedGuide()
+            if Self.resumeJourney && check == 2 {
+                client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+                return
+            }
             _ = Self.familyTier(requestingGuide: true)
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let tier = query?.first { $0.name == "audienceTier" }?.value
@@ -254,15 +282,17 @@ final class SyntheticHousehold: URLProtocol {
             case "young_child": visible = []
             default: return send(["error": "Missing profile filter"], status: 400)
             }
+            let suffix = Self.resumeJourney && check >= 3 ? (check == 3 ? " resumed" : " paused return") : ""
             let rows: [[String: Any]] = visible.map { channel in
-                ["channelId": channel, "number": channel, "name": "Channel \(channel)",
-                 "programs": [["mediaFileId": channel, "kind": "program", "title": "Test show \(channel)",
+                let title = Self.settingsJourney && check > 1 ? "Reconnected" : "Test show \(channel)"
+                return ["channelId": channel, "number": channel, "name": "Channel \(channel)\(suffix)",
+                 "programs": [["mediaFileId": channel, "kind": "program", "title": title,
                                "startsAt": stamp(-30), "endsAt": stamp(1200)]]]
             }
             send(rows)
         case "/api/playback/sessions":
-            if Self.rotationJourney && !Self.rotationLease(method: request.httpMethod) {
-                return send(["error": "Unexpected lease during rotation"], status: 400)
+            if (Self.rotationJourney || Self.resumeJourney) && !Self.lifecycleLease(method: request.httpMethod) {
+                return send(["error": "Unexpected lifecycle lease"], status: 400)
             }
             if request.httpMethod == "DELETE" { send([String: String](), status: 204) }
             else if Self.consumeCapacityFailure() {
@@ -307,7 +337,7 @@ final class SyntheticHousehold: URLProtocol {
                 "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
                 "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0
             ]
-            if Self.rotationJourney { stream["entryEndsAt"] = stamp(180) }
+            if Self.rotationJourney || Self.resumeJourney || Self.settingsJourney { stream["entryEndsAt"] = stamp(180) }
             if Self.trackJourney {
                 guard channel == 101, let index = Self.trackIndex(tune: path == "/api/playback/status" ? nil : tune)
                 else { return send(["error": "Unexpected audio track or media file"], status: 400) }
