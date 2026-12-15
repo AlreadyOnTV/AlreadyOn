@@ -18,7 +18,6 @@ struct GuideView: View {
     @Namespace private var guideFocus
     @FocusState private var profileFocused: Bool
     @FocusState private var previewFocused: Bool
-    @State private var pendingRow: Int64?
     #else
     @State private var showingSettings = false
     #endif
@@ -51,14 +50,17 @@ struct GuideView: View {
                         moveFocus(direction, in: scroll)
                     }
                     .onExitCommand {
-                        pendingRow = nil
                         profileFocused = true
                     }
                 }
                 .frame(maxWidth: 1600)
                 .frame(maxWidth: .infinity)
                 .focusScope(guideFocus)
-                .onAppear { restoreFocus(in: scroll) }
+                .task {
+                    await Task.yield()
+                    guard !Task.isCancelled, !model.showPlayer else { return }
+                    restoreFocus(in: scroll)
+                }
                 #endif
             }
             .background(ViewerPalette.background.ignoresSafeArea())
@@ -321,25 +323,34 @@ struct GuideView: View {
     }
 
     private func guide(at date: Date) -> some View {
-        LazyVStack(alignment: .leading, spacing: 7) {
-            if !stackedRows {
-                HStack(spacing: 14) {
-                    Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
-                    Text("On Now").frame(maxWidth: .infinity, alignment: .leading)
-                    #if os(tvOS)
-                    Text("Up Next").frame(maxWidth: .infinity, alignment: .leading)
-                    #endif
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(ViewerPalette.quiet)
-                .padding(.horizontal, Self.rowPadding)
-                .accessibilityHidden(true)
-            }
+        #if os(tvOS)
+        // Register every remote focus target before restoring a distant
+        // selection. A lazy stack can omit the entire next live region.
+        VStack(alignment: .leading, spacing: 7) { guideRows(at: date) }
+        #else
+        LazyVStack(alignment: .leading, spacing: 7) { guideRows(at: date) }
+        #endif
+    }
 
-            ForEach(model.channels) { channel in
-                channelRow(channel, at: date)
-                    .id(channel.id)
+    @ViewBuilder
+    private func guideRows(at date: Date) -> some View {
+        if !stackedRows {
+            HStack(spacing: 14) {
+                Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
+                Text("On Now").frame(maxWidth: .infinity, alignment: .leading)
+                #if os(tvOS)
+                Text("Up Next").frame(maxWidth: .infinity, alignment: .leading)
+                #endif
             }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(ViewerPalette.quiet)
+            .padding(.horizontal, Self.rowPadding)
+            .accessibilityHidden(true)
+        }
+
+        ForEach(model.channels) { channel in
+            channelRow(channel, at: date)
+                .id(channel.id)
         }
     }
 
@@ -407,14 +418,6 @@ struct GuideView: View {
         .focused($focusedChannel, equals: channel.id)
         #if os(tvOS)
         .prefersDefaultFocus(selected && current != nil, in: guideFocus)
-        // A distant lazy row can receive focus only once it has appeared.
-        .task(id: pendingRow == channel.id) {
-            guard pendingRow == channel.id else { return }
-            await Task.yield()
-            guard !Task.isCancelled, pendingRow == channel.id, !model.showPlayer else { return }
-            pendingRow = nil
-            if current != nil { focusedChannel = channel.id }
-        }
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("channel-\(channel.id)")
@@ -435,7 +438,7 @@ struct GuideView: View {
     // Browsing does not tune or wrap. Up from the first live row returns
     // to the preview even when disabled channels precede that row.
     private func moveFocus(_ direction: MoveCommandDirection, in scroll: ScrollViewProxy) {
-        guard let id = pendingRow ?? focusedChannel,
+        guard let id = focusedChannel,
               let index = model.channels.firstIndex(where: { $0.id == id }) else { return }
         let now = Date()
         switch direction {
@@ -456,8 +459,12 @@ struct GuideView: View {
     }
 
     private func reveal(_ id: Int64, in scroll: ScrollViewProxy) {
-        pendingRow = id
         scroll.scrollTo(id, anchor: .center)
+        Task { @MainActor in
+            await Task.yield()
+            guard !model.showPlayer else { return }
+            focusedChannel = id
+        }
     }
     #endif
 

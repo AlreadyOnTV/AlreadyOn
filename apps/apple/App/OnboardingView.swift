@@ -86,6 +86,13 @@ private struct ServerForm: View {
                 .disabled(!canConnect)
         }
         .defaultFocus($focus, canConnect ? .connect : .address)
+        // The enclosing scroll view can focus the first field before
+        // the saved address is available to its default focus pass.
+        .task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            focus = canConnect ? .connect : .address
+        }
         .onChange(of: model.isBusy) { _, busy in
             if !busy && model.error != nil { focus = .address }
         }
