@@ -20,7 +20,7 @@ A missing profile or changed tier or PIN requirement stops playback. Edit prefer
 
 On iPhone, open Settings from the guide to review your server and preferences, adjust quality, reconnect or sign out. Reconnect validates the saved session and requires locked profiles to unlock again.
 
-Backgrounding releases playback. Returning checks your account, profile and lineup before rejoining live. Paused playback stays paused. If offline, use Try Again after reconnecting.
+Backgrounding releases playback. Returning checks your account, profile and lineup before rejoining live. Paused playback stays paused. If offline, use Try Again after reconnecting. A required password change signs you out so you can update it on the web.
 
 ## Watch
 

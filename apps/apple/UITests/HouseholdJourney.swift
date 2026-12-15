@@ -307,7 +307,8 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertEqual(find("settingsProfile").label, "Family")
         tapSettingsRow("settingsQuality-360")
         XCTAssertTrue(find("settingsQuality-360").isSelected)
-        activate("settingsDone")
+        // The navigation bar also gives its wrapper this identifier.
+        app.buttons["settingsDone"].tap()
         _ = find("playbackReady")
         activate("viewerSettings")
         tapSettingsRow("settingsReconnect")
@@ -315,6 +316,10 @@ final class HouseholdJourney: XCTestCase {
         waitForPlayingTitle("Reconnected")
         _ = selectedGuideRow(101)
         XCTAssertFalse(app.buttons["signIn"].exists)
+        activate("viewerSettings")
+        tapSettingsRow("settingsSignOut")
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
     }
 
     private func backgroundAndReturn() {

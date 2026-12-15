@@ -284,7 +284,7 @@ final class ViewerModel: ObservableObject {
                     return
                 }
                 if status.mustChangePassword == true {
-                    leaveAccount()
+                    await signOut()
                     error = ViewerError.passwordChangeRequired.localizedDescription
                     return
                 }
