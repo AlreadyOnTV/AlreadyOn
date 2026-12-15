@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 @testable import AlreadyOnCore
 
-// Only media bytes cross the runner's loopback interface. The real controller
+// Only readiness and media use the runner’s loopback server. The controller
 // negotiates, polls and releases its lease against an in-memory API.
 final class MediaPlaybackTests: XCTestCase {
     private struct Fixture: Decodable {
@@ -43,6 +43,11 @@ final class MediaPlaybackTests: XCTestCase {
     @MainActor
     private func play(_ mode: TunedStream.Plan.Mode, handoff: Bool = false) async throws {
         let (address, trust) = try endpoint()
+        // A real viewer has already reached this HTTPS origin to sign in.
+        // The in-memory management API skips that first simulator handshake.
+        let probe = ServerClient(address: address, trust: trust)
+        let body = try await probe.requestData(path: "/healthz", useSession: false, timeout: 45)
+        XCTAssertTrue(body.isEmpty)
         let api = MediaAPI(mode: mode, address: address, handoff: handoff)
         let store = SessionStore(synthetic: true, fixtureAddress: address)
         let client = ServerClient(syntheticStore: store, fixtureAddress: address, fixtureTrust: trust) {

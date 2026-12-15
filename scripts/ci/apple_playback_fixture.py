@@ -110,6 +110,15 @@ def serve(movie):
 
         def do_GET(self):
             path, _, query = self.path.partition('?')
+            # Let the simulator establish private HTTPS before the timed
+            # playback journey. This endpoint serves no media or secrets.
+            if path == '/healthz':
+                if query or 'Cookie' in self.headers or 'Authorization' in self.headers:
+                    self.send_error(403)
+                    return
+                self.send_response(204)
+                self.end_headers()
+                return
             if path not in files:
                 self.send_error(404)
                 return

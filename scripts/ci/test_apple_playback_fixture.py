@@ -69,6 +69,13 @@ class PlaybackFixtureTests(unittest.TestCase):
             finally:
                 connection.close()
 
+    def test_readiness_is_credential_free_and_returns_no_media(self):
+        status, _, body = self.request('/healthz')
+        self.assertEqual((status, body), (204, b''))
+        self.assertEqual(self.request('/healthz?token=fixture')[0], 403)
+        self.assertEqual(self.request('/healthz', Cookie='session=fixture')[0], 403)
+        self.assertEqual(self.request('/healthz', Authorization='Bearer fixture')[0], 403)
+
     def test_all_resources_require_the_scoped_token_alone(self):
         for resource in ('source', 'index.m3u8', 'segment-000000000.ts'):
             path = '/media/101/' + resource
