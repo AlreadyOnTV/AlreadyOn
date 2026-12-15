@@ -17,3 +17,27 @@ enum PlaybackRecovery {
         return nil
     }
 }
+
+// An AVPlayerItem can remain ready while its media clock is stalled.
+// Use monotonic elapsed time, independent of wall-clock changes and HLS dates.
+struct PlaybackProgress {
+    private var position: Double?
+    private var lastAdvance: ContinuousClock.Instant
+    private(set) var advancing = false
+
+    init(now: ContinuousClock.Instant) {
+        lastAdvance = now
+    }
+
+    mutating func observe(_ seconds: Double, now: ContinuousClock.Instant) throws {
+        if seconds.isFinite {
+            if let previous = position, seconds > previous {
+                lastAdvance = now
+                advancing = true
+            }
+            // Small backward corrections must not repeatedly count the same frame.
+            position = max(position ?? seconds, seconds)
+        }
+        guard now < lastAdvance + .seconds(15) else { throw PlaybackProblem.timeout }
+    }
+}

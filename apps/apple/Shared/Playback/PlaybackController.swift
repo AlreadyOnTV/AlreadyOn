@@ -324,7 +324,24 @@ public final class PlaybackController: ObservableObject {
         let elapsed = start.duration(to: .now).components
         let adjustment = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         if let date = timing.date {
-            guard item.seek(to: date.addingTimeInterval(adjustment), completionHandler: nil) else { throw PlaybackProblem.player }
+            // The immediate result only reports acceptance. Wait
+            // for the new HLS timebase before playing a replacement item.
+            let (results, completion) = AsyncStream<Bool>.makeStream()
+            guard item.seek(to: date.addingTimeInterval(adjustment), completionHandler: { finished in
+                completion.yield(finished)
+                completion.finish()
+            }) else { throw PlaybackProblem.player }
+            let seekDeadline = min(end, start + .seconds(45))
+            let timeout = Task {
+                try await Task.sleep(until: seekDeadline, clock: .continuous)
+                completion.finish()
+            }
+            defer { timeout.cancel() }
+            var iterator = results.makeAsyncIterator()
+            let finished = await iterator.next()
+            try Task.checkCancellation()
+            guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
+            guard finished == true else { throw PlaybackProblem.player }
         } else {
             let target = CMTime(seconds: timing.offset + adjustment, preferredTimescale: 600)
             guard await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -339,11 +356,13 @@ public final class PlaybackController: ObservableObject {
         selectedAudio = audioTracks.first { $0.id == stream.plan.audioTrackIndex }?.id
         if let profile = selection?.profile { loadSubtitle(tracks.reconcile(stream, profile: profile)) }
         player.play()
-        while player.timeControlStatus != .playing {
+        var progress = PlaybackProgress(now: .now)
+        while player.timeControlStatus != .playing || !progress.advancing {
             guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
             guard item.status != .failed, ContinuousClock.now < start + .seconds(45) else {
                 throw PlaybackProblem.player
             }
+            try progress.observe(item.currentTime().seconds, now: .now)
             try await Task.sleep(for: .milliseconds(100))
         }
         try Task.checkCancellation()
@@ -354,6 +373,7 @@ public final class PlaybackController: ObservableObject {
             try await Task.sleep(until: min(end, ContinuousClock.now + .milliseconds(250)), clock: .continuous)
             guard ContinuousClock.now < end else { break }
             guard item.status != .failed else { throw PlaybackProblem.player }
+            try progress.observe(item.currentTime().seconds, now: .now)
             if let cues {
                 var seconds = item.currentTime().seconds
                 if stream.plan.mode != .direct {

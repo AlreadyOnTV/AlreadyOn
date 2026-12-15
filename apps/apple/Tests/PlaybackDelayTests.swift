@@ -20,6 +20,21 @@ final class PlaybackDelayTests: XCTestCase {
         }
     }
 
+    func testStalledItemRecoversOnlyAfterSustainedLackOfProgress() throws {
+        let start = ContinuousClock.now
+        var progress = PlaybackProgress(now: start)
+        try progress.observe(5, now: start)
+        try progress.observe(5, now: start + .seconds(10))
+        XCTAssertFalse(progress.advancing)
+        try progress.observe(5.25, now: start + .seconds(11))
+        XCTAssertTrue(progress.advancing)
+        try progress.observe(.nan, now: start + .seconds(22))
+        try progress.observe(5.2, now: start + .seconds(25))
+        XCTAssertThrowsError(try progress.observe(5.2, now: start + .seconds(26))) { error in
+            XCTAssertEqual(PlaybackRecovery.delay(for: error, failures: 0), .seconds(5))
+        }
+    }
+
     func testTemporaryFailuresAndRejectedMedia() {
         XCTAssertEqual(PlaybackRecovery.delay(for: URLError(.timedOut), failures: 0), .seconds(5))
         XCTAssertEqual(PlaybackRecovery.delay(for: PlaybackProblem.player, failures: 0), .seconds(5))
