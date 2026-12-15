@@ -1,0 +1,29 @@
+import XCTest
+@testable import AlreadyOnCore
+
+// Run the wire response through the same parser as the management client.
+final class PlaybackDelayTests: XCTestCase {
+    func testRetryHintsAndBudget() throws {
+        func delay(_ hint: String, failures: Int = 0) throws -> Duration? {
+            let url = try XCTUnwrap(URL(string: "https://fixture.alreadyon.test/api/playback/sessions"))
+            let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil,
+                                                      headerFields: ["Retry-After": hint]))
+            let error = ServerClient.failure(reply, path: url.path, data: Data())
+            return PlaybackRecovery.delay(for: error, failures: failures)
+        }
+        XCTAssertEqual(try delay("0"), .seconds(1))
+        XCTAssertEqual(try delay("2", failures: 4), .seconds(2))
+        XCTAssertNil(try delay("2", failures: 5))
+        XCTAssertNil(try delay("3600"))
+        for bad in ["inf", "NaN", "-1", "1e200"] {
+            XCTAssertEqual(try delay(bad), .seconds(5))
+        }
+    }
+
+    func testTemporaryFailuresAndRejectedMedia() {
+        XCTAssertEqual(PlaybackRecovery.delay(for: URLError(.timedOut), failures: 0), .seconds(5))
+        XCTAssertEqual(PlaybackRecovery.delay(for: PlaybackProblem.player, failures: 0), .seconds(5))
+        XCTAssertNil(PlaybackRecovery.delay(for: PlaybackProblem.invalidMedia, failures: 0))
+        XCTAssertNil(PlaybackRecovery.delay(for: ServerConnectionError.invalidCertificate, failures: 0))
+    }
+}

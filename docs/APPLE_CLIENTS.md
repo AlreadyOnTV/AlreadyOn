@@ -24,11 +24,13 @@ Both viewers request 12 hours of programs for the selected audience from `GET /a
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
-The guide clock shows device-local time in the profile’s clock format. The clock, preview title and rows update together at minute and program boundaries, independently of the 30-second guide refresh. Returning from fullscreen or the background updates the guide immediately. Programs use UTC instants from the start up to, but excluding, the end. This keeps the two occurrences of a repeated local hour distinct when daylight saving time ends.
+Guide rows, clock and preview follow device-local time and profile format. They update at minute and program boundaries, on return and during 30-second refreshes. UTC intervals exclude their end, distinguishing repeated daylight saving hours.
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player.
 
 The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support separately. It reuses the results in memory for up to 24 hours. If no compatible pair is available, Retry checks again before requesting a stream. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the reported decoder limit, at most 1080p.
+
+Temporary failures allow five retries with fresh leases and server delays. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
 
 The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. Channel changes and airing transitions wait for lease cleanup. The viewer skips entries that expire during preparation. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 

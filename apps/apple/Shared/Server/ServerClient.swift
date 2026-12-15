@@ -317,7 +317,12 @@ public final class ServerClient: Sendable {
     static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
         let status = response.statusCode
         let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.code
-        let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+        // The Go API sends delay seconds. Reject malformed and non-finite
+        // values before converting a peer-provided delay into a Duration.
+        let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap { value -> TimeInterval? in
+            guard value.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = UInt(value) else { return nil }
+            return TimeInterval(seconds)
+        }
         // Logout carries an already-cleared credential, never the active session.
         let expires = path != "/api/auth/logout" && status == 401 &&
             response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer"
@@ -325,6 +330,11 @@ public final class ServerClient: Sendable {
         switch (status, code) {
         case (_, "server_starting"): message = "The server is starting. Try again shortly."
         case (_, "stream_limit"): message = "All streams for this account are in use."
+        case (503, "stream_capacity"): message = "The server is busy. Try again shortly."
+        case (422, "server_capacity_measurement_unavailable"):
+            message = "The server needs a capacity measurement for this conversion. Ask the owner to run the capacity test."
+        case (422, "server_capacity_unsustainable"):
+            message = "The server cannot sustain this quality. Choose a lower quality in Playback Options."
         case (_, "source_missing"), (_, "source_unavailable"): message = "This program’s source is unavailable."
         case (_, "playback_session_invalid"): message = "This playback session has ended. Try tuning again."
         case (_, "password_change_required"): message = "Change your password in the server’s web interface before signing in."

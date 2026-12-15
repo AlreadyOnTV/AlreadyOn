@@ -58,7 +58,7 @@ public final class PlaybackController: ObservableObject {
     public func selectQuality(_ height: Int) {
         guard qualityHeights.contains(height), height != maxHeight else { return }
         maxHeight = height
-        retry()
+        if state != .idle { retry() }
     }
 
     /// Only a challenged account session ends the viewer. A scoped playback
@@ -176,11 +176,9 @@ public final class PlaybackController: ObservableObject {
                         onSessionExpired?(selection.client)
                         return
                     }
-                    let transient = error is URLError || error is PlaybackProblem ||
-                        [409, 410, 503].contains(response?.status ?? 0) ||
-                        (response?.status == 401 && response?.isSessionExpired == false)
-                    guard transient, failures < 5 else {
-                        state = .failed(response?.localizedDescription ?? PlaybackProblem.player.localizedDescription)
+                    guard let delay = PlaybackRecovery.delay(for: error, failures: failures) else {
+                        state = .failed(response?.localizedDescription ?? (error as? PlaybackProblem)?.localizedDescription
+                                        ?? PlaybackProblem.player.localizedDescription)
                         return
                     }
                     if case PlaybackProblem.player = error {
@@ -192,7 +190,7 @@ public final class PlaybackController: ObservableObject {
                     }
                     failures += 1
                     state = .recovering
-                    try? await Task.sleep(for: .seconds(max(1, response?.retryAfter ?? 5)))
+                    try? await Task.sleep(for: delay)
                 }
             }
         }
