@@ -4,17 +4,17 @@ The [SwiftUI targets](../apps/apple/project.yml) for iOS 17+ and tvOS 17+ share 
 
 ## Connect to the household server
 
-On iPhone, follow the server, sign-in and profile steps. Allow local network access when prompted. Enter the hostname or IP and optional port, for example `media.local:19900`. HTTPS defaults to port 443. Bracket IPv6 addresses with ports. Manual entry works across [routed networks](TV_PAIRING_NETWORKS.md). Change Server returns to the address field.
+Follow the server, sign-in and profile steps. Allow local network access when prompted. Enter the hostname or IP and optional port, for example `media.local:19900`. HTTPS defaults to port 443. Bracket IPv6 addresses with ports. Manual entry works across [routed networks](TV_PAIRING_NETWORKS.md). Change Server returns to the address field.
 
 The viewer tries normal HTTPS first. For private certificates, it retrieves a public trust offer without credentials and verifies the server. Compare the fingerprint with the owner before approving. Renewals under the same authority work automatically. A changed authority requires new approval on an allowed network. Going back preserves the old authority. Approving a replacement clears the local session. Never install device-wide exceptions.
 
-Sign in with your username and 6–12 digit TV PIN from the WebUI. iPhone clears rejected PINs. The viewer stores the server cookie in Keychain and validates it before restoring an unlocked profile. Sign Out clears the local session and profile selection before requesting logout. Revoke remaining sessions on the server if unreachable.
+Sign in with your username and 6–12 digit TV PIN from the WebUI. Both apps clear rejected PINs. The viewer stores the server cookie in Keychain and validates it before restoring an unlocked profile. Sign Out clears the local session and profile selection before requesting logout. Revoke remaining sessions on the server if unreachable.
 
 Login sends no saved cookie and requires authenticated status and an instance cookie. Management writes use the exact HTTPS origin. Account revocation returns to sign-in. Playback token expiry allows retuning.
 
 ## Profiles and preferences
 
-Tap the profile name in the guide to switch. This clears the previous selection without signing out. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The viewer requests the guide for the selected household audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
+Select the profile name in the guide to switch. On Apple TV, press Back from a channel to focus that control. This clears the previous selection without signing out. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The viewer requests the guide for the selected household audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
 
 A missing profile or changed tier or PIN requirement stops playback. Edit preferences in the WebUI. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
 
@@ -26,7 +26,7 @@ Backgrounding releases playback. Returning checks your account, profile and line
 
 The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
 
-On iPhone, the guide reveals the selected row on entry and return from fullscreen. Progress bars follow the current program. Pull down to refresh without losing your place. Larger text sizes stack channel and program details. VoiceOver identifies selected channels and locked profiles.
+Both guides reveal the selected row on entry and return from fullscreen. Apple TV keeps the preview visible while browsing live rows. On iPhone, progress bars follow the current program. Pull down to refresh without losing your place. Larger text sizes stack channel and program details. VoiceOver identifies selected channels and locked profiles.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 

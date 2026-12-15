@@ -12,14 +12,16 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
         if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
         if name.contains("FullscreenRotation") { app.launchArguments.append("-SyntheticRotation") }
-        if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         if name.contains("ViewerSettings") { app.launchArguments.append("-SyntheticSettings") }
         if name.contains("BackgroundResumes") { app.launchArguments.append("-SyntheticResume") }
         if name.contains("OfflineGuide") {
             app.launchArguments += ["-SyntheticOfflineGuide", "-UIPreferredContentSizeCategoryName",
                                     "UICTContentSizeCategoryAccessibilityL"]
         }
+        #elseif os(tvOS)
+        if name.contains("WrongAccountPIN") { app.launchArguments.append("-SyntheticWrongAccountPIN") }
         #endif
+        if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
         if name.contains("SavedSession") { app.launchArguments.append("-SyntheticSavedSession") }
@@ -69,6 +71,75 @@ final class HouseholdJourney: XCTestCase {
         #endif
         activate("signIn")
     }
+
+    #if os(tvOS)
+    func testRemoteReturnsFromSignInToServer() {
+        _ = find("onboardingBrand")
+        waitForFocus("connectServer")
+        XCUIRemote.shared.press(.up)
+        waitForFocus("serverAddress")
+        XCUIRemote.shared.press(.down)
+        activate("connectServer")
+        waitForFocus("username")
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("connectServer")
+        XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
+        XCTAssertFalse(app.secureTextFields["tvPIN"].exists)
+    }
+
+    func testRemoteWrongAccountPINReturnsFocusToPIN() {
+        signIn()
+        _ = find("viewerError")
+        waitForFocus("tvPIN")
+        XCTAssertEqual(find("username").value as? String, "viewer")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+    }
+
+    func testRemoteSwitchesProfilesAfterCancellingGuestPIN() {
+        signIn()
+        activate("profile-1")
+        _ = find("playbackReady")
+        waitForFocus("channel-101")
+        XCUIRemote.shared.press(.menu)
+        activate("changeProfile")
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        activate("profile-2")
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.menu)
+        activate("profile-2")
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.down)
+        activate("unlockProfile")
+        waitForFocus("channel-103")
+        _ = find("playbackReady")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    func testSavedSessionLongGuideRestoresRemoteFocusAfterChannelChange() {
+        waitForFocus("channel-130")
+        // Browsing past off-air rows must leave the preview selection alone.
+        XCUIRemote.shared.press(.down)
+        waitForFocus("channel-148")
+        XCTAssertFalse(find("channel-148").isSelected)
+        XCUIRemote.shared.press(.up)
+        waitForFocus("channel-130")
+        XCTAssertTrue(find("channel-130").isSelected)
+        activate("channel-130")
+        waitForChannel(130)
+        waitForFocus("closePlayer")
+        XCUIRemote.shared.press(.right)
+        waitForFocus("previousChannel")
+        XCUIRemote.shared.press(.right)
+        // Channels 131–147 are off air, so Next moves beyond the visible rows.
+        activate("nextChannel")
+        waitForChannel(148)
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-148")
+        XCTAssertTrue(find("channel-148").isSelected)
+    }
+    #endif
 
     func testRevokedSavedSessionRequiresSignIn() {
         _ = find("signIn")

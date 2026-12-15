@@ -16,6 +16,9 @@ struct GuideView: View {
     @FocusState private var focusedChannel: Int64?
     #if os(tvOS)
     @Namespace private var guideFocus
+    @FocusState private var profileFocused: Bool
+    @FocusState private var previewFocused: Bool
+    @State private var pendingRow: Int64?
     #else
     @State private var showingSettings = false
     #endif
@@ -35,21 +38,26 @@ struct GuideView: View {
                         PhoneSettings(model: model, playback: playback)
                     }
                 #else
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Self.spacing) {
-                        header
-                        if let channel = model.selectedChannel {
-                            featured(channel, at: guideDate)
-                        }
-                        guideTitle
-                        lineup
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    if let channel = model.selectedChannel {
+                        featured(channel, at: guideDate)
                     }
-                    .padding(.horizontal, Self.inset)
-                    .padding(.vertical, Self.spacing)
-                    .frame(maxWidth: 1600)
-                    .frame(maxWidth: .infinity)
-                    .focusScope(guideFocus)
+                    guideTitle
+                    ScrollView {
+                        lineup.padding(.horizontal, 18).padding(.vertical, 10)
+                    }
+                    .onMoveCommand { direction in
+                        moveFocus(direction, in: scroll)
+                    }
+                    .onExitCommand {
+                        pendingRow = nil
+                        profileFocused = true
+                    }
                 }
+                .frame(maxWidth: 1600)
+                .frame(maxWidth: .infinity)
+                .focusScope(guideFocus)
                 .onAppear { restoreFocus(in: scroll) }
                 #endif
             }
@@ -210,6 +218,9 @@ struct GuideView: View {
             .accessibilityLabel("Change profile")
             .accessibilityValue(Text(model.profile?.name ?? ""))
             .accessibilityIdentifier("changeProfile")
+            #if os(tvOS)
+            .focused($profileFocused)
+            #endif
             #if os(iOS)
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
@@ -269,6 +280,9 @@ struct GuideView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open player for \(channel.name)")
             .accessibilityIdentifier("openPlayer")
+            #if os(tvOS)
+            .focused($previewFocused)
+            #endif
             .disabled(model.resumeState != .ready || channel.currentAiring(at: date) == nil)
             if !model.showPlayer { ViewerFeedback(model: model, playback: playback) }
         }
@@ -392,11 +406,17 @@ struct GuideView: View {
         .buttonStyle(.plain)
         .focused($focusedChannel, equals: channel.id)
         #if os(tvOS)
-        .prefersDefaultFocus(selected || (model.selectedChannelID == nil && channel.id == model.channels.first?.id), in: guideFocus)
+        .prefersDefaultFocus(selected && current != nil, in: guideFocus)
+        // A distant lazy row can receive focus only once it has appeared.
+        .task(id: pendingRow == channel.id) {
+            guard pendingRow == channel.id else { return }
+            await Task.yield()
+            guard !Task.isCancelled, pendingRow == channel.id, !model.showPlayer else { return }
+            pendingRow = nil
+            if current != nil { focusedChannel = channel.id }
+        }
         #endif
-        #if os(iOS)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        #endif
         .accessibilityIdentifier("channel-\(channel.id)")
         .accessibilityLabel(label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? ""))
         .disabled(model.resumeState != .ready || current == nil)
@@ -408,14 +428,36 @@ struct GuideView: View {
 
     #if os(tvOS)
     private func restoreFocus(in scroll: ScrollViewProxy) {
-        guard let id = model.selectedChannelID ?? model.channels.first?.id else { return }
-        // Lazy rows must be on screen before tvOS can give one remote focus.
-        scroll.scrollTo(id, anchor: .center)
-        Task { @MainActor in
-            await Task.yield()
-            guard !model.showPlayer, model.selectedChannelID == id else { return }
-            focusedChannel = id
+        guard let channel = model.channels.playableChannel(from: model.selectedChannelID, step: 0, at: Date()) else { return }
+        reveal(channel.id, in: scroll)
+    }
+
+    // Browsing does not tune or wrap. Up from the first live row returns
+    // to the preview even when disabled channels precede that row.
+    private func moveFocus(_ direction: MoveCommandDirection, in scroll: ScrollViewProxy) {
+        guard let id = pendingRow ?? focusedChannel,
+              let index = model.channels.firstIndex(where: { $0.id == id }) else { return }
+        let now = Date()
+        switch direction {
+        case .up:
+            if let prior = model.channels[..<index].last(where: { $0.currentAiring(at: now) != nil }) {
+                reveal(prior.id, in: scroll)
+            } else if model.selectedChannel?.currentAiring(at: now) != nil {
+                previewFocused = true
+            } else {
+                profileFocused = true
+            }
+        case .down:
+            if let next = model.channels.dropFirst(index + 1).first(where: { $0.currentAiring(at: now) != nil }) {
+                reveal(next.id, in: scroll)
+            }
+        default: break
         }
+    }
+
+    private func reveal(_ id: Int64, in scroll: ScrollViewProxy) {
+        pendingRow = id
+        scroll.scrollTo(id, anchor: .center)
     }
     #endif
 
@@ -427,21 +469,9 @@ struct GuideView: View {
         #endif
     }
 
-    private static var inset: CGFloat {
-        #if os(tvOS)
-        60
-        #else
-        20
-        #endif
-    }
-
-    private static var spacing: CGFloat {
-        #if os(tvOS)
-        28
-        #else
-        20
-        #endif
-    }
+    #if os(iOS)
+    private static let inset: CGFloat = 20
+    #endif
 
     private static var rowPadding: CGFloat {
         #if os(tvOS)
