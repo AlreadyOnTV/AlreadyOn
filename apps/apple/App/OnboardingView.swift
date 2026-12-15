@@ -13,33 +13,59 @@ struct OnboardingView: View {
                 .toolbar(.hidden, for: .navigationBar)
         }
         #else
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                BrandHeader()
-                switch model.stage {
-                case .server: ServerForm(model: model)
-                case .trust: TrustForm(model: model)
-                case .signIn: SignInForm(model: model)
-                case .profiles:
-                    if let profile = model.lockedProfile {
-                        ProfilePINForm(model: model, profile: profile)
-                            .id(profile.id)
-                    } else {
-                        ProfilePicker(model: model)
-                    }
-                case .starting, .guide: EmptyView()
-                }
-                if let message = model.error { ViewerBanner(message: message) }
-                if model.isBusy { ProgressView().accessibilityLabel("Contacting server") }
+        HStack(spacing: 80) {
+            VStack(alignment: .leading, spacing: 32) {
+                Image("AlreadyOnHeader")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 380)
+                    .accessibilityLabel("AlreadyOn")
+                    .accessibilityIdentifier("onboardingBrand")
+                step("Server", icon: "server.rack", active: model.stage == .server || model.stage == .trust)
+                step("Account", icon: "person.crop.circle", active: model.stage == .signIn)
+                step("Profile", icon: "person.2", active: model.stage == .profiles)
                 BuildStamp()
+                if model.isBusy { ProgressView().accessibilityLabel("Contacting server") }
+                if let message = model.error { ViewerBanner(message: message) }
             }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(42)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(width: 510, alignment: .leading)
+            ScrollView {
+                VStack(alignment: .leading) {
+                    switch model.stage {
+                    case .server: ServerForm(model: model)
+                    case .trust: TrustForm(model: model)
+                    case .signIn: SignInForm(model: model)
+                    case .profiles:
+                        if let profile = model.lockedProfile {
+                            ProfilePINForm(model: model, profile: profile)
+                                .id(profile.id)
+                        } else {
+                            ProfilePicker(model: model)
+                        }
+                    case .starting, .guide: EmptyView()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(48)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 820)
+            .background(ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 28))
         }
+        .frame(maxWidth: 1600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ViewerPalette.background.ignoresSafeArea())
         #endif
     }
+
+    #if os(tvOS)
+    private func step(_ title: String, icon: String, active: Bool) -> some View {
+        Label(title, systemImage: icon)
+            .font(.title3.bold())
+            .foregroundStyle(active ? ViewerPalette.blue : ViewerPalette.quiet)
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+    #endif
 }
 
 #if os(tvOS)
@@ -65,7 +91,10 @@ private struct ServerForm: View {
                 .focused($focus, equals: .connect)
                 .disabled(!canConnect)
         }
-        .defaultFocus($focus, model.synthetic ? .connect : .address)
+        .defaultFocus($focus, canConnect ? .connect : .address)
+        .onChange(of: model.isBusy) { _, busy in
+            if !busy && model.error != nil { focus = .address }
+        }
     }
 
     private var canConnect: Bool { !model.isBusy && !model.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -79,30 +108,39 @@ private struct ServerForm: View {
 private struct TrustForm: View {
     @ObservedObject var model: ViewerModel
 
+    @FocusState private var backFocused: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(model.isReplacingTrust ? "Server certificate changed" : "Verify your server")
                 .font(.largeTitle.bold())
             Text(model.serverName).font(.title2)
-            Text("Compare this fingerprint with the certificate fingerprint in your AlreadyOn server’s TLS settings. Continue if they match.")
+            Text(model.addressInput).font(.callout.monospaced())
+            Text("Compare this SHA-256 fingerprint with the one in your server’s TLS settings. Accept only if they match.")
                 .foregroundStyle(ViewerPalette.quiet)
             if let trust = model.offeredTrust {
                 Text(trust.fingerprint)
                     .font(.callout.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.primary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .background(ViewerPalette.raised, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityLabel("SHA-256 fingerprint \(trust.fingerprint)")
             }
-            HStack {
+            VStack(alignment: .leading, spacing: 20) {
                 Button("Go Back", action: model.returnToServer)
+                    .focused($backFocused)
                     .buttonStyle(.bordered)
                 Button("Accept Server Certificate") { Task { await model.acceptTrust() } }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("acceptServerTrust")
             }
             .disabled(model.isBusy)
+        }
+        .defaultFocus($backFocused, true)
+        .onExitCommand {
+            if !model.isBusy { model.returnToServer() }
         }
     }
 }
