@@ -7,6 +7,9 @@ struct OnboardingView: View {
     @ObservedObject var model: ViewerModel
 
     var body: some View {
+        #if os(iOS)
+        PhoneOnboarding(model: model)
+        #else
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 BrandHeader()
@@ -32,6 +35,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(ViewerPalette.background.ignoresSafeArea())
+        #endif
     }
 
     private static var inset: CGFloat {
@@ -43,6 +47,7 @@ struct OnboardingView: View {
     }
 }
 
+#if os(tvOS)
 private struct ServerForm: View {
     @ObservedObject var model: ViewerModel
     @FocusState private var focus: Field?
@@ -118,7 +123,9 @@ private struct TrustForm: View {
     }
 }
 
-private struct SignInForm: View {
+#endif
+
+struct SignInForm: View {
     @ObservedObject var model: ViewerModel
     @State private var username = ""
     @State private var pin = ""
@@ -156,6 +163,7 @@ private struct SignInForm: View {
                     .focused($focus, equals: .signIn)
                     .disabled(!canSignIn)
                 Button("Change Server", action: model.returnToServer)
+                    .accessibilityIdentifier("changeServer")
                     .buttonStyle(.bordered)
                     .disabled(model.isBusy)
             }
@@ -187,7 +195,7 @@ private struct SignInForm: View {
     }
 }
 
-private struct ProfilePicker: View {
+struct ProfilePicker: View {
     @ObservedObject var model: ViewerModel
     @FocusState private var focusedProfile: Int64?
 
@@ -242,7 +250,7 @@ private var formActions: AnyLayout {
     #endif
 }
 
-private struct ProfilePINForm: View {
+struct ProfilePINForm: View {
     @ObservedObject var model: ViewerModel
     let profile: Profile
     @State private var pin = ""

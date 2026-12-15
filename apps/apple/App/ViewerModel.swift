@@ -36,6 +36,13 @@ final class ViewerModel: ObservableObject {
     private var guideRefresh: Task<Void, Never>?
     #if targetEnvironment(simulator)
     private var fixtureServer: RememberedServer?
+
+    // Manual UI journeys exercise the same blank forms as an installed app.
+    var seedSyntheticForms: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return synthetic && !arguments.contains("-SyntheticManualEntry") &&
+            !arguments.contains("-SyntheticManualCredentials")
+    }
     #endif
     private var started = false
     private var isBackgrounded = false
@@ -45,7 +52,7 @@ final class ViewerModel: ObservableObject {
         #if targetEnvironment(simulator)
         if let address = ServerClient.syntheticAddress {
             synthetic = true
-            addressInput = address.host
+            if !ProcessInfo.processInfo.arguments.contains("-SyntheticManualEntry") { addressInput = address.host }
             return
         }
         #endif

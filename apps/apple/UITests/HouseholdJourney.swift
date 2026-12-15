@@ -1,13 +1,16 @@
 import XCTest
 
-// The simulator seeds form values. All navigation and network operations still
-// go through the viewer and the embedded, simulator-only URLProtocol fixture.
+// Most journeys start with seeded form values. Manual journeys enter them
+// through the same UI while requests stay in the simulator's URLProtocol.
 final class HouseholdJourney: XCTestCase {
     private let app = XCUIApplication()
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.launchArguments = ["-SyntheticHousehold"]
+        #if os(iOS)
+        if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
+        #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
         if name.contains("SavedSession") { app.launchArguments.append("-SyntheticSavedSession") }
@@ -205,6 +208,36 @@ final class HouseholdJourney: XCTestCase {
     }
 
     #if os(iOS)
+    private func dismissKeypadIfPresent() {
+        // Hardware keyboard configurations can omit the software toolbar.
+        let done = app.buttons["dismissKeyboard"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+    }
+
+    func testManualEntryCorrectsAddressAndReturnsFromSignIn() {
+        _ = find("onboardingBrand")
+        let address = find("serverAddress")
+        let connect = find("connectServer")
+        XCTAssertFalse(connect.isEnabled)
+        address.tap()
+        address.typeText("bad:")
+        dismissKeypadIfPresent()
+        connect.tap()
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        activate("clearServerAddress")
+        XCTAssertFalse(connect.isEnabled)
+        address.tap()
+        address.typeText("fixture.alreadyon.test")
+        dismissKeypadIfPresent()
+        connect.tap()
+        _ = find("username")
+        XCTAssertFalse(app.descendants(matching: .any)["viewerError"].exists)
+        activate("changeServer")
+        XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
+        XCTAssertFalse(app.secureTextFields["tvPIN"].exists)
+    }
+
     func testCapacityRetryKeepsSession() {
         signIn()
         activate("profile-1")

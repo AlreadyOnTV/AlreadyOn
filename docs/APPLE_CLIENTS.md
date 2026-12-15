@@ -1,10 +1,10 @@
 # Apple viewer development
 
-The [Apple project](../apps/apple/project.yml) targets iPhone on iOS 17+ and Apple TV on tvOS 17+. The two SwiftUI targets use one [Swift package](../apps/apple/Shared/Package.swift) for the viewer protocol and playback. XcodeGen creates the project in [GitHub Actions](APPLE_RELEASES.md). Neither application is a server or an administration tool.
+The [SwiftUI targets](../apps/apple/project.yml) for iOS 17+ and tvOS 17+ share a [Swift package](../apps/apple/Shared/Package.swift). XcodeGen creates the project in [GitHub Actions](APPLE_RELEASES.md).
 
 ## Connect to the household server
 
-Enter the server hostname or IP and optional port. For example, use `media.local:19900` for a server listening on 19900. A missing port uses HTTPS port 443. Bracket IPv6 addresses when supplying a port. On iPhone, allow local network access. Manual entry is useful when a router separates devices into [different subnets](TV_PAIRING_NETWORKS.md).
+On iPhone, follow the server, sign-in and profile steps. Allow local network access when prompted. Enter the hostname or IP and optional port, for example `media.local:19900`. HTTPS defaults to port 443. Bracket IPv6 addresses with ports. Manual entry works across [routed networks](TV_PAIRING_NETWORKS.md). Change Server returns to the address field.
 
 For a new server the viewer tries normal HTTPS trust first. For a private certificate it retrieves the public trust offer without credentials, checks its fingerprint and retries against that instance. Compare the displayed fingerprint with the owner's server information before approval. A renewed server certificate signed by the same approved authority can reconnect without a new prompt. If verification fails during profile loading, guide refresh or playback, reconnect from the server screen. A different authority requires a new fingerprint check and approval on a network allowed to pair. Going back preserves the saved authority. Approving its replacement clears the old local session and requires a new sign-in. Never install a device-wide trust exception.
 
