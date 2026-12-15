@@ -8,7 +8,7 @@ On iPhone, follow the server, sign-in and profile steps. Allow local network acc
 
 For a new server the viewer tries normal HTTPS trust first. For a private certificate it retrieves the public trust offer without credentials, checks its fingerprint and retries against that instance. Compare the displayed fingerprint with the owner's server information before approval. A renewed server certificate signed by the same approved authority can reconnect without a new prompt. If verification fails during profile loading, guide refresh or playback, reconnect from the server screen. A different authority requires a new fingerprint check and approval on a network allowed to pair. Going back preserves the saved authority. Approving its replacement clears the old local session and requires a new sign-in. Never install a device-wide trust exception.
 
-Use the account username and 6–12 digit TV PIN set in the WebUI. A rejected login clears the TV PIN on iPhone. The client keeps an origin-specific session cookie in Keychain and remembers the selected server and profile in app preferences. The viewer validates a saved session with the server before loading profiles. It reopens the guide only if the last profile still exists and has no PIN. Otherwise it shows the profile picker. Sign Out clears the local cookie and last profile before requesting server logout. If the server was unreachable, use session management to revoke any remaining remote session.
+Sign in with your username and 6–12 digit TV PIN from the WebUI. iPhone clears rejected PINs. The viewer stores the server cookie in Keychain and validates it before restoring an unlocked profile. Sign Out clears the local session and profile selection before requesting logout. Revoke remaining sessions on the server if unreachable.
 
 Login sends no saved cookie and requires authenticated status and an instance cookie. Management writes use the exact HTTPS origin. Account revocation returns to sign-in. Playback token expiry allows retuning.
 
@@ -29,6 +29,8 @@ Ended programs are history only. Up Next skips commercials and resumed segments 
 Guide rows, clock and preview follow device-local time and profile format. They update at minute and program boundaries, on return and during 30-second refreshes. UTC intervals exclude their end, distinguishing repeated daylight saving hours.
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
+
+On iPhone, tap the video to show or hide controls. Rotate between portrait and landscape without retuning. Pause releases the stream. Rejoin Live returns to the current broadcast. The guide preview stays muted.
 
 The viewer caches MP4 (H.264 and AAC stereo) and HLS capability checks for up to 24 hours. Retry checks again if no compatible pair was found. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the decoder limit or 1080p.
 

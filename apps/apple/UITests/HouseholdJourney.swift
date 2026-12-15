@@ -11,6 +11,7 @@ final class HouseholdJourney: XCTestCase {
         #if os(iOS)
         if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
         if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
+        if name.contains("FullscreenRotation") { app.launchArguments.append("-SyntheticRotation") }
         if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
@@ -233,6 +234,47 @@ final class HouseholdJourney: XCTestCase {
         _ = selectedGuideRow(148)
         let previous = app.buttons["channel-130"]
         XCTAssertFalse(previous.exists && previous.isSelected)
+    }
+
+    private func rotatePhone(landscape: Bool) {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        // Check the app's actual layout, since setting the device orientation
+        // alone can succeed even if the app stays locked in portrait.
+        let rotated = NSPredicate { object, _ in
+            guard let app = object as? XCUIApplication else { return false }
+            let frame = app.frame
+            return landscape ? frame.width > frame.height : frame.height > frame.width
+        }
+        let ready = XCTNSPredicateExpectation(predicate: rotated, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+    }
+
+    func testSavedSessionFullscreenRotationAndLiveControls() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        openFirstChannel()
+        waitForChannel(101)
+        activate("togglePlayerControls")
+        XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
+        rotatePhone(landscape: true)
+        XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
+        activate("togglePlayerControls")
+        waitForChannel(101)
+
+        activate("toggleMute")
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        activate("playPause")
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        XCTAssertFalse(find("playbackOptions").isEnabled)
+        activate("playPause")
+        waitForChannel(101)
+        rotatePhone(landscape: false)
+        waitForChannel(101)
+        XCTAssertEqual(find("playPause").label, "Pause")
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        activate("toggleMute")
+        XCTAssertEqual(find("toggleMute").label, "Mute")
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
     }
 
     private func dismissKeypadIfPresent() {

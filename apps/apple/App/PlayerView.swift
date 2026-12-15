@@ -11,14 +11,46 @@ struct PlayerView: View {
     #if os(tvOS)
     @FocusState private var focused: Control?
     private enum Control { case back, previous, next, playPause, mute, options }
+    #else
+    @State private var showingControls = true
     #endif
 
     var body: some View {
+        playerSurface
+            .background(Color.black.ignoresSafeArea())
+            .sheet(isPresented: $options) {
+                PlayerOptions(playback: playback)
+            }
+            #if os(tvOS)
+            .defaultFocus($focused, .back)
+            .onExitCommand { model.showPlayer = false }
+            .onPlayPauseCommand(perform: model.togglePause)
+            #else
+            .statusBarHidden(!showingControls)
+            .persistentSystemOverlays(showingControls ? .automatic : .hidden)
+            .accessibilityAction(.escape) { model.showPlayer = false }
+            .onChange(of: playback.state) { _, state in
+                if case .failed = state { showingControls = true }
+            }
+            #endif
+    }
+
+    private var playerSurface: some View {
+        #if os(tvOS)
         VStack(spacing: 0) {
-            controls
-                .padding(.horizontal, Self.inset)
-                .padding(.vertical, 10)
-                .background(ViewerPalette.background)
+            HStack(spacing: 20) {
+                channelHeader
+                Spacer(minLength: 0)
+                previous
+                next
+                playPause
+                mute
+                settings
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 60)
+            .padding(.vertical, 10)
+            .background(ViewerPalette.background)
             GeometryReader { geometry in
                 ZStack {
                     FullscreenVideo(player: playback.player)
@@ -33,96 +65,146 @@ struct PlayerView: View {
                 }
             }
         }
-        .background(Color.black.ignoresSafeArea())
-        .sheet(isPresented: $options) {
-            PlayerOptions(playback: playback)
+        #else
+        // Only the video extends under the sensor housing and home indicator.
+        // Keep the controller in one place across rotation and controls changes
+        // so neither operation detaches the live item or acquires another lease.
+        ZStack {
+            FullscreenVideo(player: playback.player)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            Button { showingControls.toggle() } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showingControls ? "Hide controls" : "Show controls")
+            .accessibilityIdentifier("togglePlayerControls")
+            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+            VStack(spacing: 0) {
+                if showingControls {
+                    HStack(spacing: 8) {
+                        channelHeader
+                        Spacer(minLength: 0)
+                        mute
+                        settings
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.76))
+                }
+                Spacer(minLength: 0)
+                PlaybackCaption(text: playback.caption)
+                    .allowsHitTesting(false)
+                if showingControls {
+                    HStack(spacing: 20) {
+                        previous
+                        playPause
+                        next
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(.black.opacity(0.8), in: Capsule())
+                    .padding(.bottom, 8)
+                }
+            }
+            .buttonStyle(PhonePlayerButtonStyle())
         }
-        #if os(tvOS)
-        .defaultFocus($focused, .back)
-        .onExitCommand { model.showPlayer = false }
-        .onPlayPauseCommand(perform: model.togglePause)
         #endif
     }
 
-    private var controls: some View {
-        HStack(spacing: Self.spacing) {
-            Button { model.showPlayer = false } label: {
-                Image(systemName: "chevron.backward")
-            }
-            .accessibilityLabel("Return to guide")
-            .accessibilityIdentifier("closePlayer")
-            #if os(tvOS)
-            .focused($focused, equals: .back)
-            #endif
-            if let channel = model.selectedChannel {
-                Text("\(channel.number)  \(channel.name)")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "playingChannel")
-            }
-            Spacer(minLength: 0)
-            Button { model.stepChannel(-1) } label: {
-                Image(systemName: "chevron.up")
-            }
-            .accessibilityLabel("Previous channel")
-            .accessibilityIdentifier("previousChannel")
-            #if os(tvOS)
-            .focused($focused, equals: .previous)
-            #endif
-            Button { model.stepChannel(1) } label: {
-                Image(systemName: "chevron.down")
-            }
-            .accessibilityLabel("Next channel")
-            .accessibilityIdentifier("nextChannel")
-            #if os(tvOS)
-            .focused($focused, equals: .next)
-            #endif
-            Button(action: model.togglePause) {
-                Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-            }
-            .disabled(!model.isPaused && playback.state != .playing)
-            .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
-            .accessibilityIdentifier("playPause")
-            #if os(tvOS)
-            .focused($focused, equals: .playPause)
-            #endif
-            Button(action: model.toggleMute) {
-                Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-            }
-            .accessibilityLabel(model.isMuted ? "Unmute" : "Mute")
-            .accessibilityIdentifier("toggleMute")
-            #if os(tvOS)
-            .focused($focused, equals: .mute)
-            #endif
-            Button { options = true } label: {
-                Image(systemName: "gearshape")
-            }
-            .disabled(model.isPaused)
-            .accessibilityLabel("Playback options")
-            .accessibilityIdentifier("playbackOptions")
-            #if os(tvOS)
-            .focused($focused, equals: .options)
-            #endif
+    @ViewBuilder private var channelHeader: some View {
+        Button { model.showPlayer = false } label: {
+            Image(systemName: "chevron.backward")
         }
-        .buttonStyle(.bordered)
+        .accessibilityLabel("Return to guide")
+        .accessibilityIdentifier("closePlayer")
+        #if os(tvOS)
+        .focused($focused, equals: .back)
+        #endif
+        if let channel = model.selectedChannel {
+            Text("\(channel.number)  \(channel.name)")
+                .font(.headline)
+                .lineLimit(1)
+                .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "playingChannel")
+        }
     }
 
-    private static var inset: CGFloat {
+    private var previous: some View {
+        Button { model.stepChannel(-1) } label: {
+            Image(systemName: "chevron.up")
+        }
+        .accessibilityLabel("Previous channel")
+        .accessibilityIdentifier("previousChannel")
         #if os(tvOS)
-        60
-        #else
-        12
+        .focused($focused, equals: .previous)
         #endif
     }
 
-    private static var spacing: CGFloat {
+    private var next: some View {
+        Button { model.stepChannel(1) } label: {
+            Image(systemName: "chevron.down")
+        }
+        .accessibilityLabel("Next channel")
+        .accessibilityIdentifier("nextChannel")
         #if os(tvOS)
-        20
-        #else
-        7
+        .focused($focused, equals: .next)
+        #endif
+    }
+
+    private var playPause: some View {
+        Button(action: model.togglePause) {
+            Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+        }
+        .disabled(!model.isPaused && playback.state != .playing)
+        .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
+        .accessibilityIdentifier("playPause")
+        #if os(tvOS)
+        .focused($focused, equals: .playPause)
+        #endif
+    }
+
+    private var mute: some View {
+        Button(action: model.toggleMute) {
+            Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        }
+        .accessibilityLabel(model.isMuted ? "Unmute" : "Mute")
+        .accessibilityIdentifier("toggleMute")
+        #if os(tvOS)
+        .focused($focused, equals: .mute)
+        #endif
+    }
+
+    private var settings: some View {
+        Button { options = true } label: {
+            Image(systemName: "gearshape")
+        }
+        .disabled(model.isPaused)
+        .accessibilityLabel("Playback options")
+        .accessibilityIdentifier("playbackOptions")
+        #if os(tvOS)
+        .focused($focused, equals: .options)
         #endif
     }
 }
+
+#if os(iOS)
+// Keep each symbol's tap target independent of its natural glyph width.
+private struct PhonePlayerButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 21, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+            .background(configuration.isPressed ? ViewerPalette.raised : .clear, in: Circle())
+            .opacity(enabled ? 1 : 0.45)
+    }
+}
+#endif
 
 struct PlaybackFeedback: View {
     let state: PlaybackState
@@ -136,6 +218,7 @@ struct PlaybackFeedback: View {
                 Text("Paused")
                     .padding(14)
                     .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                    .allowsHitTesting(false)
             }
         case .playing:
             EmptyView()
@@ -280,6 +363,7 @@ private struct PlayerOptions: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .accessibilityIdentifier("playbackOptionsDone")
                 }
             }
             #endif

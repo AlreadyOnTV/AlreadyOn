@@ -56,6 +56,25 @@ final class SyntheticHousehold: URLProtocol {
         return pending
     }
 
+    private static let rotationJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticRotation")
+    private nonisolated(unsafe) static var rotationGrants = 0
+    private nonisolated(unsafe) static var rotationActive = false
+
+    // Only the initial preview and explicit Rejoin Live may take a lease.
+    // Rebuilding the player on rotation would exhaust this fixture's grants.
+    private static func rotationLease(method: String?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if method == "DELETE" {
+            rotationActive = false
+            return true
+        }
+        guard method == "POST", !rotationActive, rotationGrants < 2 else { return false }
+        rotationGrants += 1
+        rotationActive = true
+        return true
+    }
+
     private static let longGuide = ProcessInfo.processInfo.arguments.contains("-SyntheticLongGuide")
     private static let trackJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticTracks")
     private nonisolated(unsafe) static var activeAudio = 1
@@ -242,6 +261,9 @@ final class SyntheticHousehold: URLProtocol {
             }
             send(rows)
         case "/api/playback/sessions":
+            if Self.rotationJourney && !Self.rotationLease(method: request.httpMethod) {
+                return send(["error": "Unexpected lease during rotation"], status: 400)
+            }
             if request.httpMethod == "DELETE" { send([String: String](), status: 204) }
             else if Self.consumeCapacityFailure() {
                 send(["code": "stream_limit"], status: 429)
@@ -285,6 +307,7 @@ final class SyntheticHousehold: URLProtocol {
                 "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
                 "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0
             ]
+            if Self.rotationJourney { stream["entryEndsAt"] = stamp(180) }
             if Self.trackJourney {
                 guard channel == 101, let index = Self.trackIndex(tune: path == "/api/playback/status" ? nil : tune)
                 else { return send(["error": "Unexpected audio track or media file"], status: 400) }
