@@ -189,60 +189,92 @@ private struct PlayerOptions: View {
         }
     }
 
+    @ViewBuilder private var quality: some View {
+        ForEach(playback.qualityHeights, id: \.self) { height in
+            Button {
+                playback.selectQuality(height)
+                dismiss()
+            } label: {
+                HStack {
+                    Text(height == 0 ? "Auto" : "\(height)p")
+                    Spacer()
+                    if playback.maxHeight == height { Image(systemName: "checkmark") }
+                }
+            }
+            .accessibilityIdentifier("quality-\(height)")
+            #if os(tvOS)
+            .focused($focusedQuality, equals: height)
+            #endif
+        }
+    }
+
+    @ViewBuilder private var audio: some View {
+        Button("Profile Language") {
+            playback.selectAudio(index: nil)
+            dismiss()
+        }
+        ForEach(playback.audioTracks, id: \.id) { track in
+            Button {
+                playback.selectAudio(index: track.id)
+                dismiss()
+            } label: {
+                trackLabel(track.label, selected: playback.selectedAudio == track.id)
+            }
+            .accessibilityIdentifier("audio-\(track.id)")
+            .accessibilityAddTraits(playback.selectedAudio == track.id ? .isSelected : [])
+        }
+    }
+
+    @ViewBuilder private var subtitles: some View {
+        Button {
+            playback.selectSubtitle(index: nil)
+            dismiss()
+        } label: {
+            trackLabel("Off", selected: playback.selectedSubtitle == nil)
+        }
+        .accessibilityIdentifier("subtitlesOff")
+        .accessibilityAddTraits(playback.selectedSubtitle == nil ? .isSelected : [])
+        ForEach(playback.subtitleTracks, id: \.id) { track in
+            Button {
+                playback.selectSubtitle(index: track.id)
+                dismiss()
+            } label: {
+                trackLabel(track.label, selected: playback.selectedSubtitle == track.id)
+            }
+            .accessibilityIdentifier("subtitle-\(track.id)")
+            .accessibilityAddTraits(playback.selectedSubtitle == track.id ? .isSelected : [])
+        }
+    }
+
+    #if os(tvOS)
+    @FocusState private var focusedQuality: Int?
+    #endif
+
     var body: some View {
         NavigationStack {
+            #if os(tvOS)
+            // Keep focus on the actual button as rows scroll into view.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Playback Options").font(.title)
+                    Text("Quality").font(.headline)
+                    quality
+                    Text("Audio").font(.headline)
+                    audio
+                    Text("Subtitles").font(.headline)
+                    subtitles
+                    Button("Done") { dismiss() }
+                }
+                .buttonStyle(.bordered)
+                .padding(50)
+            }
+            .defaultFocus($focusedQuality, 0)
+            .onExitCommand { dismiss() }
+            #else
             List {
-                Section("Quality") {
-                    ForEach(playback.qualityHeights, id: \.self) { height in
-                        Button {
-                            playback.selectQuality(height)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(height == 0 ? "Auto" : "\(height)p")
-                                Spacer()
-                                if playback.maxHeight == height { Image(systemName: "checkmark") }
-                            }
-                        }
-                        .accessibilityIdentifier("quality-\(height)")
-                    }
-                }
-                Section("Audio") {
-                    Button("Profile Language") {
-                        playback.selectAudio(index: nil)
-                        dismiss()
-                    }
-                    ForEach(playback.audioTracks, id: \.id) { track in
-                        Button {
-                            playback.selectAudio(index: track.id)
-                            dismiss()
-                        } label: {
-                            trackLabel(track.label, selected: playback.selectedAudio == track.id)
-                        }
-                        .accessibilityIdentifier("audio-\(track.id)")
-                        .accessibilityAddTraits(playback.selectedAudio == track.id ? .isSelected : [])
-                    }
-                }
-                Section("Subtitles") {
-                    Button {
-                        playback.selectSubtitle(index: nil)
-                        dismiss()
-                    } label: {
-                        trackLabel("Off", selected: playback.selectedSubtitle == nil)
-                    }
-                    .accessibilityIdentifier("subtitlesOff")
-                    .accessibilityAddTraits(playback.selectedSubtitle == nil ? .isSelected : [])
-                    ForEach(playback.subtitleTracks, id: \.id) { track in
-                        Button {
-                            playback.selectSubtitle(index: track.id)
-                            dismiss()
-                        } label: {
-                            trackLabel(track.label, selected: playback.selectedSubtitle == track.id)
-                        }
-                        .accessibilityIdentifier("subtitle-\(track.id)")
-                        .accessibilityAddTraits(playback.selectedSubtitle == track.id ? .isSelected : [])
-                    }
-                }
+                Section("Quality") { quality }
+                Section("Audio") { audio }
+                Section("Subtitles") { subtitles }
             }
             .navigationTitle("Playback Options")
             .toolbar {
@@ -250,6 +282,7 @@ private struct PlayerOptions: View {
                     Button("Done") { dismiss() }
                 }
             }
+            #endif
         }
     }
 }
