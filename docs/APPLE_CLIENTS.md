@@ -20,7 +20,9 @@ The viewer checks profiles on guide refresh. If the active profile disappears or
 
 ## Watch
 
-Both viewers request 12 hours of programs for the selected audience from `GET /api/guide`. Channels appear in number order. Off-air channels stay visible when the server includes them, but only live channels can play. If the remembered channel is unavailable, the viewer starts the first live channel. A refresh that removes the playing channel or shows it off air stops playback.
+The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
+
+On iPhone, the guide reveals the selected row on entry and return from fullscreen. Progress bars follow the current program. Pull down to refresh without losing your place.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
@@ -28,7 +30,7 @@ Guide rows, clock and preview follow device-local time and profile format. They 
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
 
-The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support separately. It reuses the results in memory for up to 24 hours. If no compatible pair is available, Retry checks again before requesting a stream. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the reported decoder limit, at most 1080p.
+The viewer caches MP4 (H.264 and AAC stereo) and HLS capability checks for up to 24 hours. Retry checks again if no compatible pair was found. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the decoder limit or 1080p.
 
 A stalled playback clock triggers recovery after 15 seconds. Temporary failures allow five retries with fresh leases and server delays. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
 

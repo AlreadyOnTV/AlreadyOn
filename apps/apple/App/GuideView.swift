@@ -10,6 +10,7 @@ struct GuideView: View {
     @ObservedObject var playback: PlaybackController
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.timeZone) private var timeZone
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var guideDate = Date()
     @State private var clockChanges = 0
     @FocusState private var focusedChannel: Int64?
@@ -25,46 +26,29 @@ struct GuideView: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: Self.spacing) {
-                    header
-                    if let channel = model.selectedChannel {
-                        featured(channel, at: guideDate)
+            Group {
+                #if os(iOS)
+                phoneGuide(scroll)
+                #else
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Self.spacing) {
+                        header
+                        if let channel = model.selectedChannel {
+                            featured(channel, at: guideDate)
+                        }
+                        guideTitle
+                        lineup
                     }
-                    HStack {
-                        Text("Channel Guide").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Text(clockLabel(guideDate))
-                            .font(.headline.monospacedDigit())
-                            .lineLimit(1)
-                            .accessibilityIdentifier("guideClock")
-                    }
-                    if model.channels.isEmpty {
-                        Text("There are no scheduled channels for this profile.")
-                            .foregroundStyle(ViewerPalette.quiet)
-                        Button("Refresh Guide") { Task { await model.refreshGuide() } }
-                            .buttonStyle(.bordered)
-                    } else {
-                        guide(at: guideDate)
-                    }
+                    .padding(.horizontal, Self.inset)
+                    .padding(.vertical, Self.spacing)
+                    .frame(maxWidth: 1600)
+                    .frame(maxWidth: .infinity)
+                    .focusScope(guideFocus)
                 }
-                .padding(.horizontal, Self.inset)
-                .padding(.vertical, Self.spacing)
-                .frame(maxWidth: 1600)
-                .frame(maxWidth: .infinity)
-                #if os(tvOS)
-                .focusScope(guideFocus)
+                .onAppear { restoreFocus(in: scroll) }
                 #endif
             }
             .background(ViewerPalette.background.ignoresSafeArea())
-            #if os(iOS)
-            .refreshable { await model.refreshGuide() }
-            #endif
-            .onAppear {
-                #if os(tvOS)
-                restoreFocus(in: scroll)
-                #endif
-            }
             .fullScreenCover(isPresented: $model.showPlayer, onDismiss: {
                 model.playerDidClose()
                 #if os(tvOS)
@@ -99,6 +83,90 @@ struct GuideView: View {
         }
     }
 
+    private var guideTitle: some View {
+        HStack {
+            Text("Channel Guide").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Text(clockLabel(guideDate))
+                .font(.headline.monospacedDigit())
+                .lineLimit(1)
+                .accessibilityIdentifier("guideClock")
+        }
+    }
+
+    @ViewBuilder
+    private var lineup: some View {
+        if model.channels.isEmpty {
+            Text("There are no scheduled channels for this profile.")
+                .foregroundStyle(ViewerPalette.quiet)
+            Button("Refresh Guide") { Task { await model.refreshGuide() } }
+                .buttonStyle(.bordered)
+        } else {
+            guide(at: guideDate)
+        }
+    }
+
+    #if os(iOS)
+    // Keep the preview reachable when browsing deep into a lineup. Let the
+    // entire page scroll instead when large text needs the extra space.
+    private func phoneGuide(_ proxy: ScrollViewProxy) -> some View {
+        GeometryReader { bounds in
+            let wide = bounds.size.width > bounds.size.height
+            let flowing = typeSize >= .xxLarge || bounds.size.height < (wide ? 320 : 620)
+            VStack(alignment: .leading, spacing: 12) {
+                if !flowing { header }
+                if flowing {
+                    phoneRows(proxy, includeHeader: true)
+                } else if wide {
+                    HStack(alignment: .top, spacing: 18) {
+                        if let channel = model.selectedChannel {
+                            ScrollView {
+                                preview(on: channel, at: guideDate)
+                                programDetails(for: channel, at: guideDate)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .frame(width: bounds.size.width * 0.39)
+                        }
+                        phoneRows(proxy, includeHeader: false)
+                    }
+                } else {
+                    if let channel = model.selectedChannel {
+                        preview(on: channel, at: guideDate)
+                            .frame(maxHeight: bounds.size.height * 0.28)
+                        programDetails(for: channel, at: guideDate)
+                    }
+                    phoneRows(proxy, includeHeader: false)
+                }
+            }
+            .padding(.horizontal, Self.inset)
+            .padding(.top, 8)
+        }
+    }
+
+    private func phoneRows(_ proxy: ScrollViewProxy, includeHeader: Bool) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if includeHeader {
+                    header
+                    if let channel = model.selectedChannel { featured(channel, at: guideDate) }
+                }
+                guideTitle
+                lineup
+            }
+            .padding(.bottom, 16)
+        }
+        .refreshable { await model.refreshGuide() }
+        // Reveal the selected ID on entry and return only. Background
+        // guide updates must never drag a browsing viewer back to it.
+        .task(id: model.showPlayer) {
+            guard !model.showPlayer, let id = model.selectedChannelID else { return }
+            await Task.yield()
+            guard !Task.isCancelled, id == model.selectedChannelID else { return }
+            proxy.scrollTo(id, anchor: .center)
+        }
+    }
+    #endif
+
     private var header: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
@@ -109,6 +177,9 @@ struct GuideView: View {
             Button { Task { await model.changeProfile() } } label: {
                 Label(model.profile?.name ?? "Profiles", systemImage: "person.crop.circle")
                     .lineLimit(1)
+                    #if os(iOS)
+                    .frame(minHeight: 32)
+                    #endif
             }
             .buttonStyle(.bordered)
             .accessibilityLabel("Change profile")
@@ -230,6 +301,12 @@ struct GuideView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(current?.displayTitle ?? "Off air").font(.headline).lineLimit(1)
                     #if os(iOS)
+                    if let current {
+                        let elapsed = date.timeIntervalSince(current.startsAt)
+                        let duration = current.endsAt.timeIntervalSince(current.startsAt)
+                        ProgressView(value: elapsed, total: duration)
+                            .accessibilityHidden(true)
+                    }
                     if let upcoming {
                         Text("Next • \(clockLabel(upcoming.startsAt)) \(upcoming.displayTitle)")
                             .font(.caption)
@@ -268,6 +345,9 @@ struct GuideView: View {
         .focused($focusedChannel, equals: channel.id)
         #if os(tvOS)
         .prefersDefaultFocus(selected || (model.selectedChannelID == nil && channel.id == model.channels.first?.id), in: guideFocus)
+        #endif
+        #if os(iOS)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         #endif
         .accessibilityIdentifier("channel-\(channel.id)")
         .accessibilityLabel(label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? ""))

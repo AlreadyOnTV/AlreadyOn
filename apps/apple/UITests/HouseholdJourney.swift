@@ -11,6 +11,7 @@ final class HouseholdJourney: XCTestCase {
         #if os(iOS)
         if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
         if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
+        if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
@@ -209,6 +210,31 @@ final class HouseholdJourney: XCTestCase {
     }
 
     #if os(iOS)
+    private func selectedGuideRow(_ number: Int) -> XCUIElement {
+        let row = app.buttons["channel-\(number)"]
+        // Tapping can scroll an offscreen element automatically. Require the
+        // selected row to be reachable before any input can move the guide.
+        let visible = NSPredicate { object, _ in
+            guard let row = object as? XCUIElement else { return false }
+            return row.exists && row.isSelected && row.isHittable
+        }
+        let ready = XCTNSPredicateExpectation(predicate: visible, object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed,
+                       "Expected the guide to reveal selected channel \(number)")
+        return row
+    }
+
+    func testSavedSessionLongGuideRestoresSelectionAfterChannelChange() {
+        selectedGuideRow(130).tap()
+        waitForChannel(130)
+        activate("nextChannel")
+        waitForChannel(148)
+        activate("closePlayer")
+        _ = selectedGuideRow(148)
+        let previous = app.buttons["channel-130"]
+        XCTAssertFalse(previous.exists && previous.isSelected)
+    }
+
     private func dismissKeypadIfPresent() {
         // Hardware keyboard configurations can omit the software toolbar.
         let done = app.buttons["dismissKeyboard"].firstMatch

@@ -415,9 +415,9 @@ final class ViewerModel: ObservableObject {
         var saved = savedServer(for: api.address) ?? RememberedServer(name: serverName)
         saved.lastProfile = profile.id
         remember(saved, for: api.address)
-        let now = Date()
-        let onAir = guide.filter { $0.currentAiring(at: now) != nil }
-        if let startingChannel = onAir.first(where: { $0.id == profile.lastWatchedChannelId }) ?? onAir.first {
+        // The server records successful tunes per profile. Resolve that ID
+        // against today's filtered lineup, never a saved row position.
+        if let startingChannel = guide.playableChannel(from: profile.lastWatchedChannelId, step: 0, at: Date()) {
             watch(startingChannel, fullscreen: false)
         }
     }

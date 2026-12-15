@@ -45,6 +45,16 @@ final class ChannelNavigationTests: XCTestCase {
         XCTAssertEqual(rows.playableChannel(from: 6, step: -1, at: end)?.id, 9)
     }
 
+    func testRestorationUsesLiveIDAcrossReorderingAndProfileFiltering() throws {
+        let rows = try lineup()
+        let now = midnight.addingTimeInterval(30)
+        let reordered = Array(rows.reversed())
+        XCTAssertEqual(reordered.playableChannel(from: 6, step: 0, at: now)?.id, 6)
+        XCTAssertEqual(rows.filter { $0.id != 6 }.playableChannel(from: 6, step: 0, at: now)?.id, 9)
+        XCTAssertEqual(rows.playableChannel(from: 6, step: 0, at: midnight)?.id, 9)
+        XCTAssertNil(rows.playableChannel(from: 6, step: 0, at: midnight.addingTimeInterval(120)))
+    }
+
     func testMissingStaleAndEmptySelections() throws {
         let rows = try lineup()
         for step in [-1, 1] {

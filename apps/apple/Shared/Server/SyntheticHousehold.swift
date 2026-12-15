@@ -56,6 +56,7 @@ final class SyntheticHousehold: URLProtocol {
         return pending
     }
 
+    private static let longGuide = ProcessInfo.processInfo.arguments.contains("-SyntheticLongGuide")
     private static let trackJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticTracks")
     private nonisolated(unsafe) static var activeAudio = 1
 
@@ -173,6 +174,7 @@ final class SyntheticHousehold: URLProtocol {
                 family["subtitleMode"] = "other_audio"
                 family["subtitleLanguage"] = "en"
             }
+            if Self.longGuide { family["lastWatchedChannelId"] = 130 }
             if sparseGuide { family["lastWatchedChannelId"] = 102 }
             send([family,
                   ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true,
@@ -214,6 +216,18 @@ final class SyntheticHousehold: URLProtocol {
                 ]
                 return send(rows)
             }
+            if Self.longGuide && tier == "adult" {
+                // The next live row is deliberately beyond the viewport.
+                // Make channel IDs distinct from the displayed numbers.
+                let rows: [[String: Any]] = (101...160).map { id in
+                    let programs: [[String: Any]] = (131...147).contains(id) ? [] : [
+                        ["mediaFileId": id, "kind": "program", "title": "Test show \(id)",
+                         "startsAt": stamp(-30), "endsAt": stamp(1200)]
+                    ]
+                    return ["channelId": id, "number": id + 100, "name": "Channel \(id)", "programs": programs]
+                }
+                return send(rows)
+            }
             let visible: [Int]
             switch tier {
             case "adult": visible = [101, 102, 103]
@@ -232,7 +246,8 @@ final class SyntheticHousehold: URLProtocol {
             else if Self.consumeCapacityFailure() {
                 send(["code": "stream_limit"], status: 429)
             } else { send(["token": "fixture-token"]) }
-        case "/api/channels/101/tune", "/api/channels/102/tune", "/api/channels/103/tune", "/api/playback/status":
+        case "/api/channels/101/tune", "/api/channels/102/tune", "/api/channels/103/tune", "/api/playback/status",
+             "/api/channels/130/tune" where Self.longGuide, "/api/channels/148/tune" where Self.longGuide:
             let tune = body()
             guard tune["token"] as? String == "fixture-token" else {
                 return send(["error": "Invalid scope"], status: 401)
