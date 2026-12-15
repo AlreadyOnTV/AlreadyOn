@@ -47,7 +47,11 @@ final class HouseholdJourney: XCTestCase {
         let element = find(id)
         let focused = NSPredicate(format: "hasFocus == true")
         let ready = XCTNSPredicateExpectation(predicate: focused, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "Focus should reach \(id)")
+        if XCTWaiter.wait(for: [ready], timeout: 5) != .completed {
+            let target = app.descendants(matching: .any).matching(focused).firstMatch
+            let actual = target.exists ? target.identifier : "none"
+            XCTFail("Focus should reach \(id), found \(actual)")
+        }
     }
     #endif
 

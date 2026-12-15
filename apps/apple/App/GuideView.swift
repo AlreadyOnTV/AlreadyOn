@@ -44,10 +44,7 @@ struct GuideView: View {
                     }
                     guideTitle
                     ScrollView {
-                        lineup.padding(.horizontal, 18).padding(.vertical, 10)
-                    }
-                    .onMoveCommand { direction in
-                        moveFocus(direction, in: scroll)
+                        lineup(scroll).padding(.horizontal, 18).padding(.vertical, 10)
                     }
                     .onExitCommand {
                         profileFocused = true
@@ -110,14 +107,14 @@ struct GuideView: View {
     }
 
     @ViewBuilder
-    private var lineup: some View {
+    private func lineup(_ scroll: ScrollViewProxy) -> some View {
         if model.channels.isEmpty {
             Text("There are no scheduled channels for this profile.")
                 .foregroundStyle(ViewerPalette.quiet)
             Button("Refresh Guide") { Task { await model.refreshGuide() } }
                 .buttonStyle(.bordered)
         } else {
-            guide(at: guideDate)
+            guide(at: guideDate, in: scroll)
         }
     }
 
@@ -166,7 +163,7 @@ struct GuideView: View {
                     if let channel = model.selectedChannel { featured(channel, at: guideDate) }
                 }
                 guideTitle
-                lineup
+                lineup(proxy)
             }
             .padding(.bottom, 16)
         }
@@ -322,18 +319,18 @@ struct GuideView: View {
         #endif
     }
 
-    private func guide(at date: Date) -> some View {
+    private func guide(at date: Date, in scroll: ScrollViewProxy) -> some View {
         #if os(tvOS)
         // Register every remote focus target before restoring a distant
         // selection. A lazy stack can omit the entire next live region.
-        VStack(alignment: .leading, spacing: 7) { guideRows(at: date) }
+        VStack(alignment: .leading, spacing: 7) { guideRows(at: date, in: scroll) }
         #else
-        LazyVStack(alignment: .leading, spacing: 7) { guideRows(at: date) }
+        LazyVStack(alignment: .leading, spacing: 7) { guideRows(at: date, in: scroll) }
         #endif
     }
 
     @ViewBuilder
-    private func guideRows(at date: Date) -> some View {
+    private func guideRows(at date: Date, in scroll: ScrollViewProxy) -> some View {
         if !stackedRows {
             HStack(spacing: 14) {
                 Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
@@ -350,6 +347,11 @@ struct GuideView: View {
 
         ForEach(model.channels) { channel in
             channelRow(channel, at: date)
+                #if os(tvOS)
+                .onMoveCommand { direction in
+                    moveFocus(direction, from: channel.id, in: scroll)
+                }
+                #endif
                 .id(channel.id)
         }
     }
@@ -437,9 +439,8 @@ struct GuideView: View {
 
     // Browsing does not tune or wrap. Up from the first live row returns
     // to the preview even when disabled channels precede that row.
-    private func moveFocus(_ direction: MoveCommandDirection, in scroll: ScrollViewProxy) {
-        guard let id = focusedChannel,
-              let index = model.channels.firstIndex(where: { $0.id == id }) else { return }
+    private func moveFocus(_ direction: MoveCommandDirection, from id: Int64, in scroll: ScrollViewProxy) {
+        guard let index = model.channels.firstIndex(where: { $0.id == id }) else { return }
         let now = Date()
         switch direction {
         case .up:
