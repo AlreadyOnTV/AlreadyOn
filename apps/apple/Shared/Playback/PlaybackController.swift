@@ -41,12 +41,14 @@ public final class PlaybackController: ObservableObject {
     private struct Lease: Encodable { let channelId: Int64; let token: String }
     private var selection: Selection?
     private var task: Task<Void, Never>?
-    private var audio: (index: Int, file: Int64)?
+    private var tracks = TrackSelection()
     private var file: Int64?
     private var captionTask: Task<Void, Never>?
     private var captionSource: CaptionSource?
     private var cues: SubtitleCues?
     @Published public private(set) var subtitleTracks: [PlaybackSubtitle] = []
+    @Published public private(set) var selectedSubtitle: Int?
+    @Published public private(set) var selectedAudio: Int?
     @Published public private(set) var caption = ""
     public let player = AVPlayer()
     @Published public private(set) var state: PlaybackState = .idle
@@ -69,31 +71,46 @@ public final class PlaybackController: ObservableObject {
     public init() {}
 
     public func selectSubtitle(index: Int?) {
+        guard let file, captionSource != nil else { return }
+        if let index, !subtitleTracks.contains(where: { $0.id == index }) { return }
+        tracks.chooseSubtitle(index, file: file)
+        loadSubtitle(index)
+    }
+
+    private func loadSubtitle(_ index: Int?) {
         captionTask?.cancel()
+        selectedSubtitle = index
         cues = nil
         caption = ""
         guard let index, let source = captionSource else { return }
         captionTask = Task { [weak self] in
-            let result = try? await source.load(index)
-            if !Task.isCancelled { self?.cues = result }
+            do {
+                let result = try await source.load(index)
+                if !Task.isCancelled { self?.cues = result }
+            } catch {
+                if !Task.isCancelled { self?.selectedSubtitle = nil }
+            }
         }
     }
 
-    private func clearCaptions() {
-        selectSubtitle(index: nil)
+    private func clearTracks() {
+        file = nil
+        audioTracks = []
+        selectedAudio = nil
+        loadSubtitle(nil)
         captionSource = nil
         subtitleTracks = []
     }
 
     public func selectAudio(index: Int?) {
-        audio = index.flatMap { index in file.map { (index, $0) } }
+        guard let file, file > 0 else { return }
+        if let index, !audioTracks.contains(where: { $0.id == index }) { return }
+        tracks.chooseAudio(index, file: file)
         retry()
     }
 
     public func tune(channel: GuideChannel, profile: Profile, client: ServerClient) {
-        audio = nil
-        file = nil
-        audioTracks = []
+        tracks = TrackSelection()
         selection = Selection(channel: channel, profile: profile, client: client)
         retry()
     }
@@ -105,6 +122,7 @@ public final class PlaybackController: ObservableObject {
         guard old.preferredAudioLanguage != profile.preferredAudioLanguage ||
               old.subtitleLanguage != profile.subtitleLanguage || old.subtitleMode != profile.subtitleMode ||
               old.subtitlesEnabled != profile.subtitlesEnabled else { return }
+        tracks = TrackSelection()
         selection = Selection(channel: current.channel, profile: profile, client: current.client)
         if state != .idle { retry() }
     }
@@ -117,17 +135,16 @@ public final class PlaybackController: ObservableObject {
     // Release the lease on pause or background. Retry retunes at the live
     // position instead of continuing an expired or unscheduled item.
     public func suspend() {
-        clearCaptions()
+        clearTracks()
         task?.cancel()
         player.replaceCurrentItem(with: nil)
         state = .idle
-        audioTracks = []
     }
 
     public func retry() {
         guard let selection else { return }
         let previous = task
-        clearCaptions()
+        clearTracks()
         previous?.cancel()
         player.replaceCurrentItem(with: nil)
         state = .tuning
@@ -210,7 +227,7 @@ public final class PlaybackController: ObservableObject {
             try Task.checkCancellation()
             let body = TuneRequest(token: grant.token, profileId: s.profile.id,
                                    audioLanguage: s.profile.preferredAudioLanguage, maxHeight: maxHeight,
-                                   audioTrackIndex: audio?.index, audioMediaFileId: audio?.file,
+                                   audioTrackIndex: tracks.audio?.index, audioMediaFileId: tracks.audio?.file,
                                    forceEncode: forceEncode, capabilities: report)
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
                                                   method: "POST", body: body)
@@ -231,9 +248,7 @@ public final class PlaybackController: ObservableObject {
             result = .success(())
         } catch { result = .failure(error) }
         if !Task.isCancelled {
-            clearCaptions()
-            audioTracks = []
-            file = nil
+            clearTracks()
             state = .tuning
             player.replaceCurrentItem(with: nil)
         }
@@ -321,7 +336,8 @@ public final class PlaybackController: ObservableObject {
         audioTracks = stream.audioTracks ?? []
         subtitleTracks = stream.subtitles ?? []
         captionSource = CaptionSource(client: client, channel: lease.channelId, token: lease.token)
-        if let profile = selection?.profile { selectSubtitle(index: stream.preferredSubtitle(for: profile)) }
+        selectedAudio = audioTracks.first { $0.id == stream.plan.audioTrackIndex }?.id
+        if let profile = selection?.profile { loadSubtitle(tracks.reconcile(stream, profile: profile)) }
         player.play()
         while player.timeControlStatus != .playing {
             guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }

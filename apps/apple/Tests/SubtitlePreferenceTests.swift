@@ -61,6 +61,33 @@ final class SubtitlePreferenceTests: XCTestCase {
         XCTAssertNil(tuned.preferredSubtitle(for: try profile(["subtitleMode": "other_audio", "subtitlesEnabled": true])))
     }
 
+    func testRetuningKeepsManualChoicesOnlyForTheMatchingFile() throws {
+        let profile = try profile(["subtitleMode": "always"])
+        let original = try stream()
+        let other = try stream(file: 124)
+        var choices = TrackSelection()
+        choices.chooseAudio(1, file: 123)
+        choices.chooseSubtitle(5, file: 123)
+        XCTAssertEqual(choices.reconcile(original, profile: profile), 5)
+        XCTAssertEqual(choices.audio?.index, 1)
+        choices.chooseSubtitle(nil, file: 123)
+        XCTAssertNil(choices.reconcile(original, profile: profile))
+        XCTAssertEqual(choices.reconcile(other, profile: profile), -3)
+        XCTAssertNil(choices.audio)
+        XCTAssertEqual(choices.reconcile(original, profile: profile), -3)
+    }
+
+    func testChangedAudioOrMissingSubtitleRestoresProfileSelection() throws {
+        let profile = try profile(["subtitleMode": "other_audio"])
+        var choices = TrackSelection()
+        choices.chooseSubtitle(5, file: 123)
+        choices.chooseAudio(2, file: 123)
+        XCTAssertNil(try choices.reconcile(stream(selected: 2), profile: profile))
+        choices.chooseSubtitle(5, file: 123)
+        let updated = try stream(audio: "jpn", subtitles: Array(captions.dropLast()))
+        XCTAssertEqual(choices.reconcile(updated, profile: profile), -3)
+    }
+
     private func profile(_ preferences: [String: Any]) throws -> Profile {
         var fields: [String: Any] = ["id": 1, "name": "Viewer", "audienceTier": "adult", "hasPin": false]
         fields.merge(preferences) { _, preference in preference }
@@ -68,7 +95,7 @@ final class SubtitlePreferenceTests: XCTestCase {
     }
 
     private func stream(
-        audio: String? = nil, selected: Int? = 1, subtitles: [[String: Any]]? = nil
+        audio: String? = nil, selected: Int? = 1, subtitles: [[String: Any]]? = nil, file: Int64 = 123
     ) throws -> TunedStream {
         var plan: [String: Any] = ["mode": "direct"]
         if let selected { plan["audioTrackIndex"] = selected }
@@ -76,7 +103,7 @@ final class SubtitlePreferenceTests: XCTestCase {
         if let audio { track["language"] = audio }
         let fields: [String: Any] = [
             "url": "https://tv.local/media/101/source?token=scoped",
-            "ready": true, "plan": plan, "mediaFileId": 123,
+            "ready": true, "plan": plan, "mediaFileId": file,
             "serverTime": "2026-12-13T12:01:00Z", "entryStartsAt": "2026-12-13T12:00:00Z",
             "entryEndsAt": "2026-12-13T12:02:00Z", "sourceOffsetSeconds": 0,
             "presentationDelaySeconds": 8, "streamOffsetSeconds": 0,

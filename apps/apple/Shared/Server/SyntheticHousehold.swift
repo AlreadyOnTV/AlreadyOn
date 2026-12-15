@@ -56,6 +56,25 @@ final class SyntheticHousehold: URLProtocol {
         return pending
     }
 
+    private static let trackJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticTracks")
+    private nonisolated(unsafe) static var activeAudio = 1
+
+    // Status requests renew the chosen track without resending the tune body.
+    private static func trackIndex(tune: [String: Any]?) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let tune {
+            if tune["audioTrackIndex"] == nil && tune["audioMediaFileId"] == nil {
+                activeAudio = 1
+            } else {
+                guard let index = tune["audioTrackIndex"] as? Int, [1, 7].contains(index),
+                      tune["audioMediaFileId"] as? Int == 8181 else { return nil }
+                activeAudio = index
+            }
+        }
+        return activeAudio
+    }
+
     static let enabled = ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold")
     static let address = try! ServerAddress("fixture.alreadyon.test")
     static let origin = address.origin
@@ -127,6 +146,15 @@ final class SyntheticHousehold: URLProtocol {
             return send(["authenticated": true, "setupRequired": false, "username": "viewer"])
         case "/api/auth/status":
             return send(["authenticated": session, "setupRequired": false, "username": "viewer"])
+        case "/media/101/subtitles/-12", "/media/101/subtitles/4":
+            // A caption fetch has no management cookie. Only grant this
+            // fixture's cues after the file-specific Spanish audio retune.
+            guard Self.trackJourney, Self.trackIndex(tune: nil) == 7,
+                  request.httpMethod == "GET", url.query == "token=fixture-token",
+                  supplied == nil, request.value(forHTTPHeaderField: "Authorization") == nil
+            else { return send(["error": "Unexpected subtitle scope"], status: 403) }
+            let text = path.hasSuffix("/-12") ? "English sidecar" : "Embedded Spanish"
+            return send(["cues": [["s": 0, "e": 180, "t": text]]])
         default: break
         }
         if path == "/api/auth/logout" { return send([String: String](), status: 204) }
@@ -141,6 +169,10 @@ final class SyntheticHousehold: URLProtocol {
                 return
             }
             var family: [String: Any] = ["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false]
+            if Self.trackJourney {
+                family["subtitleMode"] = "other_audio"
+                family["subtitleLanguage"] = "en"
+            }
             if sparseGuide { family["lastWatchedChannelId"] = 102 }
             send([family,
                   ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true,
@@ -232,10 +264,28 @@ final class SyntheticHousehold: URLProtocol {
                 else { return send(["error": "Unexpected profile or audio choice"], status: 400) }
                 channel = id
             }
-            send(["url": "https://fixture.alreadyon.test/media/\(channel)/source?token=fixture-token",
-                  "ready": true, "plan": ["mode": "direct"], "serverTime": stamp(0),
-                  "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
-                  "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0])
+            var stream: [String: Any] = [
+                "url": "https://fixture.alreadyon.test/media/\(channel)/source?token=fixture-token",
+                "ready": true, "plan": ["mode": "direct"], "serverTime": stamp(0),
+                "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
+                "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0
+            ]
+            if Self.trackJourney {
+                guard channel == 101, let index = Self.trackIndex(tune: path == "/api/playback/status" ? nil : tune)
+                else { return send(["error": "Unexpected audio track or media file"], status: 400) }
+                stream["entryEndsAt"] = stamp(180)
+                stream["mediaFileId"] = 8181
+                stream["plan"] = ["mode": "direct", "audioTrackIndex": index] as [String: Any]
+                stream["audioTracks"] = [
+                    ["index": 1, "language": "eng", "codec": "aac"],
+                    ["index": 7, "language": "spa", "codec": "aac"]
+                ] as [[String: Any]]
+                stream["subtitles"] = [
+                    ["index": -12, "language": "eng", "title": "Sidecar"],
+                    ["index": 4, "language": "spa", "title": "Embedded"]
+                ] as [[String: Any]]
+            }
+            send(stream)
         default: send(["error": "Unknown test endpoint"], status: 404)
         }
     }

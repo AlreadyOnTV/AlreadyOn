@@ -18,6 +18,7 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("TierChange") { app.launchArguments.append("-SyntheticTierChange") }
         if name.contains("SparseGuide") { app.launchArguments.append("-SyntheticSparseGuide") }
         if name.contains("GuideRollover") { app.launchArguments.append("-SyntheticGuideRollover") }
+        if name.contains("Tracks") { app.launchArguments.append("-SyntheticTracks") }
         app.launch()
     }
 
@@ -98,23 +99,31 @@ final class HouseholdJourney: XCTestCase {
                       "Expected playback on channel \(number)")
     }
 
-    func testWatchHouseholdChannel() {
-        signIn()
-        activate("profile-1")
+    private func openFirstChannel() {
         _ = find("channel-101")
         _ = find("playbackReady")
-        #if os(iOS)
-        activate("channel-102")
-        _ = find("closePlayer")
-        #else
+        #if os(tvOS)
         // The initial focus can also land on a header control during layout.
         for _ in 0..<2 {
             if app.buttons["channel-101"].hasFocus { break }
             guard app.buttons["changeProfile"].hasFocus || app.buttons["openPlayer"].hasFocus else { break }
             XCUIRemote.shared.press(.down)
         }
+        #endif
         activate("channel-101")
         _ = find("closePlayer")
+    }
+
+    func testWatchHouseholdChannel() {
+        signIn()
+        activate("profile-1")
+        #if os(iOS)
+        _ = find("channel-101")
+        _ = find("playbackReady")
+        activate("channel-102")
+        _ = find("closePlayer")
+        #else
+        openFirstChannel()
         XCUIRemote.shared.press(.menu)
         waitForFocus("channel-101")
         XCUIRemote.shared.press(.down)
@@ -146,6 +155,53 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.menu)
         waitForFocus("channel-103")
         #endif
+    }
+
+    private func chooseTrack(_ id: String) {
+        #if os(tvOS)
+        // The sheet may restore focus to the gear or the first control.
+        for _ in 0..<5 {
+            if app.buttons["playbackOptions"].hasFocus { break }
+            XCUIRemote.shared.press(.right)
+        }
+        #endif
+        activate("playbackOptions")
+        _ = find("quality-0")
+        let target = app.descendants(matching: .any)[id]
+        #if os(tvOS)
+        // Decoder support determines the number of quality rows above Audio.
+        for _ in 0..<14 {
+            if target.exists && target.hasFocus { break }
+            XCUIRemote.shared.press(.down)
+        }
+        #else
+        for _ in 0..<3 {
+            if target.exists && target.isHittable { break }
+            app.swipeUp()
+        }
+        #endif
+        activate(id)
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+    }
+
+    func testSavedSessionTracksFollowAudioAndAllowManualSubtitles() {
+        openFirstChannel()
+        waitForChannel(101)
+        let caption = app.staticTexts["playbackCaption"]
+        XCTAssertFalse(caption.exists)
+        // The fixture only serves these cues after a Spanish retune for
+        // this file. The profile enables English captions for other audio.
+        chooseTrack("audio-7")
+        waitForChannel(101)
+        XCTAssertEqual(find("playbackCaption").label, "English sidecar")
+        chooseTrack("subtitle-4")
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Embedded Spanish"), object: caption)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
+        chooseTrack("subtitlesOff")
+        waitForChannel(101)
+        XCTAssertFalse(caption.exists)
     }
 
     #if os(iOS)

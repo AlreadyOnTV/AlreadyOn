@@ -181,6 +181,14 @@ private struct PlayerOptions: View {
     @ObservedObject var playback: PlaybackController
     @Environment(\.dismiss) private var dismiss
 
+    private func trackLabel(_ title: String, selected: Bool) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -205,25 +213,34 @@ private struct PlayerOptions: View {
                         dismiss()
                     }
                     ForEach(playback.audioTracks, id: \.id) { track in
-                        Button(track.label) {
+                        Button {
                             playback.selectAudio(index: track.id)
                             dismiss()
+                        } label: {
+                            trackLabel(track.label, selected: playback.selectedAudio == track.id)
                         }
                         .accessibilityIdentifier("audio-\(track.id)")
+                        .accessibilityAddTraits(playback.selectedAudio == track.id ? .isSelected : [])
                     }
                 }
                 Section("Subtitles") {
-                    Button("Off") {
+                    Button {
                         playback.selectSubtitle(index: nil)
                         dismiss()
+                    } label: {
+                        trackLabel("Off", selected: playback.selectedSubtitle == nil)
                     }
                     .accessibilityIdentifier("subtitlesOff")
+                    .accessibilityAddTraits(playback.selectedSubtitle == nil ? .isSelected : [])
                     ForEach(playback.subtitleTracks, id: \.id) { track in
-                        Button(track.label) {
+                        Button {
                             playback.selectSubtitle(index: track.id)
                             dismiss()
+                        } label: {
+                            trackLabel(track.label, selected: playback.selectedSubtitle == track.id)
                         }
                         .accessibilityIdentifier("subtitle-\(track.id)")
+                        .accessibilityAddTraits(playback.selectedSubtitle == track.id ? .isSelected : [])
                     }
                 }
             }

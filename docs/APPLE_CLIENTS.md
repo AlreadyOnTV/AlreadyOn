@@ -10,7 +10,7 @@ For a new server the viewer tries normal HTTPS trust first. For a private certif
 
 Use the account username and 6–12 digit TV PIN set in the WebUI. A profile PIN is a separate check. The client keeps an origin-specific session cookie in Keychain and remembers the selected server and profile in app preferences. The viewer validates a saved session with the server before loading profiles. It reopens the guide only if the last profile still exists and has no PIN. Otherwise it shows the profile picker. Sign Out clears the local cookie and last profile before requesting server logout. If the server was unreachable, use session management to revoke any remaining remote session.
 
-The PIN login request omits any saved cookie. The viewer accepts a session only when that response contains both a signed-in status and a valid instance cookie. Management writes include the exact HTTPS origin and port. An incorrect profile PIN leaves the account signed in. When a guide or playback request reports account revocation, the viewer stops playback, clears the guide and returns to sign-in. An expired playback token alone can trigger a retune without signing you out.
+Login sends no saved cookie and requires authenticated status and an instance cookie. Management writes use the exact HTTPS origin. Account revocation returns to sign-in. Playback token expiry allows retuning.
 
 ## Profiles and preferences
 
@@ -33,6 +33,8 @@ The viewer checks H.264 with AAC stereo in MP4 and checks HLS playlist support s
 Temporary failures allow five retries with fresh leases and server delays. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
 
 The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. Channel changes and airing transitions wait for lease cleanup. The viewer skips entries that expire during preparation. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
+
+Playback Options marks the active audio and subtitle tracks. Quality changes preserve manual choices, including Off, for the same file. Switching audio reapplies profile subtitle rules. Changing channels or files restores profile defaults.
 
 ## Differences from Android
 
