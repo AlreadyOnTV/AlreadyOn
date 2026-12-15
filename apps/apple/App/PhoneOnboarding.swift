@@ -27,13 +27,8 @@ struct PhoneOnboarding: View {
                 switch model.stage {
                 case .server: PhoneServer(model: model)
                 case .trust: PhoneTrust(model: model)
-                case .signIn: SignInForm(model: model)
-                case .profiles:
-                    if let profile = model.lockedProfile {
-                        ProfilePINForm(model: model, profile: profile).id(profile.id)
-                    } else {
-                        ProfilePicker(model: model)
-                    }
+                case .signIn: PhoneSignIn(model: model)
+                case .profiles: PhoneProfiles(model: model)
                 case .starting, .guide: EmptyView()
                 }
                 if let message = model.error { ViewerBanner(message: message) }
@@ -184,6 +179,78 @@ private struct PhoneTrust: View {
                 .accessibilityIdentifier("changeServer")
         }
         .disabled(model.isBusy)
+    }
+}
+
+// The credentials live only in this stage. Server navigation removes
+// the form, and a failed attempt leaves the username ready for correction.
+private struct PhoneSignIn: View {
+    @ObservedObject var model: ViewerModel
+    @State private var username = ""
+    @State private var pin = ""
+    @FocusState private var focus: Field?
+    private enum Field { case username, pin }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Sign in to \(model.serverName)")
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text("Use your account username and the 6–12 digit TV PIN from AlreadyOn web settings.")
+                .foregroundStyle(ViewerPalette.quiet)
+            TextField("Username", text: $username)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.next)
+                .focused($focus, equals: .username)
+                .onSubmit { focus = .pin }
+                .phoneField()
+                .accessibilityIdentifier("username")
+            SecureField("TV PIN", text: $pin)
+                .keyboardType(.numberPad)
+                .submitLabel(.go)
+                .focused($focus, equals: .pin)
+                .onSubmit(signIn)
+                .phoneField()
+                .accessibilityIdentifier("tvPIN")
+            Button("Sign In", action: signIn)
+                .buttonStyle(PhonePrimaryStyle())
+                .disabled(!canSignIn)
+                .accessibilityIdentifier("signIn")
+            Button(action: model.returnToServer) {
+                Label("Change Server", systemImage: "server.rack")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .accessibilityIdentifier("changeServer")
+        }
+        .disabled(model.isBusy)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focus = nil }.accessibilityIdentifier("dismissKeyboard")
+            }
+        }
+        #if targetEnvironment(simulator)
+        .onAppear {
+            if model.seedSyntheticForms {
+                username = "viewer"
+                pin = "123456"
+            }
+        }
+        #endif
+    }
+
+    private var canSignIn: Bool {
+        !model.isBusy && ServerClient.validTVLogin(username: username, pin: pin)
+    }
+
+    private func signIn() {
+        guard canSignIn else { return }
+        focus = nil
+        let account = username
+        let submitted = pin
+        pin = ""
+        Task { await model.signIn(username: account, pin: submitted) }
     }
 }
 #endif

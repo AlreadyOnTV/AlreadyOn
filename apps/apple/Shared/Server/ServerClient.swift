@@ -132,6 +132,12 @@ public final class ServerClient: Sendable {
         return info
     }
 
+    /// Account TV PINs have a different length from profile PINs.
+    public static func validTVLogin(username: String, pin: String) -> Bool {
+        !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (6...12).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
     public func signIn(username: String, pin: String) async throws -> AuthStatus {
         let previous = try await store.read(origin)
         let (data, response) = try await exchange(path: "/api/auth/tv-login", method: "POST",

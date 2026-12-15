@@ -10,6 +10,7 @@ final class HouseholdJourney: XCTestCase {
         app.launchArguments = ["-SyntheticHousehold"]
         #if os(iOS)
         if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
+        if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
         #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
@@ -236,6 +237,50 @@ final class HouseholdJourney: XCTestCase {
         activate("changeServer")
         XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
         XCTAssertFalse(app.secureTextFields["tvPIN"].exists)
+    }
+
+    func testManualCredentialsSwitchIntoLockedProfileAndSignOut() {
+        activate("connectServer")
+        let username = find("username")
+        username.tap()
+        username.typeText("viewer")
+        let accountPIN = find("tvPIN")
+        accountPIN.tap()
+        accountPIN.typeText("12345")
+        XCTAssertFalse(find("signIn").isEnabled)
+        accountPIN.typeText("0")
+        dismissKeypadIfPresent()
+        activate("signIn")
+        _ = find("viewerError")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertEqual(username.value as? String, "viewer")
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+        accountPIN.tap()
+        accountPIN.typeText("123456")
+        dismissKeypadIfPresent()
+        activate("signIn")
+        activate("profile-1")
+        _ = find("channel-101")
+        _ = find("playbackReady")
+        activate("changeProfile")
+        activate("profile-2")
+        let profilePIN = find("profilePIN")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        profilePIN.tap()
+        profilePIN.typeText("123")
+        XCTAssertFalse(find("unlockProfile").isEnabled)
+        profilePIN.typeText("4")
+        dismissKeypadIfPresent()
+        activate("unlockProfile")
+        // A fresh guide and playback request must use Guest's tier and audio.
+        _ = find("channel-103")
+        _ = find("playbackReady")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        activate("changeProfile")
+        activate("signOut")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertFalse(app.buttons["profile-2"].exists)
+        XCTAssertFalse(app.buttons["channel-103"].exists)
     }
 
     func testCapacityRetryKeepsSession() {

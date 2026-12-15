@@ -4,6 +4,15 @@ import XCTest
 @testable import AlreadyOnCore
 
 final class AccountRequestTests: XCTestCase {
+    func testAccountEntryUsesASCIIDigitsAndAccountPINLength() {
+        XCTAssertTrue(ServerClient.validTVLogin(username: "viewer", pin: "001234"))
+        XCTAssertTrue(ServerClient.validTVLogin(username: "viewer", pin: "123456789012"))
+        XCTAssertFalse(ServerClient.validTVLogin(username: "  ", pin: "123456"))
+        for pin in ["", "1234", "12345", "1234567890123", "12345a", "１２３４５６", " 123456"] {
+            XCTAssertFalse(ServerClient.validTVLogin(username: "viewer", pin: pin))
+        }
+    }
+
     private let cookieName = "alreadyon_0123456789abcdef0123456789abcdef"
 
     private func response(_ origin: URL, token: String?) throws -> HTTPURLResponse {

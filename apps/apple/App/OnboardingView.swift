@@ -8,7 +8,10 @@ struct OnboardingView: View {
 
     var body: some View {
         #if os(iOS)
-        PhoneOnboarding(model: model)
+        NavigationStack {
+            PhoneOnboarding(model: model)
+                .toolbar(.hidden, for: .navigationBar)
+        }
         #else
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -31,18 +34,10 @@ struct OnboardingView: View {
                 BuildStamp()
             }
             .frame(maxWidth: 680, alignment: .leading)
-            .padding(Self.inset)
+            .padding(42)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(ViewerPalette.background.ignoresSafeArea())
-        #endif
-    }
-
-    private static var inset: CGFloat {
-        #if os(tvOS)
-        42
-        #else
-        24
         #endif
     }
 }
@@ -59,14 +54,8 @@ private struct ServerForm: View {
             Text("Enter the same HTTPS address you use to open AlreadyOn in a browser.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Server address", text: $model.addressInput, prompt: Text("192.168.1.10:19900"))
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                #if os(iOS)
-                .keyboardType(.URL)
-                #endif
                 .accessibilityIdentifier("serverAddress")
                 .focused($focus, equals: .address)
                 .onSubmit(connect)
@@ -76,18 +65,13 @@ private struct ServerForm: View {
                 .focused($focus, equals: .connect)
                 .disabled(!canConnect)
         }
-        #if os(tvOS)
         .defaultFocus($focus, model.synthetic ? .connect : .address)
-        #endif
     }
 
     private var canConnect: Bool { !model.isBusy && !model.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func connect() {
         guard canConnect else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
         Task { await model.connect() }
     }
 }
@@ -123,9 +107,7 @@ private struct TrustForm: View {
     }
 }
 
-#endif
-
-struct SignInForm: View {
+private struct SignInForm: View {
     @ObservedObject var model: ViewerModel
     @State private var username = ""
     @State private var pin = ""
@@ -138,21 +120,12 @@ struct SignInForm: View {
             Text("Use your account username and the TV PIN set in the server’s web settings.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Username", text: $username)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($focus, equals: .username)
                 .accessibilityIdentifier("username")
                 .onSubmit { focus = .pin }
             SecureField("TV PIN", text: $pin)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
                 .onSubmit(signIn)
@@ -168,9 +141,7 @@ struct SignInForm: View {
                     .disabled(model.isBusy)
             }
         }
-        #if os(tvOS)
         .defaultFocus($focus, .username)
-        #endif
         #if targetEnvironment(simulator)
         .onAppear {
             if model.synthetic {
@@ -182,20 +153,16 @@ struct SignInForm: View {
     }
 
     private var canSignIn: Bool {
-        !model.isBusy && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (6...12).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
+        !model.isBusy && ServerClient.validTVLogin(username: username, pin: pin)
     }
 
     private func signIn() {
         guard canSignIn else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
         Task { await model.signIn(username: username, pin: pin) }
     }
 }
 
-struct ProfilePicker: View {
+private struct ProfilePicker: View {
     @ObservedObject var model: ViewerModel
     @FocusState private var focusedProfile: Int64?
 
@@ -229,7 +196,6 @@ struct ProfilePicker: View {
                 .accessibilityIdentifier("signOut")
                 .disabled(model.isBusy)
         }
-        #if os(tvOS)
         .defaultFocus($focusedProfile, model.profiles.first?.id)
         .onChange(of: model.profiles.first?.id, initial: true) { _, id in
             if focusedProfile == nil && !model.isBusy { focusedProfile = id }
@@ -237,20 +203,15 @@ struct ProfilePicker: View {
         .onChange(of: model.isBusy) { _, busy in
             if focusedProfile == nil && !busy { focusedProfile = model.profiles.first?.id }
         }
-        #endif
     }
 }
 
 private var formActions: AnyLayout {
-    #if os(tvOS)
     // Down from the full-width PIN field should reach the primary action first.
     AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
-    #else
-    AnyLayout(HStackLayout())
-    #endif
 }
 
-struct ProfilePINForm: View {
+private struct ProfilePINForm: View {
     @ObservedObject var model: ViewerModel
     let profile: Profile
     @State private var pin = ""
@@ -262,12 +223,6 @@ struct ProfilePINForm: View {
             Text("Unlock \(profile.name)").font(.largeTitle.bold())
             Text("Enter the 4–6 digit profile PIN.").foregroundStyle(ViewerPalette.quiet)
             SecureField("Profile PIN", text: $pin)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("profilePIN")
                 .onSubmit(unlock)
@@ -283,7 +238,6 @@ struct ProfilePINForm: View {
                     .disabled(model.isBusy)
             }
         }
-        #if os(tvOS)
         .defaultFocus($focus, .pin)
         // The picker and PIN form share a scroll view. Move focus once the
         // selected profile button has left the focus hierarchy.
@@ -291,7 +245,6 @@ struct ProfilePINForm: View {
             await Task.yield()
             focus = .pin
         }
-        #endif
         #if targetEnvironment(simulator)
         .onAppear {
             if model.synthetic {
@@ -303,9 +256,6 @@ struct ProfilePINForm: View {
 
     private func unlock() {
         guard Profile.isValidPIN(pin) && !model.isBusy else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
         let submitted = pin
         Task {
             await model.chooseProfile(profile, pin: submitted)
@@ -316,3 +266,4 @@ struct ProfilePINForm: View {
         }
     }
 }
+#endif

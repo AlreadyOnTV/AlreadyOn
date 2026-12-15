@@ -264,6 +264,7 @@ final class ViewerModel: ObservableObject {
             guard let updated = available.first(where: { $0.id == profile.id }),
                   profile.canContinueViewing(as: updated) else {
                 leaveGuide()
+                forgetProfile()
                 stage = .profiles
                 error = "This profile changed or is no longer available. Choose a profile to continue."
                 return
@@ -306,7 +307,9 @@ final class ViewerModel: ObservableObject {
     }
 
     func changeProfile() async {
+        guard !isBusy, stage == .guide else { return }
         leaveGuide()
+        forgetProfile()
         error = nil
         stage = .profiles
         await reloadProfiles()
@@ -339,11 +342,17 @@ final class ViewerModel: ObservableObject {
     private func leaveAccount() {
         leaveGuide()
         profiles = []
+        forgetProfile()
+        stage = client == nil ? .server : .signIn
+    }
+
+    // A relaunch from the picker or PIN prompt must not restore the
+    // previous viewer. Keep the account and approved server intact.
+    private func forgetProfile() {
         if let client, var saved = savedServer(for: client.address) {
             saved.lastProfile = nil
             remember(saved, for: client.address)
         }
-        stage = client == nil ? .server : .signIn
     }
 
     func signOut() async {
