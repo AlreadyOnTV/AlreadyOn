@@ -115,8 +115,18 @@ final class MediaPlaybackTests: XCTestCase {
             XCTAssertNotEqual(next.url.deletingLastPathComponent(), asset.url.deletingLastPathComponent())
             XCTAssertNil(next.url.query)
             let start = try XCTUnwrap(following.currentDate())
-            try await Task.sleep(for: .seconds(1))
-            XCTAssertGreaterThan(try XCTUnwrap(following.currentDate()).timeIntervalSince(start), 0.3)
+            // The timebase may pause for buffering after AVPlayer reports
+            // playing. Require observable progress on this same airing.
+            let progressLimit = ContinuousClock.now + .seconds(10)
+            var advanced = 0.0
+            repeat {
+                try await Task.sleep(for: .milliseconds(200))
+                advanced = try XCTUnwrap(following.currentDate()).timeIntervalSince(start)
+            } while advanced <= 0.3 && ContinuousClock.now < progressLimit &&
+                controller.player.currentItem === following && following.status != .failed
+            XCTAssertTrue(controller.player.currentItem === following)
+            XCTAssertEqual(controller.state, .playing)
+            XCTAssertGreaterThan(advanced, 0.3)
         }
         controller.stop()
         let cleanup = ContinuousClock.now + .seconds(5)
