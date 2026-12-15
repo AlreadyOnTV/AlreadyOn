@@ -64,6 +64,9 @@ struct BrandHeader: View {
 
 struct ViewerBanner: View {
     let message: String
+    #if os(iOS)
+    @AccessibilityFocusState private var readingError: Bool
+    #endif
 
     var body: some View {
         Label(message, systemImage: "exclamationmark.circle.fill")
@@ -73,7 +76,14 @@ struct ViewerBanner: View {
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.red.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(message))
             .accessibilityIdentifier("viewerError")
+            #if os(iOS)
+            .accessibilityFocused($readingError)
+            .onAppear { readingError = true }
+            #endif
     }
 }
 

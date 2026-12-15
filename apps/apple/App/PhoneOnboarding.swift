@@ -24,6 +24,7 @@ struct PhoneOnboarding: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Step \(step) of 3")
+                if let message = model.error { ViewerBanner(message: message) }
                 switch model.stage {
                 case .server: PhoneServer(model: model)
                 case .trust: PhoneTrust(model: model)
@@ -31,7 +32,6 @@ struct PhoneOnboarding: View {
                 case .profiles: PhoneProfiles(model: model)
                 case .starting, .guide: EmptyView()
                 }
-                if let message = model.error { ViewerBanner(message: message) }
                 if model.isBusy { ProgressView("Contacting server") }
                 BuildStamp()
             }

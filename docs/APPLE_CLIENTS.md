@@ -26,7 +26,7 @@ Backgrounding releases playback. Returning checks your account, profile and line
 
 The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
 
-On iPhone, the guide reveals the selected row on entry and return from fullscreen. Progress bars follow the current program. Pull down to refresh without losing your place.
+On iPhone, the guide reveals the selected row on entry and return from fullscreen. Progress bars follow the current program. Pull down to refresh without losing your place. Larger text sizes stack channel and program details. VoiceOver identifies selected channels and locked profiles.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 

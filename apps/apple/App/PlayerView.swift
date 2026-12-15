@@ -262,6 +262,7 @@ struct PlaybackFeedback: View {
                 Button("Retry Playback", action: retry)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("retryPlayback")
+                    .accessibilityHint("Request a new stream for this channel")
             }
             .padding(16)
             .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))

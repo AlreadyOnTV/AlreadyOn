@@ -15,6 +15,10 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         if name.contains("ViewerSettings") { app.launchArguments.append("-SyntheticSettings") }
         if name.contains("BackgroundResumes") { app.launchArguments.append("-SyntheticResume") }
+        if name.contains("OfflineGuide") {
+            app.launchArguments += ["-SyntheticOfflineGuide", "-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityL"]
+        }
         #endif
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
@@ -345,6 +349,33 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.staticTexts["playbackReady"].exists)
         activate("playPause")
         waitForPlayingTitle("Channel 101 paused return")
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
+    }
+
+    func testSavedSessionOfflineGuideSupportsLargeTextAndRetry() {
+        // A failed first guide fetch should keep the account on the picker,
+        // with a readable error and a working path back to a live channel.
+        let banner = find("viewerError")
+        XCTAssertTrue(banner.label.localizedCaseInsensitiveContains("server"))
+        XCTAssertFalse(banner.label.contains("fixture.alreadyon.test"))
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        let family = find("profile-1")
+        XCTAssertEqual(family.label, "Family")
+        XCTAssertGreaterThanOrEqual(family.frame.height, 44)
+        XCTAssertEqual(find("profile-2").value as? String, "PIN required")
+        family.tap()
+        let row = selectedGuideRow(101)
+        XCTAssertTrue(row.label.contains("Channel 101"))
+        XCTAssertTrue(row.label.contains("Test show 101"))
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        XCTAssertFalse(banner.exists)
+        row.tap()
+        waitForChannel(101)
+        XCTAssertEqual(find("closePlayer").label, "Return to guide")
+        XCTAssertEqual(find("playPause").label, "Pause")
+        XCTAssertGreaterThanOrEqual(find("playPause").frame.height, 44)
         activate("closePlayer")
         _ = selectedGuideRow(101)
     }

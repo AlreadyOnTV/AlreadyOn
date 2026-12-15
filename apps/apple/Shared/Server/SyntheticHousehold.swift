@@ -59,6 +59,17 @@ final class SyntheticHousehold: URLProtocol {
 
     private static let rotationJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticRotation")
     private static let resumeJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticResume")
+    private nonisolated(unsafe) static var offlineGuide = ProcessInfo.processInfo.arguments.contains("-SyntheticOfflineGuide")
+
+    // Only the first guide request fails. Retry must reuse the signed-in account.
+    private static func consumeGuideFailure() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let pending = offlineGuide
+        offlineGuide = false
+        return pending
+    }
+
     private static let settingsJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticSettings")
     private nonisolated(unsafe) static var validations = 0
     private nonisolated(unsafe) static var profileCheck = 0
@@ -226,7 +237,7 @@ final class SyntheticHousehold: URLProtocol {
             send(["valid": valid], status: valid ? 200 : 401)
         case "/api/guide":
             let check = Self.checkedGuide()
-            if Self.resumeJourney && check == 2 {
+            if Self.consumeGuideFailure() || (Self.resumeJourney && check == 2) {
                 client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
                 return
             }

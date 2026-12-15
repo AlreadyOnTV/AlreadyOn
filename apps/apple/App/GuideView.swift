@@ -173,23 +173,42 @@ struct GuideView: View {
     #endif
 
     private var header: some View {
+        #if os(iOS)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                BrandHeader()
+                Spacer(minLength: 0)
+                profileControls.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                BrandHeader()
+                profileControls
+            }
+        }
+        #else
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 BrandHeader()
-                #if os(tvOS)
                 BuildStamp()
-                #endif
             }
             Spacer(minLength: 0)
+            profileControls
+        }
+        #endif
+    }
+
+    private var profileControls: some View {
+        HStack(spacing: 8) {
             Button { Task { await model.changeProfile() } } label: {
                 Label(model.profile?.name ?? "Profiles", systemImage: "person.crop.circle")
-                    .lineLimit(1)
+                    .lineLimit(stackedRows ? 2 : 1)
                     #if os(iOS)
                     .frame(minHeight: 32)
                     #endif
             }
             .buttonStyle(.bordered)
             .accessibilityLabel("Change profile")
+            .accessibilityValue(Text(model.profile?.name ?? ""))
             .accessibilityIdentifier("changeProfile")
             #if os(iOS)
             Button { showingSettings = true } label: {
@@ -279,19 +298,29 @@ struct GuideView: View {
         }
     }
 
+    private var stackedRows: Bool {
+        #if os(iOS)
+        typeSize >= .xxLarge
+        #else
+        false
+        #endif
+    }
+
     private func guide(at date: Date) -> some View {
         LazyVStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 14) {
-                Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
-                Text("On Now").frame(maxWidth: .infinity, alignment: .leading)
-                #if os(tvOS)
-                Text("Up Next").frame(maxWidth: .infinity, alignment: .leading)
-                #endif
+            if !stackedRows {
+                HStack(spacing: 14) {
+                    Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
+                    Text("On Now").frame(maxWidth: .infinity, alignment: .leading)
+                    #if os(tvOS)
+                    Text("Up Next").frame(maxWidth: .infinity, alignment: .leading)
+                    #endif
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(ViewerPalette.quiet)
+                .padding(.horizontal, Self.rowPadding)
+                .accessibilityHidden(true)
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(ViewerPalette.quiet)
-            .padding(.horizontal, Self.rowPadding)
-            .accessibilityHidden(true)
 
             ForEach(model.channels) { channel in
                 channelRow(channel, at: date)
@@ -306,17 +335,19 @@ struct GuideView: View {
         let label = "\(channel.number), \(channel.name), \(current?.displayTitle ?? "Off air")"
         let focused = focusedChannel == channel.id
         let selected = model.selectedChannelID == channel.id
+        let layout = stackedRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                                 : AnyLayout(HStackLayout(spacing: 14))
         return Button { model.watch(channel) } label: {
-            HStack(spacing: 14) {
+            layout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(channel.number.formatted(.number.grouping(.never)))
                         .font(.subheadline.monospacedDigit().weight(.bold))
                         .foregroundStyle(ViewerPalette.blue)
-                    Text(channel.name).font(.caption).lineLimit(1)
+                    Text(channel.name).font(.caption).lineLimit(stackedRows ? nil : 1)
                 }
-                .frame(width: Self.channelWidth, alignment: .leading)
+                .frame(width: stackedRows ? nil : Self.channelWidth, alignment: .leading)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(current?.displayTitle ?? "Off air").font(.headline).lineLimit(1)
+                    Text(current?.displayTitle ?? "Off air").font(.headline).lineLimit(stackedRows ? nil : 1)
                     #if os(iOS)
                     if let current {
                         let elapsed = date.timeIntervalSince(current.startsAt)
@@ -327,7 +358,7 @@ struct GuideView: View {
                     if let upcoming {
                         Text("Next • \(clockLabel(upcoming.startsAt)) \(upcoming.displayTitle)")
                             .font(.caption)
-                            .lineLimit(1)
+                            .lineLimit(stackedRows ? nil : 1)
                             .foregroundStyle(ViewerPalette.quiet)
                     }
                     #else
@@ -341,7 +372,7 @@ struct GuideView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #if os(tvOS)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(upcoming?.displayTitle ?? "—").font(.headline).lineLimit(1)
+                    Text(upcoming?.displayTitle ?? "—").font(.headline).lineLimit(stackedRows ? nil : 1)
                     if let upcoming {
                         Text(clockLabel(upcoming.startsAt)).font(.caption).foregroundStyle(ViewerPalette.quiet)
                     }
