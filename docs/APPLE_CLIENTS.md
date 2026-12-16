@@ -14,11 +14,11 @@ Login sends no saved cookie and requires authenticated status and an instance co
 
 ## Profiles and preferences
 
-Select the profile name in the guide to switch. On Apple TV, press Back from a channel to focus that control. This clears the previous selection without signing out. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The viewer requests the guide for the selected household audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
+Select the guide’s profile name to switch. On Apple TV, press Back from a channel, then Right for Settings. This clears the previous selection without signing out. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. Repeated mistakes can trigger a wait set by the server. The guide follows the selected audience tier. Unknown tiers use the youngest filter. These viewing controls do not change account permissions.
 
 A missing profile or changed tier or PIN requirement stops playback. Edit preferences in the WebUI. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
 
-On iPhone, open Settings from the guide to review your server and preferences, adjust quality, reconnect or sign out. Reconnect validates the saved session and requires locked profiles to unlock again.
+Guide Settings shows server and profile details. Adjust quality, reconnect or sign out there. Reconnect validates the saved session and requires locked profiles to unlock again.
 
 Backgrounding releases playback. Returning checks your account, profile and lineup before rejoining live. Paused playback stays paused. If offline, use Try Again after reconnecting. A required password change signs you out so you can update it on the web.
 
@@ -34,7 +34,9 @@ Guide rows, clock and preview follow device-local time and profile format. They 
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
 
-On iPhone, tap the video to show or hide controls. Rotate between portrait and landscape without retuning. Pause releases the stream. Rejoin Live returns to the current broadcast. The guide preview stays muted.
+On iPhone, tap video to toggle controls. Rotation preserves playback. The preview stays muted.
+
+On Apple TV, choose Hide Controls for unobstructed video. Select restores controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
 
 The viewer caches MP4 (H.264 and AAC stereo) and HLS capability checks for up to 24 hours. Retry checks again if no compatible pair was found. Auto starts at up to 480p on iPhone and 720p on Apple TV. Manual ceilings start at 240p and 360p respectively and stop at the decoder limit or 1080p.
 
@@ -42,7 +44,7 @@ A stalled playback clock triggers recovery after 15 seconds. Temporary failures 
 
 The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. Channel changes and airing transitions wait for lease cleanup. The viewer skips entries that expire during preparation. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 
-On Apple TV, move up or down through Playback Options and press Back to dismiss. A checkmark identifies the active audio and subtitle tracks. Quality changes preserve manual choices, including Off, for the same file. Switching audio reapplies profile subtitle rules. Changing channels or files restores profile defaults.
+Back dismisses TV Playback Options. A checkmark identifies the active audio and subtitle tracks. Quality changes preserve manual choices, including Off, for the same file. Switching audio reapplies profile subtitle rules. Changing channels or files restores profile defaults.
 
 ## Differences from Android
 

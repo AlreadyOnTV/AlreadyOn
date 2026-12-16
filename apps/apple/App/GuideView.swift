@@ -18,9 +18,11 @@ struct GuideView: View {
     @Namespace private var guideFocus
     @FocusState private var profileFocused: Bool
     @FocusState private var previewFocused: Bool
-    #else
-    @State private var showingSettings = false
+    @FocusState private var settingsFocused: Bool
+    @FocusState private var retryFocused: Bool
+    @State private var appliedInitialFocus = false
     #endif
+    @State private var showingSettings = false
 
     private struct ClockInputs: Equatable {
         let revision: Int
@@ -41,6 +43,9 @@ struct GuideView: View {
                     header
                     if let channel = model.selectedChannel {
                         featured(channel, at: guideDate)
+                    } else if model.resumeState != .ready {
+                        // An empty or off-air guide has no preview to host Retry.
+                        ViewerFeedback(model: model, playback: playback)
                     }
                     guideTitle
                     ScrollView {
@@ -55,8 +60,22 @@ struct GuideView: View {
                 .focusScope(guideFocus)
                 .task {
                     await Task.yield()
-                    guard !Task.isCancelled, !model.showPlayer else { return }
+                    guard !Task.isCancelled, !appliedInitialFocus else { return }
+                    appliedInitialFocus = true
                     restoreFocus(in: scroll)
+                }
+                .onChange(of: model.resumeState) { _, state in
+                    if state == .ready { restoreFocus(in: scroll) }
+                }
+                .onChange(of: playback.state) { previous, current in
+                    if case .failed = previous, current == .tuning {
+                        restoreFocus(in: scroll)
+                    }
+                }
+                .fullScreenCover(isPresented: $showingSettings, onDismiss: {
+                    if model.stage == .guide { settingsFocused = true }
+                }) {
+                    TVSettings(model: model, playback: playback)
                 }
                 #endif
             }
@@ -219,8 +238,15 @@ struct GuideView: View {
             .accessibilityIdentifier("changeProfile")
             #if os(tvOS)
             .focused($profileFocused)
-            #endif
-            #if os(iOS)
+            Button { showingSettings = true } label: {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.bordered)
+            .padding(.leading, 20)
+            .focused($settingsFocused)
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("viewerSettings")
+            #else
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
                     .font(.title3)
@@ -283,7 +309,13 @@ struct GuideView: View {
             .focused($previewFocused)
             #endif
             .disabled(model.resumeState != .ready || channel.currentAiring(at: date) == nil)
-            if !model.showPlayer { ViewerFeedback(model: model, playback: playback) }
+            if !model.showPlayer {
+                #if os(tvOS)
+                ViewerFeedback(model: model, playback: playback, retryFocus: $retryFocused)
+                #else
+                ViewerFeedback(model: model, playback: playback)
+                #endif
+            }
         }
     }
 
@@ -433,6 +465,8 @@ struct GuideView: View {
 
     #if os(tvOS)
     private func restoreFocus(in scroll: ScrollViewProxy) {
+        guard !model.showPlayer, !showingSettings, model.resumeState == .ready else { return }
+        if case .failed = playback.state { return }
         guard let channel = model.channels.playableChannel(from: model.selectedChannelID, step: 0, at: Date()) else { return }
         reveal(channel.id, in: scroll)
     }
@@ -446,6 +480,8 @@ struct GuideView: View {
         case .up:
             if let prior = model.channels[..<index].last(where: { $0.currentAiring(at: now) != nil }) {
                 reveal(prior.id, in: scroll)
+            } else if case .failed = playback.state {
+                retryFocused = true
             } else if model.selectedChannel?.currentAiring(at: now) != nil {
                 previewFocused = true
             } else {
@@ -463,7 +499,7 @@ struct GuideView: View {
         scroll.scrollTo(id, anchor: .center)
         Task { @MainActor in
             await Task.yield()
-            guard !model.showPlayer else { return }
+            guard !model.showPlayer, !showingSettings, model.resumeState == .ready else { return }
             focusedChannel = id
         }
     }

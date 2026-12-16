@@ -85,9 +85,9 @@ struct PhoneSettings: View {
 
                 if let profile = model.profile {
                     Section {
-                        LabeledContent("Guide clock", value: clockFormat(profile))
-                        LabeledContent("Audio", value: language(profile.preferredAudioLanguage))
-                        LabeledContent("Subtitles", value: subtitles(profile))
+                        LabeledContent("Guide clock", value: profile.clockDescription)
+                        LabeledContent("Audio", value: profile.audioDescription)
+                        LabeledContent("Subtitles", value: profile.subtitleDescription)
                     } header: {
                         Text("Profile preferences")
                     } footer: {
@@ -111,27 +111,6 @@ struct PhoneSettings: View {
                         .accessibilityIdentifier("settingsDone")
                 }
             }
-        }
-    }
-
-    private func clockFormat(_ profile: Profile) -> String {
-        switch profile.guideTimeFormat {
-        case "24h": return "24-hour"
-        case "12h-padded": return "12-hour with leading zero"
-        default: return "12-hour"
-        }
-    }
-
-    private func language(_ code: String) -> String {
-        Locale.current.localizedString(forLanguageCode: code) ?? code
-    }
-
-    private func subtitles(_ profile: Profile) -> String {
-        let name = language(profile.subtitleLanguage ?? "en")
-        switch profile.effectiveSubtitleMode {
-        case "always": return "\(name) · Always"
-        case "other_audio": return "\(name) · Other audio languages"
-        default: return "Off"
         }
     }
 }
