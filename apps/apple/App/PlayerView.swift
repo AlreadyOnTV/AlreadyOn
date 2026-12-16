@@ -8,23 +8,35 @@ struct PlayerView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var playback: PlaybackController
     @State private var options = false
+    @State private var showingControls = true
     #if os(tvOS)
     @FocusState private var focused: Control?
-    private enum Control { case back, previous, next, playPause, mute, options }
-    #else
-    @State private var showingControls = true
+    private enum Control { case back, previous, next, playPause, mute, options, hide, reveal }
     #endif
 
     var body: some View {
         playerSurface
             .background(Color.black.ignoresSafeArea())
-            .sheet(isPresented: $options) {
+            .sheet(isPresented: $options, onDismiss: {
+                #if os(tvOS)
+                if model.resumeState == .ready { focused = .options }
+                #endif
+            }) {
                 PlayerOptions(playback: playback)
             }
             #if os(tvOS)
             .defaultFocus($focused, .back)
             .onExitCommand { model.showPlayer = false }
             .onPlayPauseCommand(perform: model.togglePause)
+            .onChange(of: model.resumeState) { _, state in
+                if state != .ready {
+                    options = false
+                    showingControls = true
+                }
+            }
+            .onChange(of: playback.state) { _, state in
+                if case .failed = state { showingControls = true }
+            }
             #else
             .statusBarHidden(!showingControls)
             .persistentSystemOverlays(showingControls ? .automatic : .hidden)
@@ -37,32 +49,62 @@ struct PlayerView: View {
 
     private var playerSurface: some View {
         #if os(tvOS)
-        VStack(spacing: 0) {
-            HStack(spacing: 20) {
-                channelHeader
-                Spacer(minLength: 0)
-                previous
-                next
-                playPause
-                mute
-                settings
-            }
-            .buttonStyle(.bordered)
-            .padding(.horizontal, 60)
-            .padding(.vertical, 10)
-            .background(ViewerPalette.background)
-            GeometryReader { geometry in
-                ZStack {
-                    FullscreenVideo(player: playback.player)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                    ViewerFeedback(model: model, playback: playback)
-                    VStack {
-                        Spacer()
-                        PlaybackCaption(text: playback.caption)
-                            .padding(.bottom, 44)
+        // Keep the live item attached and edge-to-edge while the remote
+        // switches between the control strip and unobstructed video.
+        ZStack {
+            FullscreenVideo(player: playback.player)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            if showingControls {
+                VStack {
+                    HStack(spacing: 20) {
+                        channelHeader
+                        Spacer(minLength: 0)
+                        previous
+                        next
+                        playPause
+                        mute
+                        settings
+                        Button { showingControls = false } label: {
+                            Image(systemName: "eye.slash")
+                        }
+                        .accessibilityLabel("Hide controls")
+                        .accessibilityHint("Press Select to show controls again")
+                        .accessibilityIdentifier("hidePlayerControls")
+                        .focused($focused, equals: .hide)
+                        .disabled(model.resumeState != .ready || playback.state != .playing)
                     }
-                    .allowsHitTesting(false)
+                    .buttonStyle(.bordered)
+                    .padding(.horizontal, 36)
+                    .padding(.vertical, 24)
+                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 24))
+                    Spacer()
                 }
+            } else {
+                Button { showingControls = true } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show controls")
+                .accessibilityIdentifier("showPlayerControls")
+                .focused($focused, equals: .reveal)
+            }
+            ViewerFeedback(model: model, playback: playback)
+            VStack {
+                Spacer()
+                PlaybackCaption(text: playback.caption)
+            }
+            .allowsHitTesting(false)
+        }
+        .onChange(of: showingControls) { _, visible in
+            // Focus only when swapping controls. Dismissing the options
+            // sheet must restore the gear instead of resetting this row.
+            Task { @MainActor in
+                await Task.yield()
+                guard showingControls == visible, model.resumeState == .ready else { return }
+                if case .failed = playback.state { return }
+                focused = visible ? .back : .reveal
             }
         }
         #else
@@ -182,7 +224,7 @@ struct PlayerView: View {
         Button { options = true } label: {
             Image(systemName: "gearshape")
         }
-        .disabled(model.isPaused)
+        .disabled(model.isPaused || model.resumeState != .ready)
         .accessibilityLabel("Playback options")
         .accessibilityIdentifier("playbackOptions")
         #if os(tvOS)
@@ -213,11 +255,13 @@ private struct PhonePlayerButtonStyle: ButtonStyle {
 struct ViewerFeedback: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var playback: PlaybackController
+    var retryFocus: FocusState<Bool>.Binding? = nil
 
     var body: some View {
         switch model.resumeState {
         case .ready:
-            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry)
+            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry,
+                             retryFocus: retryFocus)
         case .checking:
             ProgressView("Refreshing guide…")
                 .padding()
@@ -225,9 +269,14 @@ struct ViewerFeedback: View {
         case .offline:
             VStack(spacing: 8) {
                 Text("Couldn’t refresh the guide.").font(.callout)
+                    .accessibilityIdentifier("resumeError")
                 Button("Try Again") { Task { await model.refreshGuide() } }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("retryResume")
+                    .accessibilityHint("Check your account and refresh the guide")
+                    #if os(tvOS)
+                    .modifier(RetryFocus(guideFocus: retryFocus))
+                    #endif
             }
             .padding()
             .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
@@ -235,16 +284,37 @@ struct ViewerFeedback: View {
     }
 }
 
+#if os(tvOS)
+// The same feedback appears over the guide preview and the fullscreen video.
+// Give the remote a reachable recovery action even when the channel is disabled.
+private struct RetryFocus: ViewModifier {
+    let guideFocus: FocusState<Bool>.Binding?
+    @FocusState private var playerFocused: Bool
+
+    func body(content: Content) -> some View {
+        let focus = guideFocus ?? $playerFocused
+        return content
+            .focused(focus)
+            .task {
+                await Task.yield()
+                if !Task.isCancelled { focus.wrappedValue = true }
+            }
+    }
+}
+#endif
+
 struct PlaybackFeedback: View {
     let state: PlaybackState
     var paused = false
     let retry: () -> Void
+    var retryFocus: FocusState<Bool>.Binding? = nil
 
     var body: some View {
         switch state {
         case .idle:
             if paused {
                 Text("Paused")
+                    .accessibilityIdentifier("playbackPaused")
                     .padding(14)
                     .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
                     .allowsHitTesting(false)
@@ -259,10 +329,14 @@ struct PlaybackFeedback: View {
         case let .failed(message):
             VStack(spacing: 10) {
                 Text(message).font(.callout).multilineTextAlignment(.center)
+                    .accessibilityIdentifier("playbackError")
                 Button("Retry Playback", action: retry)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("retryPlayback")
                     .accessibilityHint("Request a new stream for this channel")
+                    #if os(tvOS)
+                    .modifier(RetryFocus(guideFocus: retryFocus))
+                    #endif
             }
             .padding(16)
             .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
@@ -308,13 +382,10 @@ private struct PlayerOptions: View {
                 playback.selectQuality(height)
                 dismiss()
             } label: {
-                HStack {
-                    Text(height == 0 ? "Auto" : "\(height)p")
-                    Spacer()
-                    if playback.maxHeight == height { Image(systemName: "checkmark") }
-                }
+                trackLabel(height == 0 ? "Auto" : "\(height)p", selected: playback.maxHeight == height)
             }
             .accessibilityIdentifier("quality-\(height)")
+            .accessibilityAddTraits(playback.maxHeight == height ? .isSelected : [])
             #if os(tvOS)
             .focused($focusedQuality, equals: height)
             #endif
@@ -326,6 +397,7 @@ private struct PlayerOptions: View {
             playback.selectAudio(index: nil)
             dismiss()
         }
+        .accessibilityIdentifier("profileAudio")
         ForEach(playback.audioTracks, id: \.id) { track in
             Button {
                 playback.selectAudio(index: track.id)
@@ -369,19 +441,24 @@ private struct PlayerOptions: View {
             // Keep focus on the actual button as rows scroll into view.
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text("Playback Options").font(.title)
-                    Text("Quality").font(.headline)
+                    Text("Playback Options").font(.title).accessibilityAddTraits(.isHeader)
+                    Text("Quality").font(.headline).accessibilityAddTraits(.isHeader)
                     quality
-                    Text("Audio").font(.headline)
+                    Text("Audio").font(.headline).accessibilityAddTraits(.isHeader)
                     audio
-                    Text("Subtitles").font(.headline)
+                    Text("Subtitles").font(.headline).accessibilityAddTraits(.isHeader)
                     subtitles
                     Button("Done") { dismiss() }
+                        .accessibilityIdentifier("playbackOptionsDone")
                 }
                 .buttonStyle(.bordered)
                 .padding(50)
             }
             .defaultFocus($focusedQuality, 0)
+            .task {
+                await Task.yield()
+                if !Task.isCancelled { focusedQuality = 0 }
+            }
             .onExitCommand { dismiss() }
             #else
             List {
