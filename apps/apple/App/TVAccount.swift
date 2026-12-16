@@ -25,6 +25,7 @@ struct TVSignIn: View {
             SecureField("TV PIN", text: $pin)
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
+                .accessibilityHint(Text(model.error ?? ""))
                 .onSubmit(signIn)
             VStack(alignment: .leading, spacing: 18) {
                 Button("Sign In", action: signIn)
@@ -122,6 +123,7 @@ private struct ProfilePicker: View {
                 .buttonStyle(.bordered)
                 .focused($focusedProfile, equals: profile.id)
                 .accessibilityLabel(Text(profile.name))
+                .accessibilityHint(Text(model.error ?? ""))
                 .accessibilityValue(profile.hasPin ? "PIN required" : "")
                 .accessibilityIdentifier("profile-\(profile.id)")
                 .disabled(model.isBusy)
@@ -156,6 +158,7 @@ private struct ProfilePINForm: View {
             SecureField("Profile PIN", text: $pin)
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("profilePIN")
+                .accessibilityHint(Text(model.error ?? ""))
                 .onSubmit(unlock)
             VStack(alignment: .leading, spacing: 18) {
                 Button("Unlock", action: unlock)
