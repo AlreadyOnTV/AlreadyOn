@@ -56,7 +56,10 @@ struct PlayerView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            if showingControls {
+            // On foreground return tvOS can restore the old Close button
+            // over Retry. Leave only Retry focusable until the check resumes.
+            // The remote Back command still exits to the guide.
+            if showingControls && model.resumeState != .offline {
                 VStack {
                     HStack(spacing: 20) {
                         channelHeader
@@ -81,7 +84,7 @@ struct PlayerView: View {
                     .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 24))
                     Spacer()
                 }
-            } else {
+            } else if !showingControls && model.resumeState == .ready {
                 Button { showingControls = true } label: {
                     Color.clear.contentShape(Rectangle())
                 }
