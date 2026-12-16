@@ -238,24 +238,22 @@ struct GuideView: View {
             .accessibilityIdentifier("changeProfile")
             #if os(tvOS)
             .focused($profileFocused)
-            Button { showingSettings = true } label: {
-                Image(systemName: "gearshape")
-            }
-            .buttonStyle(.bordered)
-            .padding(.leading, 20)
-            .focused($settingsFocused)
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier("viewerSettings")
-            #else
+            #endif
             Button { showingSettings = true } label: {
                 Image(systemName: "gearshape")
                     .font(.title3)
+                    #if os(iOS)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+                    #endif
             }
+            #if os(tvOS)
+            .buttonStyle(.bordered)
+            .padding(.leading, 20)
+            .focused($settingsFocused)
+            #endif
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("viewerSettings")
-            #endif
         }
     }
 
