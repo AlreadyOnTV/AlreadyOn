@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import AlreadyOnCore
 
+// The native session belongs to one HTTPS origin, including its port. Logout must clear it even when the original cookie expires in year 9999.
 final class SessionCookieTests: XCTestCase {
     private let cookieName = "alreadyon_0123456789abcdef0123456789abcdef"
     private let token = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdef"

@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import AlreadyOnCore
 
+// Use server-shaped JSON so a change to Swift property names cannot silently change both the fixture and the decoder.
 final class ViewerModelContractTests: XCTestCase {
     func testPairingDiscoveryDecodesServerProtocolAndAvailability() throws {
         for enabled in [true, false] {
