@@ -463,12 +463,11 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
                 }
             }
         }
-        Box(Modifier.weight(1f)) {
-        LazyColumn(state = rows, verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.testTag("guide-rows")) {
+        val rowHeight = 72.dp
+        GuideRows(rows, rowHeight, Modifier.weight(1f)) {
             if (channels.isEmpty()) item { Text("No channels are available for this profile.") }
             items(channels, key = { it.id }) { channel ->
-                Row(Modifier.fillMaxWidth().height(72.dp).testTag("guide-channel-${channel.id}")) {
+                Row(Modifier.fillMaxWidth().height(rowHeight).testTag("guide-channel-${channel.id}")) {
                     Surface(onClick = { onTune(channel) }, color = palette.alternate,
                         shape = MaterialTheme.shapes.small, modifier = Modifier.width(100.dp).fillMaxHeight().tvFocusOutline()) {
                         Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.Center) {
@@ -509,7 +508,6 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
                     }
                 }
             }
-        }
         }
     }
     }
