@@ -2929,7 +2929,7 @@ paths:
                   description: Optional unused channel authorization issued before tuning, allowing cancellation while startup is pending. One tune per token.
                 replacementToken:
                   type: string
-                  description: Existing playback token replaced by an autoReplacement tune. The token must belong to the caller and be bound to this channel's active rendition.
+                  description: Existing playback token replaced by a quality-change tune. The token must belong to the caller and be bound to this channel's active rendition.
                 autoDecision:
                   type: object
                   additionalProperties: false
@@ -3869,7 +3869,7 @@ components:
           description: Temporary per-player Auto target. Phones start at up to 480p, web and TV at up to 720p. Targets up to 2160p depend on source resolution, client capabilities and server delivery limits.
         autoReplacement:
           type: boolean
-          description: Identifies an Auto rendition replacement. Provide replacementToken so the active rendition's lease can be substituted during admission while it continues playing.
+          description: Identifies an Auto rendition replacement. Provide replacementToken so the active rendition's lease can be substituted during admission while it continues playing. Manual replacements provide replacementToken without this flag.
         mbps:
           type: number
           minimum: 0

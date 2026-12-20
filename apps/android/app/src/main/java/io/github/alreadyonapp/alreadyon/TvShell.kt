@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
@@ -27,7 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 
 /** TV navigation is fixed-position presentation; tuning never rotates or remounts the shell. */
 @Composable
-internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
+internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long, phonePlayers: Map<Long, ExoPlayer>? = null) {
     val activity = LocalActivity.current
     var exitBackAt by remember { mutableStateOf<Long?>(null) }
     fun exitApp() { model.suspendWatching(); activity?.finishAndRemoveTask() }
@@ -181,7 +182,7 @@ internal fun TvShell(state: PhoneState, model: PhoneModel, guideNow: Long) {
                             horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 0.dp else 20.dp)) {
                             PhonePlayer(state, model,
                                 if (fullscreen) Modifier.fillMaxSize() else Modifier.width(288.dp).fillMaxHeight(),
-                                fullscreen = fullscreen, tv = true, tvActive = fullscreen, controlsSignal = controlsSignal,
+                                fullscreen = fullscreen, tv = true, tvActive = fullscreen, controlsSignal = controlsSignal, phonePlayers = phonePlayers,
                                 remoteActions = playerActions,
                                 onMenuVisibility = { playerMenuOpen = it },
                                 onControlsVisibility = { controlsVisible = it }, onFullscreen = { fullscreen = !fullscreen; if (fullscreen) controlsSignal++ else returnToGuide() },

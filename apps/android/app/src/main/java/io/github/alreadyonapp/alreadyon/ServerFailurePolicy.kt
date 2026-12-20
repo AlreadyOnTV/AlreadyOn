@@ -8,6 +8,7 @@ internal fun expiresAccountSession(status: Int, path: String, challenge: String?
 
 /** Keep capacity errors distinct from client codec support on phone and TV. */
 internal fun playbackFailureMessage(status: Int, path: String, code: String, challenge: String?): String? = when {
+    code == "stream_capacity" -> "Your server currently cannot support this quality"
     code == "server_capacity_unsustainable" -> "The server cannot sustain this output quality. Choose a lower quality or try again after capacity is remeasured."
     code == "server_capacity_measurement_unavailable" -> "The server has no current capacity measurement for this video pipeline. Try again after capacity is measured."
     code == "playback_session_invalid" || (status == 401 && !expiresAccountSession(status, path, challenge) &&

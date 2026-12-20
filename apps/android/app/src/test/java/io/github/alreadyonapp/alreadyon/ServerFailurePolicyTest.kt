@@ -18,6 +18,8 @@ class ServerFailurePolicyTest {
     }
 
     @Test fun capacityFailureDoesNotBlameClientCodecsOrPin() {
+        assertEquals("Your server currently cannot support this quality",
+            playbackFailureMessage(503, "/api/channels/107/tune", "stream_capacity", null))
         val message = playbackFailureMessage(422, "/api/channels/107/tune", "server_capacity_unsustainable", null)
         assertTrue(message!!.contains("server"))
         assertTrue(message.contains("lower quality"))

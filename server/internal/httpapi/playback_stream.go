@@ -382,7 +382,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "playback replacement is no longer available", "code": "playback_replacement_invalid"})
 		return
 	}
-	if replace != nil && adaptive && (client == "tv" || client == "phone") {
+	if replace != nil && (client == "tv" || client == "phone") {
 		if playback.PrepareReplacement(&job, p.Clock.Now(), jobClock.Now()) {
 			// A fresh viewer must not join this ahead-of-presentation stream.
 			key += ":replacement"
@@ -511,7 +511,7 @@ func writeCapacityFailure(w http.ResponseWriter, err error) bool {
 }
 
 func (p *PlaybackHTTP) replacementSession(capabilities playback.Capabilities, token string, principalID, channelID int64) (*playback.Session, error) {
-	if !capabilities.AutoReplacement {
+	if token == "" && !capabilities.AutoReplacement {
 		return nil, nil
 	}
 	session, err := p.Sessions.Validate(token, channelID)

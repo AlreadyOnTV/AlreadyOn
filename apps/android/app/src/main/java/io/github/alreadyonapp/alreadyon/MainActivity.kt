@@ -104,10 +104,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Android honors this window flag in the guide and PiP, and ignores it while the window is hidden.
         if (!BuildConfig.IS_TV) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (!BuildConfig.IS_TV) {
-            playback = PhonePlaybackRuntime(applicationContext, lifecycleScope, model,
-                isVisible = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }, inPip = { pip })
-        }
+        playback = PhonePlaybackRuntime(applicationContext, lifecycleScope, model,
+            isVisible = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }, inPip = { pip })
         enableEdgeToEdge()
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
@@ -143,8 +141,9 @@ class MainActivity : ComponentActivity() {
             }
             StartupPreload(ready = startupReady, showContent = !BuildConfig.IS_TV || !state.restoringConnection) {
                 val guideNow = rememberGuideTime(state.channels, navigationDeadline)
+                val phonePlayers = playback?.players?.collectAsStateWithLifecycle()?.value.orEmpty()
                 if (BuildConfig.IS_TV) {
-                    TvShell(state, model, guideNow)
+                    TvShell(state, model, guideNow, phonePlayers)
                     return@StartupPreload
                 }
                 val owner = LocalLifecycleOwner.current
@@ -171,7 +170,6 @@ class MainActivity : ComponentActivity() {
                     requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     onDispose { requestedOrientation = previousOrientation }
                 }
-                val phonePlayers = playback?.players?.collectAsStateWithLifecycle()?.value.orEmpty()
                 val controls = remember(model) {
                     if (!BuildConfig.IS_TV && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))
                         PhonePipControls(this@MainActivity, model) else null

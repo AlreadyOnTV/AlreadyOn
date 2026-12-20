@@ -36,7 +36,7 @@ The Android and web players sample every five seconds. The [Apple viewer](APPLE_
 
 Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
 
-Android Auto replacements can start preparing ahead of the current position; the player switches only after the active picture catches up. SDR replacements use a hidden surface until then.
+Android quality replacements can start preparing ahead of the current position; the player switches only after the active picture catches up. SDR replacements use a hidden surface until then.
 
 The manual ceiling carries across channels. At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
 

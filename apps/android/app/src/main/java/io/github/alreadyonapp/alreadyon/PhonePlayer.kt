@@ -128,7 +128,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
 
 /** Overlay controls occupy the video surface; fullscreen never reserves guide or toolbar space. */
 @Composable
-internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer> = emptyMap(),
+internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer>? = null,
     tv: Boolean = false, tvActive: Boolean = true, controlsSignal: Int = 0, onControlsVisibility: (Boolean) -> Unit = {},
     remoteActions: ReceiveChannel<PlayerRemoteAction>? = null, onMenuVisibility: (Boolean) -> Unit = {},
     onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
@@ -247,8 +247,8 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     } else Modifier
     Box(modifier.background(Color.Black).then(swipeModifier).then(if (tv && !fullscreen) Modifier.focusProperties { canFocus = false } else Modifier).then(if (tv) Modifier else Modifier.clickable { visible = !visible })) {
         for (playback in listOfNotNull(state.playback, state.pendingPlayback)) {
-            val phonePlayer = phonePlayers[playback.revision]
-            if (!BuildConfig.IS_TV && phonePlayer == null) continue
+            val phonePlayer = phonePlayers?.get(playback.revision)
+            if (phonePlayers != null && phonePlayer == null) continue
             key(playback.revision) {
                 val staged = playback.revision == state.pendingPlayback?.revision
                 val surface = if (staged) Modifier.fillMaxSize().zIndex(-1f).alpha(0f) else Modifier.fillMaxSize()

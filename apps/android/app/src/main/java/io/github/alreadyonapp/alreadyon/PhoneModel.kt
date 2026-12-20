@@ -444,7 +444,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     fun setQuality(height: Int) {
         val previous = state.value.playback
         if (height == 0) autoHeight = autoStartHeight
-        update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality())) }
+        update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality()), error = null) }
         if (previous != null && viewing?.isActive == true) {
             manualQualityRequest = state.value.quality
             adaptiveRequest = null
@@ -716,7 +716,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                 val manual = manualQualityRequest
                                 manualQualityRequest = null
                                 if (manual != null) {
-                                    val next = try { prepare(autoHeight, 8_000) }
+                                    val next = try { prepare(autoHeight, 8_000, replacement = true, replacementToken = token) }
                                     catch (error: CancellationException) { throw error }
                                     catch (error: Exception) {
                                         update { it.copy(error = safeError(error)) }

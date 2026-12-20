@@ -109,7 +109,6 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
                         "password_locked" -> "This account’s username and password are locked."
                         "username_taken" -> "That username is already in use."
                         "stream_limit" -> "All simultaneous streams for this account are in use. Stop another stream and try again."
-                        "stream_capacity" -> "Server playback capacity is unavailable. Try again shortly."
                         else -> when (it.code) {
                         401 -> if (path == "/api/auth/tv-login") "Username or TV PIN was not accepted." else "Sign-in or profile PIN was not accepted."
                         403 -> "The server refused this request."
