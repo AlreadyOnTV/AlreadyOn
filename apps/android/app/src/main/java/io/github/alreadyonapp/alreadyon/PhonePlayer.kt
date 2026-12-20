@@ -116,12 +116,14 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
         hostView.keepScreenOn = true
         onDispose { hostView.keepScreenOn = previous }
     }
+    // A staged SDR SurfaceView can cover the active picture despite Compose alpha.
+    // Keep it in the view hierarchy until promotion; HDR still requires SurfaceView.
     // TV and HDR use SurfaceView; SDR phone playback retains its rotation-compatible TextureView.
     // TextureView participates in the Compose view's resizing instead of retaining an
     // independently composed SurfaceView buffer with stale bounds after Android 17 rotation.
     // Keep the same player and surface across display modes, preserving the stream and audio.
     ContentFrame(player = player, modifier = if (BuildConfig.IS_TV) modifier else modifier.clickable(onClick = onTap),
-        surfaceType = if (BuildConfig.IS_TV || playback.hdrOutput) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
+        surfaceType = if (playback.hdrOutput || BuildConfig.IS_TV && !staged) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
 }
 
 /** Overlay controls occupy the video surface; fullscreen never reserves guide or toolbar space. */

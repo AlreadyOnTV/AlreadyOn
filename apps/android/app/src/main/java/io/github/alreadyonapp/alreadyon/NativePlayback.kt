@@ -98,7 +98,10 @@ internal fun createNativePlayer(
                     }
                 }
             }
-            override fun onPlayerError(error: PlaybackException) { if (!isStaged()) model.playerFailed(playback.revision, error, keepChannel = inPip()) }
+            override fun onPlayerError(error: PlaybackException) {
+                if (isStaged()) android.util.Log.w(PLAYBACK_LOG_TAG, "Replacement player failed revision=${playback.revision} code=${error.errorCodeName}")
+                else model.playerFailed(playback.revision, error, keepChannel = inPip())
+            }
         })
         // HLS positions are relative to its sliding window; align by date after the first timeline is ready.
         setMediaItem(MediaItem.fromUri(playback.url), if (playback.hlsTargetMs != null) C.TIME_UNSET else playback.startMs)
@@ -119,17 +122,34 @@ internal fun nativeSourceOffsetMs(player: Player, playback: PhonePlayback): Long
     return window.windowStartTimeMs - origin + (playback.streamOffsetSeconds * 1000).toLong()
 }
 
+internal fun replacementPositionAvailable(active: Long, offset: Long, duration: Long): Boolean {
+    val target = active - offset
+    return target >= 0 && (duration == C.TIME_UNSET || target < duration - 500)
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun warmNativeReplacement(player: ExoPlayer, playback: PhonePlayback,
     frameCount: () -> Long, activeSourceTime: () -> Long?) {
     // Keep the outgoing renderer and audio playing while the new decoder
     // seeks to the same source time and proves it can advance with audio muted.
+    var loggedAt = 0L
+    fun trace(stage: String, active: Long?, offset: Long?, frames: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - loggedAt < 1000 || !android.util.Log.isLoggable(PLAYBACK_LOG_TAG, android.util.Log.DEBUG)) return
+        loggedAt = now
+        val target = if (active != null && offset != null) active - offset else null
+        val difference = target?.minus(player.currentPosition)
+        android.util.Log.d(PLAYBACK_LOG_TAG, "Replacement warmup revision=${playback.revision} stage=$stage " +
+            "targetMs=$target positionMs=${player.currentPosition} differenceMs=$difference durationMs=${player.duration} " +
+            "state=${player.playbackState} playing=${player.isPlaying} bufferMs=${player.totalBufferedDuration} frames=$frames")
+    }
     while (true) {
         val active = activeSourceTime()
         val offset = nativeSourceOffsetMs(player, playback)
+        trace("align", active, offset, frameCount())
         if (active != null && offset != null && player.playbackState == Player.STATE_READY) {
-            val target = (active - offset).coerceAtLeast(0)
-            if (player.duration == C.TIME_UNSET || target < player.duration - 500) {
+            val target = active - offset
+            if (replacementPositionAvailable(active, offset, player.duration)) {
                 if (abs(target - player.currentPosition) > 250) player.seekTo(target)
                 break
             }
@@ -140,7 +160,9 @@ internal suspend fun warmNativeReplacement(player: ExoPlayer, playback: PhonePla
     player.playWhenReady = true
     while (true) {
         val active = activeSourceTime()
-        val source = nativeSourceOffsetMs(player, playback)?.plus(player.currentPosition)
+        val offset = nativeSourceOffsetMs(player, playback)
+        val source = offset?.plus(player.currentPosition)
+        trace("verify", active, offset, frameCount() - initialFrame)
         if (active != null && source != null && abs(source - active) <= 500 &&
             frameCount() - initialFrame >= 3 && player.isPlaying &&
             player.totalBufferedDuration >= 1500) return

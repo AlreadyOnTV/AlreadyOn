@@ -111,6 +111,39 @@ func TestReadBurstCoversContentBehindServerClock(t *testing.T) {
 	}
 }
 
+func TestPrepareReplacementKeepsTheActivePositionAvailable(t *testing.T) {
+	now := time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC)
+	position := now.Add(-PresentationDelay)
+	base := Job{Offset: 30 * time.Second, Duration: time.Minute, Burst: PresentationDelay, Plan: Plan{Mode: "transcode"}}
+	job := base
+	if !PrepareReplacement(&job, now, position) {
+		t.Fatal("replacement was not advanced")
+	}
+	if job.Offset != 34*time.Second || job.Duration != 56*time.Second || job.Burst != 4*time.Second {
+		t.Fatalf("replacement job = %+v", job)
+	}
+	for _, test := range []struct {
+		name     string
+		job      Job
+		position time.Time
+	}{
+		{"near boundary", Job{Offset: base.Offset, Duration: 12 * time.Second, Burst: base.Burst, Plan: base.Plan}, position},
+		{"direct play", Job{Offset: base.Offset, Duration: base.Duration, Burst: base.Burst, Plan: Plan{Mode: "direct", VideoCopy: true}}, position},
+		{"entry beginning", Job{Offset: 0, Duration: base.Duration, Burst: base.Burst, Plan: base.Plan}, position},
+		{"prepared ahead", base, now.Add(time.Second)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := test.job
+			if PrepareReplacement(&got, now, test.position) {
+				t.Fatal("ineligible replacement was advanced")
+			}
+			if got.Offset != test.job.Offset || got.Duration != test.job.Duration || got.Burst != test.job.Burst {
+				t.Fatalf("unexpected replacement timing: %+v", got)
+			}
+		})
+	}
+}
+
 // A stream started at the presented moment must produce its first seconds
 // promptly rather than at real-time pace, or converted viewers trail the delay.
 func TestReadBurstRealFFmpeg(t *testing.T) {
