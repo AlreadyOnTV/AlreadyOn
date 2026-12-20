@@ -670,6 +670,9 @@ func (c *Calibration) run(ctx context.Context, full, startup bool) {
 		}
 		profiles = append(filtered, result)
 		record := calibrationCache{Device: device, At: result.LastCompleted, Threads: c.Tuner.Threads(), Profiles: profiles}
+		if device == SettingIntel {
+			record.IntelRuntime = intelCalibrationRuntime
+		}
 		c.save(mode, record)
 		c.remember(mode, record)
 		if full {

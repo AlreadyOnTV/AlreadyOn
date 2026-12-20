@@ -20,7 +20,9 @@ independent confirmation sample and the same 1.3x real-time safety threshold.
 
 Only repeatedly working, sustainable paths qualify. Selection prioritizes measured CPU cost, then GPU engine time when available, then output fidelity and validated simultaneous streams. CPU and GPU cost are normalized to one real-time stream. Reference SSIM compares the encoded candidate with a lossless software reference; it is a fidelity indicator, not a subjective HDR quality guarantee. Missing telemetry is unknown. Driver failures retain staged CPU fallbacks.
 
-Intel's oneVPL dispatcher can load its modern runtime or the bundled Media SDK runtime for older GPUs. Modern and legacy OpenCL implementations coexist behind the ICD loader. GPU decode/encode availability does not imply HDR tone-mapping support; fixed-function and OpenCL paths are measured separately. Host GPU devices/drivers are still required. Hardware results require validation on each vendor's devices; synthetic probes do not certify every media format.
+Intel uses the modern oneVPL runtime for QSV. Older GPUs can use VA-API where supported, including the i965 driver. After upgrading from the bundled Media SDK, the server ignores earlier Intel calibration results. Startup runs a quick check. Run Full Test again to refresh the remaining measurements.
+
+Modern and legacy OpenCL implementations coexist behind the ICD loader. GPU decode/encode availability does not imply HDR tone-mapping support; fixed-function and OpenCL paths are measured separately. Host GPU devices/drivers are still required. Hardware results require validation on each vendor's devices; synthetic probes do not certify every media format.
 
 HDR fixtures include static mastering/light metadata. QSV VPP is excluded for sources without that metadata because FFmpeg can otherwise skip tone mapping silently; OpenCL or CPU processing remains available.
 
