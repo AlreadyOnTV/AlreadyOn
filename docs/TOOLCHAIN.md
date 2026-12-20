@@ -20,4 +20,6 @@ BuildKit invalidates layers against Dockerfiles, upstream images and copied inpu
 
 Source-test logs report dependency, test, fixture and server-startup timings. The browser harness shares mutable server state and is not sharded. Benchmark image archive compression and separate runtime-test jobs against transfer and runner cost before changing them.
 
-The next candidate uses Compose BOM 2026.11.01, Compose compiler plugin 2.4.21 and UI Automator 2.4.1. Check both apps' unit tests and instrumentation-source compilation together. Go migrations use Goose 3.30.1. For npm 12.2.3, verify the locked replacement dependency tree with clean installs and CLI smoke checks in the CI environment.
+Check both Android targets against the [plugin versions](../apps/android/build.gradle.kts) and the dependencies declared for [phone](../apps/android/app/build.gradle.kts) and [TV](../apps/android/tv/build.gradle.kts). Run unit tests and compile both instrumentation suites after updates. The [Go module](../server/go.mod) selects the Goose migration library.
+
+Verify the [locked npm dependency tree](../deploy/npm-tooling/README.md) with a clean WebUI install and CLI smoke checks. The lockfile now resolves undici through node-gyp's declared dependency. Avoid forcing a single tar major across consumers that require different APIs.
