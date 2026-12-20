@@ -16,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +39,7 @@ internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE }
 internal data class PhonePlayback(val url: String, val title: String, val startMs: Long, val revision: Long, val hlsTargetMs: Long? = null, val capturedAt: Long = SystemClock.elapsedRealtime(), val requestedAt: Long = capturedAt,
     val seriesTitle: String = "", val episodeLabel: String = "", val mediaFileId: Long = -1, val sourceHeight: Int = 720, val hdrOutput: Boolean = false,
     val selectedAudioIndex: Int? = null, val audioTracks: List<PhoneTrack> = emptyList(), val subtitleTracks: List<PhoneTrack> = emptyList(),
-    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null, val reportsQualityChange: Boolean = false)
+    val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null, val reportsQualityChange: Boolean = false, val serverLimited: Boolean = false)
 internal data class PhoneState(
     val username: String = "", val role: String = "viewer", val mustChangePassword: Boolean = false,
     val passwordLocked: Boolean = true, val settings: String? = null, val notice: String? = null,
@@ -46,6 +47,7 @@ internal data class PhoneState(
     val error: String? = null, val trustIssue: Boolean = false, val profiles: List<ViewerProfile> = emptyList(),
     val restoringConnection: Boolean = false, val playbackReady: Boolean = false,
     val playbackConnection: PlaybackConnection = PlaybackConnection.CONNECTED,
+    val qualityNotice: String? = null,
     val profile: ViewerProfile? = null, val channels: List<GuideChannel> = emptyList(),
     val channel: GuideChannel? = null, val playback: PhonePlayback? = null, val pendingPlayback: PhonePlayback? = null,
     val quality: Int = 0, val subtitleIndex: Int? = null, val subtitleFileId: Long? = null, val audioIndex: Int? = null, val audioFileId: Long? = null,
@@ -71,6 +73,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private val autoMinimumHeight = if (BuildConfig.IS_TV) 360 else 240
     private var autoHeight = autoStartHeight
     private var adaptiveRequest: Pair<Int, NativeAutoDecision>? = null
+    private var manualQualityRequest: Int? = null
+    private val playbackWake = Channel<Unit>(Channel.CONFLATED)
     private var preparedRevision: Long? = null
 
     fun adaptivePrepared(revision: Long) {
@@ -441,7 +445,18 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         val previous = state.value.playback
         if (height == 0) autoHeight = autoStartHeight
         update { it.copy(quality = if (height == 0) 0 else height.coerceIn(autoMinimumHeight, maximumQuality())) }
+        if (previous != null && viewing?.isActive == true) {
+            manualQualityRequest = state.value.quality
+            adaptiveRequest = null
+            autoQuality.reset(newWatch = true)
+            playbackWake.trySend(Unit)
+            return
+        }
         state.value.channel?.let { watch(it, restart = true, manualFrom = previous) }
+    }
+
+    fun clearQualityNotice(revision: Long) {
+        update { if (it.playback?.revision == revision) it.copy(qualityNotice = null) else it }
     }
     fun setAudio(track: PhoneTrack) {
         if (state.value.profile?.subtitleMode == "other_audio") {
@@ -572,6 +587,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         recoveryTune = recovering
         if (state.value.channel?.id != channel.id) autoHeight = autoStartHeight
         adaptiveRequest = null
+        manualQualityRequest = null
+        playbackWake.tryReceive()
         autoQuality.reset(newWatch = true)
         val requestedAt = SystemClock.elapsedRealtime()
         if (state.value.channel?.id != channel.id || viewing?.isActive != true) {
@@ -583,7 +600,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         pendingManualQuality = null
         val previous = viewing
         previous?.cancel()
-        update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false,
+        update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false, qualityNotice = null,
             playbackConnection = PlaybackConnection.CONNECTED, error = null) }
         viewing = viewModelScope.launch {
             previous?.join()
@@ -656,6 +673,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             } ?: 0,
                             streamOffsetSeconds = if (direct) 0.0 else tune.optDouble("streamOffsetSeconds"),
                             entryStartsAt = tune.getString("entryStartsAt"), reportsQualityChange = tune.optBoolean("reportsQualityChange"),
+                            serverLimited = tune.getJSONObject("plan").optBoolean("serverLimited"),
                             trustedCa = state.value.trustedCa, hlsOriginMs = tune.optString("hlsOrigin").takeIf { it.isNotBlank() }?.let { Instant.parse(it).toEpochMilli() })
                         ready = true
                         return Triple(token, media, remainingMs)
@@ -680,7 +698,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                         compareManualQuality = false
                         autoQuality.reset()
                         adaptiveRequest = null
-                        update { it.copy(playback = media, playbackReady = false, profile = it.profile?.copy(lastChannel = channel.id),
+                        update { it.copy(playback = media, playbackReady = false, qualityNotice = qualityDowngradeMessage(it.quality, media),
+                            profile = it.profile?.copy(lastChannel = channel.id),
                             subtitleIndex = selectedSubtitle(media, state.value.profile ?: profile),
                             subtitleFileId = media.mediaFileId) }
                         activityStarted = true
@@ -688,10 +707,60 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                         val boundary = SystemClock.elapsedRealtime() + remainingMs
                         var lastStatusAt = SystemClock.elapsedRealtime()
                         while (SystemClock.elapsedRealtime() < boundary) {
-                            delay(minOf(5_000, (boundary - SystemClock.elapsedRealtime()).coerceAtLeast(1)))
+                            withTimeoutOrNull(minOf(5_000, (boundary - SystemClock.elapsedRealtime()).coerceAtLeast(1))) {
+                                playbackWake.receive()
+                            }
                             val elapsed = SystemClock.elapsedRealtime()
                             if (elapsed < boundary) {
                                 reportActivity(api, viewerId, channel.id, token, profile.id, state.value.paused, lastQualityChange.takeIf { media.reportsQualityChange })
+                                val manual = manualQualityRequest
+                                manualQualityRequest = null
+                                if (manual != null) {
+                                    val next = try { prepare(autoHeight, 8_000) }
+                                    catch (error: CancellationException) { throw error }
+                                    catch (error: Exception) {
+                                        update { it.copy(error = safeError(error)) }
+                                        null
+                                    }
+                                    if (next != null) {
+                                        val (nextToken, nextMedia, _) = next
+                                        var promoted = false
+                                        try {
+                                            if (state.value.quality == manual) {
+                                                update { it.copy(qualityNotice = qualityDowngradeMessage(manual, nextMedia), error = null) }
+                                                if (nextMedia.entryStartsAt == media.entryStartsAt && nextMedia.mediaFileId == media.mediaFileId &&
+                                                    nextMedia.outputRungHeight == media.outputRungHeight) {
+                                                    autoQuality.reset(newWatch = true)
+                                                } else {
+                                                    preparedRevision = null
+                                                    update { it.copy(pendingPlayback = nextMedia) }
+                                                    val prepared = withTimeoutOrNull(6000) {
+                                                        while (preparedRevision != nextMedia.revision) delay(50)
+                                                        true
+                                                    } == true
+                                                    if (!prepared) throw IOException("Playback did not become ready. Try again.")
+                                                    if (state.value.quality == manual) {
+                                                        val oldToken = token
+                                                        token = nextToken
+                                                        media = nextMedia
+                                                        lastQualityChange = "user"
+                                                        autoQuality.reset(newWatch = true)
+                                                        update { it.copy(playback = nextMedia, pendingPlayback = null, playbackReady = true) }
+                                                        promoted = true
+                                                        release(oldToken)
+                                                    }
+                                                }
+                                            }
+                                        } catch (error: CancellationException) { throw error }
+                                        catch (error: Exception) { update { it.copy(error = safeError(error)) } }
+                                        finally {
+                                            if (!promoted) {
+                                                update { if (it.pendingPlayback?.revision == nextMedia.revision) it.copy(pendingPlayback = null) else it }
+                                                release(nextToken)
+                                            }
+                                        }
+                                    }
+                                }
                                 val adaptive = adaptiveRequest
                                 adaptiveRequest = null
                                 if (adaptive != null && state.value.quality == 0 && !state.value.paused) {
@@ -813,7 +882,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         viewing?.cancel()
         reconnecting?.cancel()
         reconnecting = null
-        update { it.copy(channel = null, playback = null, pendingPlayback = null, paused = false,
+        update { it.copy(channel = null, playback = null, pendingPlayback = null, paused = false, qualityNotice = null,
             playbackConnection = PlaybackConnection.CONNECTED) }
     }
 

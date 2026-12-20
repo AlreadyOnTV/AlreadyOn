@@ -24,6 +24,16 @@ const SAMPLE_WINDOW_MS = 4_500;
 const HEALTHY_WINDOWS_FOR_UPGRADE = 6;
 const HEALTHY_WINDOWS_AFTER_DOWNSHIFT = 12;
 
+export function manualQualityChoices(sourceHeight: number, maximum: number, minimum = 360): number[] {
+  return QUALITY_RUNGS.filter(height => height >= minimum && height <= Math.min(sourceHeight, maximum)).reverse();
+}
+
+export function qualityDowngradeMessage(requested: number, sourceHeight: number, outputHeight: number, serverLimited: boolean): string {
+  if (!serverLimited || requested <= 0 || outputHeight <= 0 || outputHeight >= Math.min(requested, sourceHeight)) return "";
+  const label = (height: number) => height === 2160 ? "4K" : `${height}p`;
+  return `The server cannot handle the selected ${label(requested)} quality. Downgrading to ${label(outputHeight)}…`;
+}
+
 // The encoder fits the source inside a 16:9 quality box. A wide film can
 // fill the box horizontally while its actual height remains below the rung.
 export function qualityRungHeight(width: number, height: number): number {

@@ -5,7 +5,7 @@ import Hls from "hls.js";
 import { APP_VERSION } from "../version";
 import { apiFetch } from "../api/access";
 import { clientCapabilities } from "./capabilities";
-import { AutoQualityAdapter, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
+import { AutoQualityAdapter, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
 import { BROWSER_CODEC_MESSAGE, CodecHelp } from "./CodecHelp";
 import { responsivePlaylistLoader } from "./playlistLoader";
 import { PlayerControls } from "./PlayerControls";
@@ -27,7 +27,6 @@ import {
   type Cue,
 } from "./subtitles";
 import {
-  QUALITY_HEIGHTS,
   readQuality,
   writeQuality,
 } from "../users/deviceStorage";
@@ -274,6 +273,12 @@ export function Player({
   const fragmentRef = useRef<FragmentStat | null>(null);
   const transfersRef = useRef<Transfer[]>([]);
   const [session, setSession] = useState<PlaybackSession | null>(null);
+  const [qualityNotice, setQualityNotice] = useState("");
+  useEffect(() => {
+    if (!qualityNotice) return;
+    const timer = setTimeout(() => setQualityNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [qualityNotice]);
   const detailSessionToken = showDetails ? session?.token : undefined;
   const detailChannelId = showDetails ? session?.channelId : undefined;
   const detailMode = showDetails ? session?.plan.mode : undefined;
@@ -411,7 +416,7 @@ export function Player({
   const sourceVideo = qualitySession?.details?.sourceVideo;
   const outputVideo = qualitySession?.details?.outputVideo;
   const sourceQuality = sourceVideo ? qualityRungHeight(sourceVideo.width, sourceVideo.height) :
-    (qualitySession?.sourceHeight ?? 720);
+    (qualitySession?.sourceHeight ?? 0);
   const displayedQuality = quality === 0 ? 0 : outputVideo ?
     qualityRungHeight(outputVideo.width, outputVideo.height) : Math.min(quality, sourceQuality);
   const qualityRef = useRef(quality);
@@ -709,6 +714,7 @@ export function Player({
       unload();
       setOfflineChannel(null);
       setSession(null);
+      setQualityNotice("");
       setError(false);
       setStatus("Reconnecting to AlreadyOn…");
       for (let attempt = 0; attempt < 5 && !connection.signal.aborted; attempt++) {
@@ -1227,6 +1233,18 @@ export function Player({
         else fail(e as RequestError);
       }
     }
+    function showQualityDowngrade(prepared: Prepared) {
+      const { value, quality } = prepared;
+      const source = value.details?.sourceVideo;
+      const output = value.details?.outputVideo;
+      setQualityNotice(qualityDowngradeMessage(
+        quality,
+        source ? qualityRungHeight(source.width, source.height) : value.sourceHeight,
+        output ? qualityRungHeight(output.width, output.height) :
+          qualityRungHeight(value.plan.width ?? 0, value.plan.height ?? 0),
+        value.plan.serverLimited === true,
+      ));
+    }
     function attach(prepared: Prepared, following = false, resumePosition?: number) {
       if (stopped) return;
       initialBufferWait = current === null && !following;
@@ -1252,6 +1270,7 @@ export function Player({
       delete video!.dataset.firstPictureMs;
       const s = prepared.value;
       setSession(s);
+      showQualityDowngrade(prepared);
       void reportActivity();
       video!.dataset.mediaId = String(s.mediaFileId);
       video!.dataset.kind = s.kind;
@@ -1438,6 +1457,7 @@ export function Player({
           old.quality = fresh.quality;
           old.autoMaxHeight = fresh.autoMaxHeight;
           old.audio = fresh.audio;
+          showQualityDowngrade(fresh);
           await drop(fresh.value.token);
         } else {
           clearTimeout(prefetch);
@@ -1554,6 +1574,7 @@ export function Player({
       setShowCodecHelp(false);
       setMode("");
       setSession(null);
+      setQualityNotice("");
       setClock({ time: 0, duration: 0 });
       try {
         await releasePending.current;
@@ -1738,9 +1759,9 @@ export function Player({
           {caption}
         </div>
       )}
-      {(channelId === null || status) && (
+      {(channelId === null || status || qualityNotice) && (
         <div className="playback-message" role={channelId !== null && error ? "alert" : "status"}>
-          {channelId === null ? "Select a channel to watch" : status}
+          {channelId === null ? "Select a channel to watch" : error || offline ? status : qualityNotice || status}
           {offline && (
             <>
               <button type="button" onClick={() => retryConnection.current?.()}>Retry</button>
@@ -1775,9 +1796,7 @@ export function Player({
           volume={volume}
           muted={muted}
           quality={displayedQuality}
-          qualities={QUALITY_HEIGHTS.filter(
-            (h) => h >= 360 && h <= Math.min(clientQualityMax, sourceQuality),
-          )}
+          qualities={manualQualityChoices(sourceQuality, clientQualityMax)}
           tracks={session.subtitles ?? []}
           audioTracks={session.audioTracks ?? []}
           audioTrackIndex={session.plan.audioTrackIndex}

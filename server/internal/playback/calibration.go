@@ -257,12 +257,14 @@ func representativeComparison(class SourceClass, fps float64) bool {
 }
 
 func fullCalibrationHeights(primary bool, variant int, plan Plan) []int {
-	if variant != 0 && (!primary || !plan.ToneMap || plan.Decoder != "hardware" || plan.ToneMapper != "cpu") {
+	alternateToneMap := primary && plan.ToneMap && plan.Decoder == "hardware" &&
+		(plan.ToneMapper == "cpu" || plan.ToneMapper == "opencl")
+	if variant != 0 && !alternateToneMap {
 		return nil
 	}
 	heights := []int{AutoCapacityHeight}
 	if primary {
-		if variant == 0 {
+		if variant == 0 || plan.ToneMapper == "opencl" {
 			for _, height := range []int{480, 720, 1080} {
 				if height < plan.Height {
 					heights = append(heights, height)
@@ -270,7 +272,7 @@ func fullCalibrationHeights(primary bool, variant int, plan Plan) []int {
 			}
 		}
 		heights = append(heights, plan.Height)
-		if variant == 0 && plan.ToneMap {
+		if (variant == 0 || plan.ToneMapper == "opencl") && plan.ToneMap {
 			heights = append(heights, AutoMinHeight)
 		}
 	}

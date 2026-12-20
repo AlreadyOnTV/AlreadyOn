@@ -12,8 +12,14 @@ internal fun displayedQuality(state: PhoneState): Int {
 }
 
 internal fun manualQualityChoices(state: PhoneState, minimum: Int, maximum: Int): List<Int> {
-    val ceiling = minOf(maximum, state.playback?.sourceRungHeight ?: 720)
+    val ceiling = minOf(maximum, state.playback?.sourceRungHeight ?: 0)
     return qualityHeights.asReversed().filter { it in minimum..ceiling }
+}
+
+internal fun qualityDowngradeMessage(requested: Int, media: PhonePlayback): String? {
+    if (!media.serverLimited || requested <= 0 || media.outputRungHeight <= 0 ||
+        media.outputRungHeight >= minOf(requested, media.sourceRungHeight)) return null
+    return "The server cannot handle the selected ${qualityLabel(requested)} quality. Downgrading to ${qualityLabel(media.outputRungHeight)}…"
 }
 
 internal fun qualityLabel(height: Int): String = when (height) {

@@ -42,4 +42,25 @@ class PlayerMenuStatusTest {
         assertEquals("unknown", playerLanguage("English"))
         assertEquals("en", playerLanguage("en-US"))
     }
+
+    @Test fun qualityTiersFollowAnSdSourceAndAreAbsentBeforeTune() {
+        val media = PhonePlayback("", "", 0, 1, capturedAt = 0, sourceRungHeight = 480, outputRungHeight = 480)
+        val state = PhoneState(playback = media, quality = 2160)
+        assertEquals(listOf(480, 360), manualQualityChoices(state, 360, 2160))
+        assertEquals(listOf(480, 360, 240), manualQualityChoices(state, 240, 2160))
+        assertEquals(emptyList<Int>(), manualQualityChoices(state.copy(playback = null), 240, 2160))
+        assertEquals(2160, state.quality)
+        assertNull(qualityDowngradeMessage(2160, media.copy(serverLimited = true)))
+    }
+
+    @Test fun onlyManualServerLimitsProduceDowngradeNotices() {
+        val media = PhonePlayback("", "", 0, 1, capturedAt = 0, sourceRungHeight = 2160,
+            outputRungHeight = 720, serverLimited = true)
+        assertEquals("The server cannot handle the selected 1080p quality. Downgrading to 720p…",
+            qualityDowngradeMessage(1080, media))
+        assertNull(qualityDowngradeMessage(0, media))
+        assertNull(qualityDowngradeMessage(720, media))
+        assertNull(qualityDowngradeMessage(1080, media.copy(serverLimited = false)))
+        assertNull(qualityDowngradeMessage(1080, media.copy(outputRungHeight = 0)))
+    }
 }

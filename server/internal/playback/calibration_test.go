@@ -4,6 +4,7 @@ package playback
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -286,6 +287,17 @@ func TestFullCalibrationLimitsAlternateBackendCoverage(t *testing.T) {
 	if got := fullCalibrationHeights(true, 1, primary); len(got) != 2 || got[1] != UHDHeight {
 		t.Fatalf("CPU tone-map fallback: %v", got)
 	}
+	primary.ToneMapper = "opencl"
+	for _, variant := range []int{0, 1, 2} {
+		got := fullCalibrationHeights(true, variant, primary)
+		want := []int{AutoCapacityHeight, 480, 720, 1080, UHDHeight, AutoMinHeight}
+		if !slices.Equal(got, want) {
+			t.Fatalf("OpenCL variant %d rungs: %v, want %v", variant, got, want)
+		}
+	}
+	if got := fullCalibrationHeights(false, 1, primary); len(got) != 0 {
+		t.Fatalf("secondary API alternate coverage unexpectedly expanded: %v", got)
+	}
 	if representativeComparison(SourceHEVCPQ, 60) || representativeComparison(SourceHEVCHLG, 24) ||
 		!representativeComparison(SourceHEVCPQ, 30) || !representativeComparison(SourceHEVCSDR, 30) {
 		t.Fatal("alternate backends should compare SDR and 30 fps HDR")
@@ -348,5 +360,28 @@ func TestPartialFullCalibrationKeepsValidatedQuickRungs(t *testing.T) {
 	merged := fillCalibrationGaps([]ProfileCapacity{fullBaseline}, []ProfileCapacity{baseline, start})
 	if len(merged) != 2 || merged[0].Streams != 4 || merged[1].TargetHeight != 720 || merged[1].Streams != 2 {
 		t.Fatalf("expected full 360p and quick 720p evidence, got %+v", merged)
+	}
+}
+
+func TestFailedNativeToneMappingDoesNotDisplaceValidatedOpenCL(t *testing.T) {
+	source, _ := detailsFixture()
+	video := &source.Streams[0]
+	video.Width, video.Height, video.HDRStaticMetadata = 3840, 2160, true
+	opencl := ProfileCapacity{SourceClass: SourceHEVCPQ, Encoder: EncoderIntelVAAPI, HardwareDecode: true,
+		ToneMapper: "opencl", SourceFPS: 30, SourceWidth: 3840, SourceHeight: 2160,
+		TargetHeight: 720, Height: 720, FPS: 30, Verified: true, Threads: 2, Streams: 1, SingleSpeed: 3}
+	failed := opencl
+	failed.ToneMapper, failed.Verified, failed.Streams, failed.SingleSpeed = "gpu", false, 0, 0
+	fullOpenCL := opencl
+	fullOpenCL.TargetHeight, fullOpenCL.Height, fullOpenCL.SingleSpeed = 1080, 1080, 1.7
+	c := &Capacity{profiles: fillCalibrationGaps([]ProfileCapacity{failed, fullOpenCL}, []ProfileCapacity{opencl})}
+	selected, found := c.PreferredPipeline(source, EncoderIntelVAAPI, 1080)
+	if !found || selected.ToneMapper != "opencl" || selected.Height != 1080 {
+		t.Fatalf("failed native path displaced working OpenCL: %+v found=%t", selected, found)
+	}
+	c.profiles = fillCalibrationGaps([]ProfileCapacity{failed}, []ProfileCapacity{opencl})
+	selected, found = c.PreferredPipeline(source, EncoderIntelVAAPI, 1080)
+	if !found || selected.ToneMapper != "opencl" || selected.Height != 720 {
+		t.Fatalf("partial full pass discarded the working quick path: %+v found=%t", selected, found)
 	}
 }

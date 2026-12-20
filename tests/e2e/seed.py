@@ -8,7 +8,7 @@ now = int(time.time())
 c.execute("UPDATE folder_settings SET tv_paths=?,movie_paths='[]',commercial_paths='[]' WHERE id=1", (json.dumps([str(root / 'media')]),))
 for channel in (998, 999):
     c.execute('INSERT OR IGNORE INTO channels(id,number,name) VALUES(?,?,?)', (channel,channel,'Synthetic channel '+str(channel)))
-for media, name, duration, kind in ((999,'program.mp4',120,'media'), (997,'ad.avi',12,'commercial'), (996,'ad-red.avi',12,'commercial'), (995,'ad-green.avi',12,'commercial'), (994,'hd.mp4',60,'media'), (993,'multi.mkv',120,'media')):
+for media, name, duration, kind in ((999,'program.mp4',120,'media'), (997,'ad.avi',12,'commercial'), (996,'ad-red.avi',12,'commercial'), (995,'ad-green.avi',12,'commercial'), (994,'hd.mp4',60,'media'), (993,'multi.mkv',120,'media'), (992,'sd.mp4',60,'media'), (991,'full-hd.mp4',60,'media')):
     path = root / 'media' / name
     c.execute('INSERT OR IGNORE INTO media_files(id,root_kind,path,size_bytes,modified_unix,first_seen_unix,last_seen_unix,duration_seconds,status) VALUES(?,?,?,?,?,0,0,?,?)', (media,kind,str(path),path.stat().st_size,int(path.stat().st_mtime),duration,'ok'))
 c.execute("INSERT OR IGNORE INTO identified_items(id,media_file_id,media_type,title,is_manual_correction) VALUES(999,999,'movie','Synthetic Program',1)")
@@ -31,6 +31,8 @@ elif mode == 'split':
 elif mode in ('quality', 'ladder'):
     # A taller source, so a quality ceiling below it forces a conversion.
     entries = [(994,'program',0,now-20,now+55)]
+elif mode in ('quality-sd', 'quality-limited'):
+    entries = [(992 if mode == 'quality-sd' else 991,'program',0,now-20,now+55)]
 elif mode == 'guide':
     # Long entries, so their boxes are wide enough to check against the header columns.
     entries = [(999,'program',0,now-1200,now+2400),(999,'program',0,now+2400,now+3300),(999,'program',0,now+3300,now+7200)]

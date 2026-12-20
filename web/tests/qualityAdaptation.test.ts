@@ -1,7 +1,26 @@
 // Adaptation-state tests use controlled timestamps instead of browser timing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AutoQualityAdapter, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
+import { AutoQualityAdapter, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
+
+test('manual quality tiers follow each streaming source and client, not the previous selection', () => {
+  assert.deepEqual(manualQualityChoices(2160, 2160), [2160, 1080, 720, 480, 360]);
+  assert.deepEqual(manualQualityChoices(qualityRungHeight(854, 480), 2160), [480, 360]);
+  assert.deepEqual(manualQualityChoices(qualityRungHeight(854, 356), 2160), [480, 360]);
+  assert.deepEqual(manualQualityChoices(2160, 720), [720, 480, 360]);
+  assert.deepEqual(manualQualityChoices(0, 2160), []);
+});
+
+test('manual downgrade notices distinguish server limits from source and Auto quality', () => {
+  assert.equal(qualityDowngradeMessage(1080, 2160, 720, true),
+    'The server cannot handle the selected 1080p quality. Downgrading to 720p…');
+  assert.equal(qualityDowngradeMessage(2160, 2160, 1080, true),
+    'The server cannot handle the selected 4K quality. Downgrading to 1080p…');
+  for (const args of [[0, 2160, 720, true], [1080, 480, 480, true], [720, 2160, 720, true],
+    [1080, 2160, 720, false], [1080, 2160, 0, true]] as const) {
+    assert.equal(qualityDowngradeMessage(...args), '');
+  }
+});
 
 test('Auto holds shallow buffers until an actual persistent stall', () => {
   const adapter = new AutoQualityAdapter();
