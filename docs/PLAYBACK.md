@@ -32,7 +32,7 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 | Browser | 360p | 720p |
 | Android TV | 360p | 720p |
 
-All clients sample every five seconds. Upgrades need six consecutive samples with at least two seconds buffered and no stall or significant frame loss. After a downshift or failed upgrade, twelve healthy samples are required. Two consecutive stall samples or three with significant frame loss can trigger a downshift.
+The Android and web players sample every five seconds. The [Apple viewer](APPLE_CLIENTS.md) currently reports a starting ceiling without adaptive upgrades. Upgrades need six consecutive samples with at least two seconds buffered and no stall or significant frame loss. After a downshift or failed upgrade, twelve healthy samples are required. Two consecutive stall samples or three with significant frame loss can trigger a downshift.
 
 Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
 

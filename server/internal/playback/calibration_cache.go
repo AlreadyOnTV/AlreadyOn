@@ -9,12 +9,13 @@ import (
 )
 
 type calibrationCache struct {
-	Device   string
-	At       time.Time
-	Threads  int
-	Status   CapacityStatus
-	HDR      []HDRCapacity
-	Profiles []ProfileCapacity
+	Device       string
+	IntelRuntime string `json:",omitempty"`
+	At           time.Time
+	Threads      int
+	Status       CapacityStatus
+	HDR          []HDRCapacity
+	Profiles     []ProfileCapacity
 }
 
 func benchmarkCachePath(dataDir, mode string) string {
@@ -23,6 +24,10 @@ func benchmarkCachePath(dataDir, mode string) string {
 
 // Age controls when cases are refreshed, not whether their results are usable.
 const calibrationRefreshInterval = 24 * time.Hour
+
+// Intel records predating the oneVPL-only runtime may describe a legacy Quick
+// Sync pipeline or omit measurements for the newly preferred pipeline.
+const intelCalibrationRuntime = "oneVPL"
 
 func readCalibrationCache(path, device string) (calibrationCache, bool) {
 	var cached calibrationCache
@@ -61,6 +66,9 @@ func readCalibrationCache(path, device string) (calibrationCache, bool) {
 		recordedDevice = legacyCalibrationDevice(cached.Profiles)
 	}
 	if recordedDevice == "" || recordedDevice != device {
+		return calibrationCache{}, false
+	}
+	if device == SettingIntel && cached.IntelRuntime != intelCalibrationRuntime {
 		return calibrationCache{}, false
 	}
 	return cached, true

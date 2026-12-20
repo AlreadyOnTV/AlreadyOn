@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -90,8 +89,8 @@ internal fun TvGuide(state: PhoneState, palette: PhonePalette, modifier: Modifie
                 override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
             }
         }) {
-        LazyColumn(state = rows, verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.testTag("guide-rows")) {
+        val rowHeight = 56.dp
+        GuideRows(rows, rowHeight) {
             if (channels.isEmpty()) item { Text("No channels are available for this profile.") }
             itemsIndexed(channels, key = { _, channel -> channel.id }) { index, channel ->
                 var focused by remember { mutableStateOf(false) }
@@ -129,7 +128,7 @@ internal fun TvGuide(state: PhoneState, palette: PhonePalette, modifier: Modifie
                             onSelection(channel, chosen?.first)
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(56.dp).testTag("guide-channel-${channel.id}").focusRequester(targets.getValue(channel.id))
+                    Box(Modifier.fillMaxWidth().height(rowHeight).testTag("guide-channel-${channel.id}").focusRequester(targets.getValue(channel.id))
                             .onFocusChanged { focused = it.hasFocus; if (it.isFocused) reportFocus() }
                             .semantics(mergeDescendants = true) { contentDescription = "Channel ${channel.number}: ${channel.name}"; stateDescription = programs.getOrNull(selectionIndex())?.let { "${it.first.title} · ${it.first.startsAt}" }.orEmpty() }
                             .onPreviewKeyEvent { event ->

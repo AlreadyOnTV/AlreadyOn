@@ -6,6 +6,9 @@ import SwiftUI
 // One viewer session owns both the guide preview and the fullscreen player.
 @MainActor
 final class ViewerModel: ObservableObject {
+    enum ResumeState { case ready, checking, offline }
+    @Published private(set) var resumeState = ResumeState.ready
+
     enum Stage { case starting, server, trust, signIn, profiles, guide }
 
     @Published private(set) var stage = Stage.starting
@@ -16,7 +19,10 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var profiles = [Profile]()
     @Published private(set) var lockedProfile: Profile?
     @Published private(set) var profile: Profile?
-    @Published private(set) var channels = [GuideChannel]()
+    private(set) var scheduleRevision = 0
+    @Published private(set) var channels = [GuideChannel]() {
+        didSet { scheduleRevision += 1 }
+    }
     @Published private(set) var selectedChannelID: Int64?
     @Published private(set) var error: String?
     @Published private(set) var isPaused = false
@@ -29,14 +35,44 @@ final class ViewerModel: ObservableObject {
     private let defaults: UserDefaults
     private var client: ServerClient?
     private var candidate: ServerClient?
+    private var guideGeneration = 0
+    private var guideRefresh: Task<Void, Never>?
+    #if targetEnvironment(simulator)
+    private var fixtureServer: RememberedServer?
+
+    // Manual UI journeys exercise the same blank forms as an installed app.
+    var seedSyntheticForms: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return synthetic && !arguments.contains("-SyntheticManualEntry") &&
+            !arguments.contains("-SyntheticManualCredentials")
+    }
+    #endif
     private var started = false
     private var isBackgrounded = false
 
-    init(synthetic: Bool = false, defaults: UserDefaults = .standard) {
-        self.synthetic = synthetic
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if synthetic { addressInput = "fixture.alreadyon.test" }
-        else { addressInput = defaults.string(forKey: Key.recentServer) ?? "" }
+        #if targetEnvironment(simulator)
+        if let address = ServerClient.syntheticAddress {
+            synthetic = true
+            if !ProcessInfo.processInfo.arguments.contains("-SyntheticManualEntry") { addressInput = address.host }
+            return
+        }
+        #endif
+        synthetic = false
+        addressInput = defaults.string(forKey: Key.recentServer) ?? ""
+    }
+
+    var connectedOrigin: String { client?.origin.absoluteString ?? "" }
+
+    // Reuse the full connection path, including Keychain validation,
+    // changed certificate approval and the locked-profile picker.
+    func reconnect() async {
+        guard stage == .guide, !isBusy, let origin = client?.origin else { return }
+        returnToServer()
+        addressInput = origin.absoluteString
+        stage = .starting
+        await connect()
     }
 
     var selectedChannel: GuideChannel? { channels.first { $0.id == selectedChannelID } }
@@ -44,6 +80,27 @@ final class ViewerModel: ObservableObject {
     func start() async {
         guard !started else { return }
         started = true
+        playback.onCertificateFailure = { [weak self] source in
+            guard let self, self.client === source, self.stage == .guide else { return }
+            self.requireReconnect()
+        }
+        playback.onSessionExpired = { [weak self] source in
+            guard let self, self.client === source, self.stage == .guide else { return }
+            self.sessionExpired()
+        }
+        #if targetEnvironment(simulator)
+        if synthetic && ProcessInfo.processInfo.arguments.contains("-SyntheticSavedSession") {
+            do {
+                try await ServerClient.seedSyntheticSession()
+                let locked = ProcessInfo.processInfo.arguments.contains("-SyntheticLockedSession")
+                fixtureServer = RememberedServer(name: "Household", lastProfile: locked ? 2 : 1)
+                await connect()
+                return
+            } catch {
+                self.error = Self.message(for: error)
+            }
+        }
+        #endif
         if synthetic || addressInput.isEmpty {
             stage = .server
         } else {
@@ -54,22 +111,28 @@ final class ViewerModel: ObservableObject {
     func connect() async {
         await perform {
             let address = try ServerAddress(addressInput)
+            #if targetEnvironment(simulator)
+            if let fixture = ServerClient.syntheticAddress, address != fixture {
+                throw ServerConnectionError.invalidAddress
+            }
+            #endif
             let saved = savedServer(for: address)
-            let api = try ServerClient(address: address, trust: saved?.trust())
+            let approved = try ServerTrust.saved(certificatePEM: saved?.certificate, fingerprint: saved?.fingerprint)
+            let api = ServerClient(address: address, trust: approved)
             do {
                 if try await restore(api, saved: saved) { return }
                 let info = try await api.pairingServer()
                 try prepareSignIn(api, name: info.name, enabled: info.pairingEnabled, saved: saved)
             } catch where ServerConnectionError.isCertificateFailure(error) {
                 let trust = try await ServerClient.offerTrust(at: address)
-                guard saved?.fingerprint != trust.fingerprint else { throw ServerConnectionError.invalidCertificate }
+                guard approved?.fingerprint != trust.fingerprint else { throw ServerConnectionError.invalidCertificate }
                 let pinned = ServerClient(address: address, trust: trust)
                 let info = try await pinned.pairingServer()
                 guard info.pairingEnabled else { throw ServerConnectionError.pairingUnavailable }
                 candidate = pinned
                 serverName = info.name
                 offeredTrust = trust
-                isReplacingTrust = saved?.fingerprint != nil
+                isReplacingTrust = approved != nil
                 stage = .trust
             }
         }
@@ -97,15 +160,12 @@ final class ViewerModel: ObservableObject {
 
     func chooseProfile(_ selected: Profile, pin: String? = nil) async {
         error = nil
-        if selected.hasPin && pin == nil {
-            lockedProfile = selected
-            return
-        }
         await perform {
             guard let client else { return }
             let available = try await client.profiles()
             profiles = available
             guard let current = available.first(where: { $0.id == selected.id }) else {
+                lockedProfile = nil
                 throw ViewerError.profileUnavailable
             }
             if current.hasPin {
@@ -113,7 +173,7 @@ final class ViewerModel: ObservableObject {
                     lockedProfile = current
                     return
                 }
-                guard try await client.unlock(current, pin: pin) else { throw ViewerError.invalidPIN }
+                guard Profile.isValidPIN(pin), try await client.unlock(current, pin: pin) else { throw ViewerError.invalidPIN }
             }
             try await showGuide(client, profile: current)
         }
@@ -124,13 +184,18 @@ final class ViewerModel: ObservableObject {
         error = nil
     }
 
-    func watch(_ channel: GuideChannel, fullscreen: Bool = true) {
-        guard let profile, let client else { return }
+    func watch(_ row: GuideChannel, fullscreen: Bool = true) {
+        // A tap or remote press can land after a refresh or an airing end.
+        guard resumeState == .ready, let profile, let client, let channel = channels.first(where: { $0.id == row.id }),
+              channel.currentAiring(at: Date()) != nil else { return }
         if selectedChannelID != channel.id || (playback.state == .idle && !isPaused) {
             selectedChannelID = channel.id
             isPaused = false
             playback.tune(channel: channel, profile: profile, client: client)
-            if isBackgrounded { playback.suspend() }
+            if isBackgrounded {
+                playback.suspend()
+                resumeState = .checking
+            }
         }
         if fullscreen { showPlayer = true }
         applyMute()
@@ -139,7 +204,7 @@ final class ViewerModel: ObservableObject {
     func playerDidClose() { applyMute() }
 
     func togglePause() {
-        guard selectedChannelID != nil, isPaused || playback.state == .playing else { return }
+        guard resumeState == .ready, selectedChannelID != nil, isPaused || playback.state == .playing else { return }
         isPaused.toggle()
         if isPaused { playback.suspend() }
         else { playback.retry() }
@@ -162,12 +227,15 @@ final class ViewerModel: ObservableObject {
         switch phase {
         case .background:
             isBackgrounded = true
-            if selectedChannelID != nil { playback.suspend() }
+            guard stage == .guide else { return }
+            // A request started before suspension cannot authorize a new tune.
+            invalidateRefresh()
+            playback.suspend()
+            resumeState = .checking
         case .active:
             guard isBackgrounded else { return }
             isBackgrounded = false
-            guard stage == .guide, selectedChannelID != nil else { return }
-            if !isPaused { playback.retry() }
+            guard stage == .guide else { return }
             Task { await refreshGuide() }
         case .inactive:
             break
@@ -177,40 +245,114 @@ final class ViewerModel: ObservableObject {
     }
 
     func stepChannel(_ offset: Int) {
-        let playable = channels.filter { $0.currentAiring(at: Date()) != nil }
-        guard !playable.isEmpty else { return }
-        guard let index = playable.firstIndex(where: { $0.id == selectedChannelID }) else {
-            if let first = playable.first { watch(first) }
-            return
+        if let next = channels.playableChannel(from: selectedChannelID, step: offset, at: Date()) {
+            watch(next)
         }
-        watch(playable[(index + offset + playable.count) % playable.count])
     }
 
     func refreshGuide() async {
-        guard let client, let profile, stage == .guide, !isBackgrounded else { return }
+        guard stage == .guide, !isBackgrounded else { return }
+        // A pull, timer tick and foreground transition can coincide. Share
+        // one request so an older response cannot replace the new lineup.
+        if let guideRefresh {
+            await guideRefresh.value
+            return
+        }
+        let generation = guideGeneration
+        let refresh = Task { await loadLatestGuide() }
+        guideRefresh = refresh
+        await refresh.value
+        if generation == guideGeneration { guideRefresh = nil }
+    }
+
+    private func loadLatestGuide() async {
+        guard !Task.isCancelled, let client, let profile, stage == .guide, !isBackgrounded else { return }
+        // Returning to the same profile after a new login can reuse both the
+        // client and the profile ID. Ignore replies from the previous guide.
+        let generation = guideGeneration
+        func current() -> Bool {
+            !Task.isCancelled && !isBackgrounded && stage == .guide && generation == guideGeneration && self.client === client
+        }
+        let resuming = resumeState != .ready
         do {
-            let latest = try await client.guide(for: profile)
-            guard !Task.isCancelled, stage == .guide, self.profile?.id == profile.id else { return }
+            if resuming {
+                resumeState = .checking
+                let status = try await client.authStatus()
+                guard current() else { return }
+                guard status.authenticated else {
+                    sessionExpired()
+                    return
+                }
+                if status.mustChangePassword == true {
+                    await signOut()
+                    error = ViewerError.passwordChangeRequired.localizedDescription
+                    return
+                }
+            }
+            let available = try await client.profiles()
+            guard current() else { return }
+            profiles = available
+            // Do not leave an old lineup playing while a restricted replacement loads.
+            guard let updated = available.first(where: { $0.id == profile.id }),
+                  profile.canContinueViewing(as: updated) else {
+                leaveGuide()
+                forgetProfile()
+                stage = .profiles
+                error = "This profile changed or is no longer available. Choose a profile to continue."
+                return
+            }
+            let latest = try await client.guide(for: updated)
+            guard current() else { return }
+            self.profile = updated
             channels = latest
-            if let selectedChannelID, !latest.contains(where: { $0.id == selectedChannelID }) {
+            resumeState = .ready
+            if let selectedChannelID,
+               latest.first(where: { $0.id == selectedChannelID })?.currentAiring(at: Date()) == nil {
                 playback.stop()
+                isPaused = false
                 self.selectedChannelID = nil
                 showPlayer = false
+            } else {
+                playback.updatePreferences(updated)
+                if resuming, selectedChannelID != nil, !isPaused, playback.state == .idle {
+                    playback.retry()
+                }
             }
         } catch let error as ServerError where error.isSessionExpired {
-            guard !Task.isCancelled, self.client === client else { return }
+            guard current() else { return }
             sessionExpired()
+        } catch where ServerConnectionError.isCertificateFailure(error) {
+            guard current(), !isBusy else { return }
+            requireReconnect()
         } catch {
-            // Keep the displayed schedule during transient refresh failures.
+            // A routine refresh can retain a playing stream. On return
+            // keep the player suspended until the fresh checks succeed.
+            if current() && resuming { resumeState = .offline }
         }
     }
 
-    func changeProfile() async {
-        showPlayer = false
+    private func invalidateRefresh() {
+        guideGeneration += 1
+        guideRefresh?.cancel()
+        guideRefresh = nil
+    }
+
+    private func leaveGuide() {
+        invalidateRefresh()
+        resumeState = .ready
         playback.stop()
+        showPlayer = false
+        isPaused = false
         profile = nil
         lockedProfile = nil
+        channels = []
         selectedChannelID = nil
+    }
+
+    func changeProfile() async {
+        guard !isBusy, stage == .guide else { return }
+        leaveGuide()
+        forgetProfile()
         error = nil
         stage = .profiles
         await reloadProfiles()
@@ -222,38 +364,54 @@ final class ViewerModel: ObservableObject {
         }
     }
 
+    // Stop using the active viewer without discarding its saved pin or cookie.
+    // Reconnecting runs the credentialless probe before any replacement decision.
+    private func requireReconnect() {
+        returnToServer()
+        error = "Could not verify the server certificate. Reconnect and check the fingerprint with the server owner."
+    }
+
     func returnToServer() {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
+        leaveGuide()
+        client = nil
+        profiles = []
         candidate = nil
         offeredTrust = nil
+        isReplacingTrust = false
         error = nil
         stage = .server
     }
 
-    func signOut() async {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
-        selectedChannelID = nil
-        if let client {
-            await perform { try await client.signOut() }
-            stage = .signIn
-        } else {
-            returnToServer()
+    private func leaveAccount() {
+        leaveGuide()
+        profiles = []
+        forgetProfile()
+        stage = client == nil ? .server : .signIn
+    }
+
+    // A relaunch from the picker or PIN prompt must not restore the
+    // previous viewer. Keep the account and approved server intact.
+    private func forgetProfile() {
+        if let client, var saved = savedServer(for: client.address) {
+            saved.lastProfile = nil
+            remember(saved, for: client.address)
         }
     }
 
-    private func restore(_ api: ServerClient, saved: RememberedServer?) async throws -> Bool {
-        guard !synthetic, try await api.hasSession() else { return false }
-        let status = try await api.authStatus()
-        guard status.authenticated else {
-            try await api.clearSession()
-            return false
+    func signOut() async {
+        guard !isBusy else { return }
+        guard let client else {
+            returnToServer()
+            return
         }
+        leaveAccount()
+        await perform { try await client.signOut() }
+    }
+
+    private func restore(_ api: ServerClient, saved: RememberedServer?) async throws -> Bool {
+        guard try await api.hasSession() else { return false }
+        let status = try await api.authStatus()
+        guard status.authenticated else { return false }
         serverName = saved?.name ?? api.address.host
         try await openProfiles(api, status: status)
         if let profile = profiles.first(where: { $0.id == saved?.lastProfile && !$0.hasPin }) {
@@ -268,6 +426,7 @@ final class ViewerModel: ObservableObject {
         serverName = name
         var remembered = saved ?? RememberedServer(name: name)
         remembered.name = name
+        remembered.lastProfile = nil
         remember(remembered, for: api.address)
         stage = .signIn
     }
@@ -299,9 +458,9 @@ final class ViewerModel: ObservableObject {
         var saved = savedServer(for: api.address) ?? RememberedServer(name: serverName)
         saved.lastProfile = profile.id
         remember(saved, for: api.address)
-        let now = Date()
-        let onAir = guide.filter { $0.currentAiring(at: now) != nil }
-        if let startingChannel = onAir.first(where: { $0.id == profile.lastWatchedChannelId }) ?? onAir.first {
+        // The server records successful tunes per profile. Resolve that ID
+        // against today's filtered lineup, never a saved row position.
+        if let startingChannel = guide.playableChannel(from: profile.lastWatchedChannelId, step: 0, at: Date()) {
             watch(startingChannel, fullscreen: false)
         }
     }
@@ -313,20 +472,19 @@ final class ViewerModel: ObservableObject {
         defer { isBusy = false }
         do {
             try await action()
+        } catch is CancellationError {
+            return
         } catch let failure as ServerError where failure.isSessionExpired {
             sessionExpired()
+        } catch where ServerConnectionError.isCertificateFailure(error) && (stage == .profiles || stage == .signIn) {
+            if !Task.isCancelled { requireReconnect() }
         } catch {
             if !Task.isCancelled { self.error = Self.message(for: error) }
         }
     }
 
     private func sessionExpired() {
-        playback.stop()
-        showPlayer = false
-        profile = nil
-        lockedProfile = nil
-        profiles = []
-        stage = .signIn
+        leaveAccount()
         error = "Your session expired. Sign in again."
     }
 
@@ -343,14 +501,21 @@ final class ViewerModel: ObservableObject {
     }
 
     private func savedServer(for address: ServerAddress) -> RememberedServer? {
-        guard !synthetic,
-              let data = defaults.data(forKey: Key.servers),
+        #if targetEnvironment(simulator)
+        if synthetic { return fixtureServer }
+        #endif
+        guard let data = defaults.data(forKey: Key.servers),
               let records = try? JSONDecoder().decode([String: RememberedServer].self, from: data) else { return nil }
         return records[address.origin.absoluteString]
     }
 
     private func remember(_ server: RememberedServer, for address: ServerAddress) {
-        guard !synthetic else { return }
+        #if targetEnvironment(simulator)
+        if synthetic {
+            fixtureServer = server
+            return
+        }
+        #endif
         var records = defaults.data(forKey: Key.servers).flatMap {
             try? JSONDecoder().decode([String: RememberedServer].self, from: $0)
         } ?? [:]
@@ -371,11 +536,6 @@ private struct RememberedServer: Codable {
     var certificate: String?
     var fingerprint: String?
     var lastProfile: Int64?
-
-    func trust() throws -> ServerTrust? {
-        if let certificate, let fingerprint { return try ServerTrust(certificatePEM: certificate, fingerprint: fingerprint) }
-        return nil
-    }
 }
 
 private enum ViewerError: LocalizedError {

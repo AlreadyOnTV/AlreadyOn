@@ -7,17 +7,7 @@ import SwiftUI
 @MainActor
 struct AlreadyOnApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var model: ViewerModel
-
-    init() {
-        #if targetEnvironment(simulator)
-        let synthetic = ProcessInfo.processInfo.arguments.contains("-SyntheticHousehold")
-        if synthetic { SyntheticHousehold.install() }
-        #else
-        let synthetic = false
-        #endif
-        _model = StateObject(wrappedValue: ViewerModel(synthetic: synthetic))
-    }
+    @StateObject private var model = ViewerModel()
 
     var body: some Scene {
         WindowGroup {
@@ -74,6 +64,9 @@ struct BrandHeader: View {
 
 struct ViewerBanner: View {
     let message: String
+    #if os(iOS)
+    @AccessibilityFocusState private var readingError: Bool
+    #endif
 
     var body: some View {
         Label(message, systemImage: "exclamationmark.circle.fill")
@@ -83,7 +76,14 @@ struct ViewerBanner: View {
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.red.opacity(0.13), in: RoundedRectangle(cornerRadius: 12))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(message))
             .accessibilityIdentifier("viewerError")
+            #if os(iOS)
+            .accessibilityFocused($readingError)
+            .onAppear { readingError = true }
+            #endif
     }
 }
 

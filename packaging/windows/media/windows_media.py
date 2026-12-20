@@ -139,7 +139,7 @@ def compile_media(output):
              "-DCMAKE_C_COMPILER=" + CROSS + "gcc", "-DCMAKE_CXX_COMPILER=" + CROSS + "g++",
              # Set these before compiler detection so x265.pc does not export libgcc_s.
              "-DCMAKE_C_FLAGS=-static-libgcc", "-DCMAKE_CXX_FLAGS=-static-libgcc -static-libstdc++",
-             "-DCMAKE_RC_COMPILER=" + CROSS + "windres", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+             "-DCMAKE_RC_COMPILER=" + CROSS + "windres",
              "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_INSTALL_PREFIX=" + str(prefix),
              "-DENABLE_SHARED=OFF", "-DENABLE_CLI=OFF", "-DSTATIC_LINK_CRT=ON"]
     # Keep 8/10/12-bit HEVC in one archive, including HDR benchmark generation.

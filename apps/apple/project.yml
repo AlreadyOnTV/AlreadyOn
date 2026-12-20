@@ -44,7 +44,16 @@ targetTemplates:
         UILaunchScreen: {}
   Unit:
     type: bundle.unit-test
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../../server/internal/playback/testdata/apple-capabilities.json
+        buildPhase: resources
+      - path: Generated/PlaybackFixture.json
+        optional: true
+        buildPhase: resources
+      - path: Generated/TrustFixtures
+        optional: true
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: io.github.alreadyonapp.${target_name}
     dependencies:

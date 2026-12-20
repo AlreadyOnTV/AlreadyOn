@@ -41,7 +41,7 @@ const SettingIntel = "intel"
 // Resolve turns the Transcoding setting into the encoder to use. Intel picks
 // Quick Sync when its encode test passes (and, with hardware decoding on, its
 // whole-GPU decode test too), else VA-API, which runs on every Intel GPU the media
-// driver supports. The runtime dispatcher selects modern or legacy support, and its
+// driver supports. Quick Sync requires the modern oneVPL GPU runtime and its
 // failure is expected on older GPUs, so it is not logged as a fault. Other
 // settings are returned unchanged.
 func (h *Hardware) Resolve(ctx context.Context, setting string, decoding bool) string {
@@ -509,7 +509,7 @@ func hardwareHint(encoder, stderr string) (detail, raw string) {
 	lower := strings.ToLower(stderr)
 	switch {
 	case encoder == EncoderIntelQSV && strings.Contains(lower, "error creating a mfx session"):
-		detail = "Quick Sync could not start on this GPU. Check the compatible Intel runtime and GPU access; Intel falls back to VA-API when Quick Sync cannot initialize."
+		detail = "Quick Sync could not start on this GPU. Check GPU access and support for the modern oneVPL runtime; Intel falls back to VA-API when Quick Sync cannot initialize."
 	case strings.Contains(lower, "unknown encoder"), strings.Contains(lower, "encoder not found"):
 		detail = "This FFmpeg build has no such encoder."
 	case strings.Contains(lower, "not supported by driver"), strings.Contains(lower, "no usable encoding profile"),

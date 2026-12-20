@@ -191,6 +191,14 @@ func (m *Manager) Status() Status {
 	return Status{leaf.NotBefore, m.mode, certificateNames(leaf), m.material.Fingerprint(), leaf.NotAfter, m.material.root.NotAfter, m.acmeStatus(context.Background())}
 }
 
+// TrustOffer takes a single snapshot so rotation cannot pair the old CA
+// certificate bundle with the new CA fingerprint.
+func (m *Manager) TrustOffer() ([]byte, string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.material.TrustPEM(), m.material.Fingerprint()
+}
+
 func (m *Manager) TrustPEM() []byte {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

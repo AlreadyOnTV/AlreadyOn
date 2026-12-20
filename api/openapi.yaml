@@ -2392,7 +2392,7 @@ paths:
       summary: Check a PIN
       description: >
         Reports whether the PIN matches; a profile without a PIN always
-        verifies. It grants nothing (there are no sessions yet). Wrong
+        verifies. Verification does not create a separate profile session. Wrong
         PINs back off per profile: the third consecutive failure locks the
         profile for 5 seconds, doubling with each further failure up to 15
         minutes. While locked, even the correct PIN is refused without
@@ -2418,7 +2418,11 @@ paths:
                   valid:
                     type: boolean
         "401":
-          description: The PIN is wrong
+          description: Incorrect profile PIN, or missing or expired account session when a Bearer challenge is present.
+          headers:
+            WWW-Authenticate:
+              description: Present only when account authentication is required.
+              schema: { type: string, enum: [Bearer] }
           content:
             application/json:
               schema:
@@ -3628,9 +3632,13 @@ components:
       in: cookie
       name: alreadyon_session
       description: >
-        Set by POST /api/auth/setup or /api/auth/login (HttpOnly, SameSite=Lax,
-        30 days). The cookie name is alreadyon_<random>, generated once per
-        database. Writes must be same-origin. The session carries the account's
+        POST /api/auth/setup and /api/auth/login issue browser sessions.
+        POST /api/auth/tv-login issues a persistent native session until logout
+        or revocation. The actual host-only cookie name is alreadyon_ followed
+        by 32 hexadecimal digits generated once per database. HTTPS responses
+        set Secure, HttpOnly, SameSite=Lax and Path=/. Cookie clients must
+        keep writes same-origin, including login and logout. Native viewers
+        send the HTTPS Origin including any nondefault port. The session carries the account's
         role (see x-alreadyon-roles on each operation). The Swagger UI uses it
         automatically once you are signed in.
     ManagementKey:

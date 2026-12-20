@@ -57,7 +57,7 @@ final class ViewerTests: XCTestCase {
         let url = try ServerAddress("tv.local").origin
         for (flags, accepted) in [("Secure; HttpOnly", true), ("Secure", false),
                                   ("HttpOnly", false), ("Secure; HttpOnly; Domain=tv.local", false)] {
-            let headers = ["Set-Cookie": "alreadyon_test=opaque; Path=/; \(flags)"]
+            let headers = ["Set-Cookie": "alreadyon_0123456789abcdef0123456789abcdef=opaque; Path=/; \(flags)"]
             let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers))
             XCTAssertEqual(SessionCookie(response: response, origin: url) != nil, accepted)
         }

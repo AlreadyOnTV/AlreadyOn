@@ -223,3 +223,45 @@ func TestTVPINValidationUniquenessDisabledAndThrottling(t *testing.T) {
 		}
 	}
 }
+
+// The Apple viewer checks a saved native session through public auth status at
+// startup and receives a Bearer challenge on protected calls during playback.
+func TestAppleNativeSessionRevocation(t *testing.T) {
+	db := openTestDB(t)
+	handler := auth.RequireAuth(db, NewRouter(t.TempDir(), t.TempDir(), db))
+	owner := newAuthClientForHandler(t, db, handler)
+	if w := owner.do("POST", "/api/auth/setup", `{"username":"owner","password":"synthetic-owner-pass"}`); w.Code != http.StatusCreated {
+		t.Fatalf("setup: %d", w.Code)
+	}
+	if w := owner.do("PUT", "/api/auth/tv-pin", `{"pin":"123456"}`); w.Code != http.StatusOK {
+		t.Fatalf("set PIN: %d", w.Code)
+	}
+	for _, device := range []string{"iPhone; iOS", "Apple TV; tvOS"} {
+		t.Run(device, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "https://media.test:19900/api/auth/tv-login", strings.NewReader(`{"username":"owner","pin":"123456"}`))
+			r.RemoteAddr = "192.168.1.2:1234"
+			r.Header.Set("Origin", "https://media.test:19900")
+			r.Header.Set("User-Agent", "AlreadyOn-Apple/1 ("+device+")")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			cookies := w.Result().Cookies()
+			if w.Code != http.StatusOK || len(cookies) != 1 || !cookies[0].Secure || cookies[0].Expires.Year() != 9999 {
+				t.Fatalf("expected a durable native session, status %d", w.Code)
+			}
+			viewer := newAuthClientForHandler(t, db, handler)
+			viewer.cookie = cookies[0]
+			if !authStatus(t, viewer).Authenticated {
+				t.Fatal("saved session rejected before revocation")
+			}
+			if result := owner.do("POST", "/api/auth/sessions/revoke", `{"scope":"others"}`); result.Code != http.StatusOK {
+				t.Fatalf("revoke: %d", result.Code)
+			}
+			if authStatus(t, viewer).Authenticated || !authStatus(t, owner).Authenticated {
+				t.Fatal("revocation must sign out only the native session")
+			}
+			if result := viewer.do("POST", "/api/playback/status", "{}"); result.Code != http.StatusUnauthorized || result.Header().Get("WWW-Authenticate") != "Bearer" {
+				t.Fatalf("expected account challenge on playback status, got %d", result.Code)
+			}
+		})
+	}
+}

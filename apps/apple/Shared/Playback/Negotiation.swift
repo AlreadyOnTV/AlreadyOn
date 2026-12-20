@@ -1,31 +1,83 @@
 import Foundation
 import AVFoundation
 
-// Constrain the first release to SDR MP4 and the common HLS fallback. Never
-// promise HDR just because a decoder exists on a phone or an attached TV.
+// Report a conservative SDR ceiling for each AVC/AAC combination that
+// AVFoundation accepts. A MIME check does not establish HDR or UHD support.
 struct ViewerCapabilities: Encodable {
     #if os(tvOS)
     let clientKind = "tv"
-    let autoMaxHeight = 720
+    private(set) var autoMaxHeight: Int? = 720
     #else
     let clientKind = "phone"
-    let autoMaxHeight = 480
+    private(set) var autoMaxHeight: Int? = 480
     #endif
-    let hls = true
-    let containers = ["mp4"]
+    let hls: Bool
+    let containers: [String]
     struct Video: Encodable {
-        let codec = "h264", pixelFormat = "yuv420p"
+        let container = "mp4", codec = "h264", pixelFormat = "yuv420p"
         let profile: String
-        let level = 41, width = 1920, height = 1080, fps = 30, bitrate = 20_000_000
+        let level, width, height, bitrate: Int
+        let fps = 30
     }
     struct Audio: Encodable {
-        let codec = "aac", profile = "LC", channels = 2, sampleRate = 48000, bitrate = 320000, hls = true
+        let container = "mp4", codec = "aac", profile = "LC"
+        let channels = 2, sampleRate = 48000, bitrate = 320000
+        let hls: Bool
     }
-    let audio = [Audio()]
-    let video = [("Baseline", "42E029"), ("Constrained Baseline", "42E029"),
-                 ("Main", "4D4029"), ("High", "640029")].compactMap { name, code in
-        AVURLAsset.isPlayableExtendedMIMEType("video/mp4; codecs=\"avc1.\(code), mp4a.40.2\"")
-            ? Video(profile: name) : nil
+    let audio: [Audio]
+    let video: [Video]
+
+    var isUsable: Bool { !video.isEmpty }
+
+    var qualityHeights: [Int] {
+        let ceiling = video.map(\.height).max() ?? 0
+        let floor = clientKind == "phone" ? 240 : 360
+        return [0] + [240, 360, 480, 720, 1080].filter { floor <= $0 && $0 <= ceiling }
+    }
+
+    init(probe: (String) -> Bool = AVURLAsset.isPlayableExtendedMIMEType) {
+        // The server keeps the first profile when several give the same
+        // output size and rate. Prefer High over a baseline conversion.
+        let profiles = [("High", "6400"), ("Main", "4D40"),
+                        ("Constrained Baseline", "42E0"), ("Baseline", "4200")]
+        video = profiles.compactMap { name, prefix -> Video? in
+            func supports(_ level: String) -> Bool {
+                probe("video/mp4; codecs=\"avc1.\(prefix)\(level), mp4a.40.2\"")
+            }
+            if supports("29") {
+                return Video(profile: name, level: 41, width: 1920, height: 1080, bitrate: 20_000_000)
+            }
+            if supports("1F") {
+                return Video(profile: name, level: 31, width: 1280, height: 720, bitrate: 10_000_000)
+            }
+            return nil
+        }
+        hls = !video.isEmpty && (probe("application/vnd.apple.mpegurl") || probe("application/x-mpegurl"))
+        containers = video.isEmpty ? [] : ["mp4"]
+        audio = video.isEmpty ? [] : [Audio(hls: hls)]
+    }
+
+    func forTune(maxHeight: Int) -> Self {
+        var report = self
+        if maxHeight != 0 { report.autoMaxHeight = nil }
+        return report
+    }
+}
+
+// Cache only the device report, never a token, profile or quality selection.
+// Monotonic time keeps clock corrections from extending its lifetime.
+struct CapabilityCache {
+    private(set) var snapshot: ViewerCapabilities
+    private var expires: ContinuousClock.Instant
+
+    init(now: ContinuousClock.Instant = .now, probe: (String) -> Bool = AVURLAsset.isPlayableExtendedMIMEType) {
+        snapshot = ViewerCapabilities(probe: probe)
+        expires = now + .seconds(86_400)
+    }
+
+    mutating func refreshIfNeeded(now: ContinuousClock.Instant = .now,
+                                  probe: (String) -> Bool = AVURLAsset.isPlayableExtendedMIMEType) {
+        if now >= expires || !snapshot.isUsable { self = CapabilityCache(now: now, probe: probe) }
     }
 }
 
@@ -37,7 +89,19 @@ struct TuneRequest: Encodable {
     let audioTrackIndex: Int?
     let audioMediaFileId: Int64?
     let forceEncode: Bool
-    let capabilities = ViewerCapabilities()
+    let capabilities: ViewerCapabilities
+
+    init(token: String, profileId: Int64, audioLanguage: String, maxHeight: Int, audioTrackIndex: Int?,
+         audioMediaFileId: Int64?, forceEncode: Bool, capabilities: ViewerCapabilities) {
+        self.token = token
+        self.profileId = profileId
+        self.audioLanguage = audioLanguage
+        self.maxHeight = maxHeight
+        self.audioTrackIndex = audioTrackIndex
+        self.audioMediaFileId = audioMediaFileId
+        self.forceEncode = forceEncode
+        self.capabilities = capabilities.forTune(maxHeight: maxHeight)
+    }
 }
 
 public struct PlaybackAudio: Decodable, Identifiable {
@@ -63,7 +127,15 @@ enum PlaybackProblem: LocalizedError {
 }
 
 struct TunedStream: Decodable {
-    struct Plan: Decodable { let mode: String; let audioTrackIndex: Int? }
+    struct Plan: Decodable {
+        enum Mode: String, Decodable { case direct, remux, transcode }
+        let mode: Mode
+        let audioTrackIndex: Int?
+
+        func supported(by report: ViewerCapabilities) -> Bool {
+            report.isUsable && (mode == .direct || report.hls)
+        }
+    }
     let ready: Bool
     let plan: Plan
     let url, serverTime, entryStartsAt, entryEndsAt: String
@@ -73,14 +145,20 @@ struct TunedStream: Decodable {
     let audioTracks: [PlaybackAudio]?
     let subtitles: [PlaybackSubtitle]?
 
+    var activeAudioLanguage: String? {
+        guard let index = plan.audioTrackIndex, index >= 0 else { return nil }
+        return audioTracks?.first { $0.index == index }?.language
+    }
+
     // Only pass a server-issued scoped URL to AVFoundation, never the API cookie.
     func mediaURL(origin: URL, channel: Int64, token: String) throws -> URL {
-        let resource = plan.mode == "direct" ? "source" : "index.m3u8"
+        let resource = plan.mode == .direct ? "source" : "index.m3u8"
         guard let parts = URLComponents(string: url), let result = parts.url,
               parts.scheme == "https", parts.host.map(ServerAddress.normalizedHost) == origin.host.map(ServerAddress.normalizedHost),
               (parts.port ?? 443) == (origin.port ?? 443), parts.user == nil, parts.password == nil,
               parts.fragment == nil, parts.percentEncodedPath == "/media/\(channel)/\(resource)",
-              !token.isEmpty, parts.queryItems == [URLQueryItem(name: "token", value: token)]
+              channel > 0, token.wholeMatch(of: #/[A-Za-z0-9_-]+/#) != nil,
+              parts.percentEncodedQuery == "token=\(token)"
         else { throw PlaybackProblem.invalidMedia }
         return result
     }
@@ -94,15 +172,21 @@ struct TunedStream: Decodable {
         return date
     }
 
+    // A preparing HLS stream has a scheduled end but no muxer date yet.
+    func remainingPresentation() throws -> TimeInterval {
+        try Self.date(entryEndsAt).timeIntervalSince(Self.date(serverTime)) + presentationDelaySeconds
+    }
+
     func timeline() throws -> (offset: Double, remaining: Double, date: Date?) {
         let live = try Self.date(serverTime).addingTimeInterval(-presentationDelaySeconds)
         let source = try live.timeIntervalSince(Self.date(entryStartsAt)) + sourceOffsetSeconds
         let remaining = try Self.date(entryEndsAt).timeIntervalSince(live)
-        let direct = plan.mode == "direct"
+        let direct = plan.mode == .direct
         let offset = max(0, source - (direct ? 0 : streamOffsetSeconds))
         // The muxer clock is independent of schedule UTC. A sliding window must
         // seek by its programme date, not by seconds from the current window.
-        let origin = direct ? nil : try hlsOrigin.map(Self.date)
-        return (offset, remaining, origin?.addingTimeInterval(offset))
+        if direct { return (offset, remaining, nil) }
+        guard let hlsOrigin, !hlsOrigin.hasPrefix("0001-") else { throw PlaybackProblem.invalidMedia }
+        return (offset, remaining, try Self.date(hlsOrigin).addingTimeInterval(offset))
     }
 }

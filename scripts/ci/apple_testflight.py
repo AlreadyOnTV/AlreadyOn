@@ -124,7 +124,7 @@ def verify_archive(archive, platform_sdk, profile, settings):
                 'AlreadyOnRevision': settings['ALREADYON_REVISION']}
     if any(info.get(key) != value for key, value in expected.items()):
         raise ValueError(f'{archive.name} identity, version or provenance does not match the release')
-    if (app / 'household.mp4').exists():
+    if any(app.rglob('household.mp4')):
         raise ValueError(f'{archive.name} unexpectedly contains the synthetic simulator resource')
     embedded = plistlib.loads(command('security', 'cms', '-D', '-i', app / 'embedded.mobileprovision', capture=True))
     if embedded['UUID'] != profile['UUID']:

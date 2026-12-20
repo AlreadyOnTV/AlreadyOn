@@ -2,7 +2,7 @@
 
 The CI image keeps Node 26 and npm 12.2.3. npm's published archive bundles older vulnerable dependencies, so the image resolves a replacement dependency tree with `npm ci` using this checked-in manifest and lockfile. The npm CLI source, version and license notices stay from the upstream npm archive.
 
-`package.json` comes from npm 12.2.3's manifest with development scripts/dependencies removed. Its explicit overrides retain reviewed versions of brace-expansion, http-cache-semantics, undici, glob and minimatch. This affects CI/build tooling only; the application runtime does not ship npm.
+`package.json` comes from npm 12.2.3's manifest with development scripts/dependencies removed. Its explicit overrides retain reviewed versions of brace-expansion, http-cache-semantics, glob and minimatch. This affects CI/build tooling only; the application runtime does not ship npm.
 
 Review package compatibility and advisory fixes before changing overrides. Regenerate the lock with `npm install --prefix deploy/npm-tooling --package-lock-only --ignore-scripts --no-audit --no-fund`. Both files are part of the CI base recipe fingerprint. No package is globally suppressed or hand-edited inside a running image.
 

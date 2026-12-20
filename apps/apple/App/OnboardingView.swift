@@ -7,42 +7,62 @@ struct OnboardingView: View {
     @ObservedObject var model: ViewerModel
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                BrandHeader()
-                switch model.stage {
-                case .server: ServerForm(model: model)
-                case .trust: TrustForm(model: model)
-                case .signIn: SignInForm(model: model)
-                case .profiles:
-                    if let profile = model.lockedProfile {
-                        ProfilePINForm(model: model, profile: profile)
-                            .id(profile.id)
-                    } else {
-                        ProfilePicker(model: model)
-                    }
-                case .starting, .guide: EmptyView()
-                }
-                if let message = model.error { ViewerBanner(message: message) }
-                if model.isBusy { ProgressView().accessibilityLabel("Contacting server") }
-                BuildStamp()
-            }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(Self.inset)
-            .frame(maxWidth: .infinity, alignment: .center)
+        #if os(iOS)
+        NavigationStack {
+            PhoneOnboarding(model: model)
+                .toolbar(.hidden, for: .navigationBar)
         }
-        .background(ViewerPalette.background.ignoresSafeArea())
-    }
-
-    private static var inset: CGFloat {
-        #if os(tvOS)
-        42
         #else
-        24
+        HStack(spacing: 80) {
+            VStack(alignment: .leading, spacing: 32) {
+                Image("AlreadyOnHeader")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 380)
+                    .accessibilityLabel("AlreadyOn")
+                    .accessibilityIdentifier("onboardingBrand")
+                step("Server", icon: "server.rack", active: model.stage == .server || model.stage == .trust)
+                step("Account", icon: "person.crop.circle", active: model.stage == .signIn)
+                step("Profile", icon: "person.2", active: model.stage == .profiles)
+                BuildStamp()
+                if model.isBusy { ProgressView().accessibilityLabel("Contacting server") }
+                if let message = model.error { ViewerBanner(message: message) }
+            }
+            .frame(width: 510, alignment: .leading)
+            ScrollView {
+                VStack(alignment: .leading) {
+                    switch model.stage {
+                    case .server: ServerForm(model: model)
+                    case .trust: TrustForm(model: model)
+                    case .signIn: TVSignIn(model: model)
+                    case .profiles: TVProfiles(model: model)
+                    case .starting, .guide: EmptyView()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(48)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 820)
+            .background(ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 28))
+        }
+        .frame(maxWidth: 1600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ViewerPalette.background.ignoresSafeArea())
         #endif
     }
+
+    #if os(tvOS)
+    private func step(_ title: String, icon: String, active: Bool) -> some View {
+        Label(title, systemImage: icon)
+            .font(.title3.bold())
+            .foregroundStyle(active ? ViewerPalette.blue : ViewerPalette.quiet)
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+    #endif
 }
 
+#if os(tvOS)
 private struct ServerForm: View {
     @ObservedObject var model: ViewerModel
     @FocusState private var focus: Field?
@@ -54,14 +74,8 @@ private struct ServerForm: View {
             Text("Enter the same HTTPS address you use to open AlreadyOn in a browser.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Server address", text: $model.addressInput, prompt: Text("192.168.1.10:19900"))
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                #if os(iOS)
-                .keyboardType(.URL)
-                #endif
                 .accessibilityIdentifier("serverAddress")
                 .focused($focus, equals: .address)
                 .onSubmit(connect)
@@ -71,18 +85,23 @@ private struct ServerForm: View {
                 .focused($focus, equals: .connect)
                 .disabled(!canConnect)
         }
-        #if os(tvOS)
-        .defaultFocus($focus, model.synthetic ? .connect : .address)
-        #endif
+        .defaultFocus($focus, canConnect ? .connect : .address)
+        // The enclosing scroll view can focus the first field before
+        // the saved address is available to its default focus pass.
+        .task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            focus = canConnect ? .connect : .address
+        }
+        .onChange(of: model.isBusy) { _, busy in
+            if !busy && model.error != nil { focus = .address }
+        }
     }
 
     private var canConnect: Bool { !model.isBusy && !model.addressInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private func connect() {
         guard canConnect else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
         Task { await model.connect() }
     }
 }
@@ -90,24 +109,29 @@ private struct ServerForm: View {
 private struct TrustForm: View {
     @ObservedObject var model: ViewerModel
 
+    @FocusState private var backFocused: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(model.isReplacingTrust ? "Server certificate changed" : "Verify your server")
                 .font(.largeTitle.bold())
             Text(model.serverName).font(.title2)
-            Text("Compare this fingerprint with the certificate fingerprint in your AlreadyOn server’s TLS settings. Continue if they match.")
+            Text(model.addressInput).font(.callout.monospaced())
+            Text("Compare this SHA-256 fingerprint with the one in your server’s TLS settings. Accept only if they match.")
                 .foregroundStyle(ViewerPalette.quiet)
             if let trust = model.offeredTrust {
                 Text(trust.fingerprint)
                     .font(.callout.monospaced())
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.primary)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .background(ViewerPalette.raised, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityLabel("SHA-256 fingerprint \(trust.fingerprint)")
             }
-            HStack {
+            VStack(alignment: .leading, spacing: 20) {
                 Button("Go Back", action: model.returnToServer)
+                    .focused($backFocused)
                     .buttonStyle(.bordered)
                 Button("Accept Server Certificate") { Task { await model.acceptTrust() } }
                     .buttonStyle(.borderedProminent)
@@ -115,174 +139,10 @@ private struct TrustForm: View {
             }
             .disabled(model.isBusy)
         }
+        .defaultFocus($backFocused, true)
+        .onExitCommand {
+            if !model.isBusy { model.returnToServer() }
+        }
     }
 }
-
-private struct SignInForm: View {
-    @ObservedObject var model: ViewerModel
-    @State private var username = ""
-    @State private var pin = ""
-    @FocusState private var focus: Field?
-    private enum Field { case username, pin, signIn }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Sign in to \(model.serverName)").font(.largeTitle.bold())
-            Text("Use your account username and the TV PIN set in the server’s web settings.")
-                .foregroundStyle(ViewerPalette.quiet)
-            TextField("Username", text: $username)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($focus, equals: .username)
-                .accessibilityIdentifier("username")
-                .onSubmit { focus = .pin }
-            SecureField("TV PIN", text: $pin)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-                .focused($focus, equals: .pin)
-                .accessibilityIdentifier("tvPIN")
-                .onSubmit(signIn)
-            HStack {
-                Button("Sign In", action: signIn)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("signIn")
-                    .focused($focus, equals: .signIn)
-                    .disabled(!canSignIn)
-                Button("Change Server", action: model.returnToServer)
-                    .buttonStyle(.bordered)
-                    .disabled(model.isBusy)
-            }
-        }
-        #if os(tvOS)
-        .defaultFocus($focus, model.synthetic ? .signIn : .username)
-        #endif
-        .onAppear {
-            if model.synthetic {
-                username = "viewer"
-                pin = "123456"
-                #if os(tvOS)
-                focus = .signIn
-                #endif
-            }
-        }
-    }
-
-    private var canSignIn: Bool {
-        !model.isBusy && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (6...12).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
-    }
-
-    private func signIn() {
-        guard canSignIn else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
-        Task { await model.signIn(username: username, pin: pin) }
-    }
-}
-
-private struct ProfilePicker: View {
-    @ObservedObject var model: ViewerModel
-    @FocusState private var focusedProfile: Int64?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Who’s watching?").font(.largeTitle.bold())
-            if model.profiles.isEmpty && !model.isBusy {
-                Text("No profiles are available for this account.").foregroundStyle(ViewerPalette.quiet)
-                Button("Refresh Profiles") { Task { await model.reloadProfiles() } }
-                    .buttonStyle(.borderedProminent)
-            }
-            ForEach(model.profiles) { profile in
-                Button {
-                    Task { await model.chooseProfile(profile) }
-                } label: {
-                    HStack {
-                        Image(systemName: "person.crop.circle.fill").font(.title2)
-                        Text(profile.name)
-                        Spacer()
-                        if profile.hasPin { Image(systemName: "lock.fill").accessibilityLabel("Locked") }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.bordered)
-                .focused($focusedProfile, equals: profile.id)
-                .accessibilityIdentifier("profile-\(profile.id)")
-                .disabled(model.isBusy)
-            }
-            Button("Sign Out", role: .destructive) { Task { await model.signOut() } }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("signOut")
-                .disabled(model.isBusy)
-        }
-        #if os(tvOS)
-        .defaultFocus($focusedProfile, model.profiles.first?.id)
-        .onChange(of: model.profiles.first?.id, initial: true) { _, id in
-            if focusedProfile == nil && !model.isBusy { focusedProfile = id }
-        }
-        .onChange(of: model.isBusy) { _, busy in
-            if focusedProfile == nil && !busy { focusedProfile = model.profiles.first?.id }
-        }
-        #endif
-    }
-}
-
-private struct ProfilePINForm: View {
-    @ObservedObject var model: ViewerModel
-    let profile: Profile
-    @State private var pin = ""
-    @FocusState private var focus: Field?
-    private enum Field { case pin, unlock }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Unlock \(profile.name)").font(.largeTitle.bold())
-            SecureField("Profile PIN", text: $pin)
-                #if os(iOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-                .focused($focus, equals: .pin)
-                .accessibilityIdentifier("profilePIN")
-                .onSubmit(unlock)
-            HStack {
-                Button("Unlock", action: unlock)
-                    .buttonStyle(.borderedProminent)
-                    .focused($focus, equals: .unlock)
-                    .accessibilityIdentifier("unlockProfile")
-                    .disabled(pin.isEmpty || model.isBusy)
-                Button("Go Back", action: model.cancelProfilePIN)
-                    .buttonStyle(.bordered)
-                    .disabled(model.isBusy)
-            }
-        }
-        #if os(tvOS)
-        .defaultFocus($focus, model.synthetic ? .unlock : .pin)
-        #endif
-        .onAppear {
-            if model.synthetic {
-                pin = "1234"
-                #if os(tvOS)
-                focus = .unlock
-                #endif
-            }
-        }
-    }
-
-    private func unlock() {
-        guard !pin.isEmpty && !model.isBusy else { return }
-        #if os(iOS)
-        focus = nil
-        #endif
-        Task { await model.chooseProfile(profile, pin: pin) }
-    }
-}
+#endif

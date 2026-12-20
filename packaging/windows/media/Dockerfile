@@ -1,6 +1,5 @@
 # Platform: Windows media cross-builder only; no application or live data.
-# x265's release recipe requires CMake 3.x. This is not the server runtime base.
-FROM ubuntu:24.04 AS build
+FROM ubuntu:26.04 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates python3 make gcc g++ gcc-mingw-w64-x86-64-posix \
     g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 \

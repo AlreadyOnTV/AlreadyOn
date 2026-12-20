@@ -2,7 +2,10 @@ package instancetls
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,7 +30,15 @@ func TestManagerReloadAndExportPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fingerprint := m.Status().Fingerprint
+	bundle, fingerprint := m.TrustOffer()
+	block, _ := pem.Decode(bundle)
+	if block == nil || block.Type != "CERTIFICATE" {
+		t.Fatal("missing certificate in generated trust offer")
+	}
+	digest := sha256.Sum256(block.Bytes)
+	if fingerprint != hex.EncodeToString(digest[:]) {
+		t.Fatal("trust fingerprint does not match the offered CA")
+	}
 	if err := m.SetNames(t.Context(), []string{"tv.example"}); err != nil {
 		t.Fatal(err)
 	}

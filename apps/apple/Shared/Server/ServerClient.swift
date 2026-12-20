@@ -15,18 +15,39 @@ public struct ServerError: LocalizedError, Sendable {
 public final class ServerClient: Sendable {
     public let address: ServerAddress
     public var origin: URL { address.origin }
+    var requiresMediaRelay: Bool { transport.trust != nil }
     private let transport: ServerTransportDelegate
     private let session: URLSession
+    private let store: SessionStore
 
     #if targetEnvironment(simulator)
-    public nonisolated(unsafe) static var simulatorProtocolClasses: [AnyClass]?
+    /// The viewer, API, session store and player share one process-wide fixture mode.
+    public static let syntheticAddress: ServerAddress? = SyntheticHousehold.enabled ? SyntheticHousehold.address : nil
+    private let syntheticSend: (@Sendable (URLRequest) async throws -> (Data, HTTPURLResponse))?
+
+    init(syntheticStore: SessionStore, fixtureAddress: ServerAddress = SyntheticHousehold.address,
+         fixtureTrust: ServerTrust? = nil,
+         syntheticSend: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
+        precondition(syntheticStore.synthetic && syntheticStore !== SessionStore.shared)
+        precondition(syntheticStore.fixtureOrigin == fixtureAddress.origin)
+        let transport = ServerTransportDelegate(address: fixtureAddress, trust: fixtureTrust)
+        self.address = fixtureAddress
+        self.transport = transport
+        self.session = Self.makeSession(delegate: transport)
+        self.store = syntheticStore
+        self.syntheticSend = syntheticSend
+    }
     #endif
 
     public init(address: ServerAddress, trust: ServerTrust? = nil) {
         self.address = address
+        self.store = .shared
         let transport = ServerTransportDelegate(address: address, trust: trust)
         self.transport = transport
         self.session = Self.makeSession(delegate: transport)
+        #if targetEnvironment(simulator)
+        self.syntheticSend = nil
+        #endif
     }
 
     deinit {
@@ -43,7 +64,7 @@ public final class ServerClient: Sendable {
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 60
         #if targetEnvironment(simulator)
-        if let protocolClasses = simulatorProtocolClasses { configuration.protocolClasses = protocolClasses }
+        if SyntheticHousehold.enabled { configuration.protocolClasses = [SyntheticHousehold.self] }
         #endif
         return URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
@@ -77,15 +98,32 @@ public final class ServerClient: Sendable {
     }
 
     public func hasSession() async throws -> Bool {
-        try await SessionStore.shared.read(origin) != nil
+        try await store.read(origin) != nil
     }
 
     public func clearSession() async throws {
-        try await SessionStore.shared.clear(origin)
+        try await store.clear(origin)
     }
 
     public func authStatus() async throws -> AuthStatus {
-        try await request(AuthStatus.self, path: "/api/auth/status")
+        let previous = try await store.read(origin)
+        let (data, response) = try await exchange(path: "/api/auth/status", cookie: previous)
+        let status = try Self.decode(AuthStatus.self, data: data)
+        guard status.authenticated else {
+            if let previous { try await store.clear(origin, matching: previous) }
+            return status
+        }
+        // A reply can validate only the cookie sent with its request.
+        guard let previous else { throw ServerConnectionError.sessionUnavailable }
+        let refresh = SessionCookie(response: response, origin: origin)
+        let current: Bool
+        if let refresh, refresh.name == previous.name, !refresh.isExpired, !refresh.value.isEmpty {
+            current = try await store.write(refresh, origin: origin, replacing: previous)
+        } else {
+            current = try await store.read(origin) == previous
+        }
+        guard current else { throw ServerConnectionError.sessionUnavailable }
+        return status
     }
 
     public func pairingServer() async throws -> PairingServer {
@@ -94,20 +132,37 @@ public final class ServerClient: Sendable {
         return info
     }
 
+    /// Account TV PINs have a different length from profile PINs.
+    public static func validTVLogin(username: String, pin: String) -> Bool {
+        !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (6...12).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
     public func signIn(username: String, pin: String) async throws -> AuthStatus {
-        let status = try await request(AuthStatus.self, path: "/api/auth/tv-login", method: "POST", body: TVLogin(username: username, pin: pin))
-        guard status.authenticated, try await hasSession() else { throw ServerConnectionError.sessionUnavailable }
+        let previous = try await store.read(origin)
+        let (data, response) = try await exchange(path: "/api/auth/tv-login", method: "POST",
+                                                  body: TVLogin(username: username, pin: pin), cookie: nil)
+        return try await acceptLogin(data, response: response, replacing: previous, store: store)
+    }
+
+    // The PIN request carries no old credentials. Only its own response can
+    // establish a session, and a concurrent account change must win.
+    func acceptLogin(_ data: Data, response: HTTPURLResponse, replacing previous: SessionCookie?,
+                     store: SessionStore) async throws -> AuthStatus {
+        let status = try Self.decode(AuthStatus.self, data: data)
+        guard status.authenticated, !status.setupRequired,
+              let cookie = SessionCookie(response: response, origin: origin),
+              !cookie.isExpired, !cookie.value.isEmpty else { throw ServerConnectionError.sessionUnavailable }
+        guard try await store.write(cookie, origin: origin, replacing: previous) else {
+            throw ServerConnectionError.sessionUnavailable
+        }
         return status
     }
 
     public func signOut() async throws {
-        do {
-            _ = try await requestData(path: "/api/auth/logout", method: "POST", timeout: 5)
-        } catch {
-            try await clearSession()
-            throw error
-        }
-        try await clearSession()
+        // Take the cookie before networking so the response cannot clear a later sign-in.
+        guard let cookie = try await store.take(origin) else { return }
+        _ = try await exchange(path: "/api/auth/logout", method: "POST", cookie: cookie, timeout: 5)
     }
 
     public func profiles() async throws -> [Profile] {
@@ -119,11 +174,14 @@ public final class ServerClient: Sendable {
     }
 
     public func guide(for profile: Profile) async throws -> [GuideChannel] {
-        try await request(
+        let lineup = try await request(
             [GuideChannel].self,
             path: "/api/guide",
-            query: [URLQueryItem(name: "hours", value: "6"), URLQueryItem(name: "audienceTier", value: profile.guideAudienceTier)]
-        ).sorted { $0.number < $1.number }
+            query: [URLQueryItem(name: "hours", value: "12"), URLQueryItem(name: "audienceTier", value: profile.guideAudienceTier)]
+        )
+        // SwiftUI row identity and playback selection both use channelId.
+        guard Set(lineup.map(\.id)).count == lineup.count else { throw ServerConnectionError.invalidResponse }
+        return lineup.sorted { ($0.number, $0.id) < ($1.number, $1.id) }
     }
 
     public func request<Response: Decodable>(
@@ -147,17 +205,26 @@ public final class ServerClient: Sendable {
         useSession: Bool = true,
         timeout: TimeInterval? = nil
     ) async throws -> Data {
+        let cookie = useSession ? try await store.read(origin) : nil
+        let (data, _) = try await exchange(path: path, method: method, body: body, query: query,
+                                           cookie: cookie, timeout: timeout)
+        return data
+    }
+
+    func apiRequest(path: String, method: String, body: (any Encodable)? = nil,
+                    query: [URLQueryItem] = [], accountCookie: SessionCookie?, timeout: TimeInterval? = nil) throws -> URLRequest {
         guard path.hasPrefix("/api/") || path == "/healthz",
               let url = makeURL(path: path, query: query), address.contains(url)
         else { throw ServerConnectionError.invalidAddress }
 
-        let accountCookie = useSession ? try await SessionStore.shared.read(origin) : nil
         var request = URLRequest(url: url, timeoutInterval: timeout ?? 15)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        if method != "GET" { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
+        if !["GET", "HEAD", "OPTIONS"].contains(method) {
+            request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
+        }
         if let accountCookie, path != "/api/auth/tv-login" {
             request.setValue(accountCookie.headerValue, forHTTPHeaderField: "Cookie")
         }
@@ -165,26 +232,34 @@ public final class ServerClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
+        return request
+    }
+
+    private func exchange(path: String, method: String = "GET", body: (any Encodable)? = nil,
+                          query: [URLQueryItem] = [], cookie accountCookie: SessionCookie?,
+                          timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
+        let request = try apiRequest(path: path, method: method, body: body, query: query,
+                                     accountCookie: accountCookie, timeout: timeout)
         let (data, response) = try await send(request)
         if !(200..<300).contains(response.statusCode) {
             let error = Self.failure(response, path: path, data: data)
-            if error.isSessionExpired, let accountCookie {
-                try await SessionStore.shared.clear(origin, matching: accountCookie)
+            if error.isSessionExpired, let accountCookie,
+               try await store.clear(origin, matching: accountCookie) == false {
+                throw CancellationError()
             }
             throw error
         }
-        if useSession, ["/api/auth/status", "/api/auth/tv-login", "/api/auth/logout"].contains(path),
-           let cookie = SessionCookie(response: response, origin: origin) {
-            try await SessionStore.shared.write(cookie, origin: origin, replacing: accountCookie)
-        }
         guard data.count <= 8 * 1024 * 1024 else { throw ServerConnectionError.invalidResponse }
-        return data
+        return (data, response)
     }
 
     /// Scoped media requests share HTTPS verification and redirect restrictions
     /// with the API transport. Account credentials stay in the API client.
     public func mediaData(_ url: URL, headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
-        guard address.contains(url), url.path.hasPrefix("/media/"), url.fragment == nil else {
+        guard address.contains(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.fragment == nil,
+              parts.percentEncodedPath.wholeMatch(of: #/\/media\/[1-9][0-9]*\/(source|index\.m3u8|stream-[0-9]\.m3u8|segment-([0-9]-)?[0-9]{9}\.ts|subtitles\/-?[0-9]+)/#) != nil,
+              parts.percentEncodedQuery?.wholeMatch(of: #/token=[A-Za-z0-9_-]+/#) != nil else {
             throw ServerConnectionError.invalidAddress
         }
         var request = URLRequest(url: url)
@@ -204,7 +279,19 @@ public final class ServerClient: Sendable {
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await session.data(for: request)
+            let result: (Data, URLResponse)
+            #if targetEnvironment(simulator)
+            // The ephemeral HTTPS fixture serves real media alongside its in-memory API.
+            if let syntheticSend, !(address.host == "127.0.0.1" && request.url?.path.hasPrefix("/media/") == true) {
+                let (data, response) = try await syntheticSend(request)
+                result = (data, response)
+            } else {
+                result = try await session.data(for: request)
+            }
+            #else
+            result = try await session.data(for: request)
+            #endif
+            let (data, response) = result
             guard let response = response as? HTTPURLResponse,
                   response.url.map(address.contains) == true else { throw ServerConnectionError.invalidResponse }
             return (data, response)
@@ -214,7 +301,7 @@ public final class ServerClient: Sendable {
         }
     }
 
-    private static func decode<Response: Decodable>(_ response: Response.Type, data: Data) throws -> Response {
+    static func decode<Response: Decodable>(_ response: Response.Type, data: Data) throws -> Response {
         let decoder = JSONDecoder()
         let dateWithFractions = ISO8601DateFormatter()
         dateWithFractions.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -233,16 +320,27 @@ public final class ServerClient: Sendable {
         }
     }
 
-    private static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
+    static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
         let status = response.statusCode
         let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.code
-        let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-        let expires = status == 401 && response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer" &&
-            path != "/api/auth/tv-login" && !path.hasSuffix("/verify-pin")
+        // The Go API sends delay seconds. Reject malformed and non-finite
+        // values before converting a peer-provided delay into a Duration.
+        let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap { value -> TimeInterval? in
+            guard value.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = UInt(value) else { return nil }
+            return TimeInterval(seconds)
+        }
+        // Logout carries an already-cleared credential, never the active session.
+        let expires = path != "/api/auth/logout" && status == 401 &&
+            response.value(forHTTPHeaderField: "WWW-Authenticate")?.lowercased() == "bearer"
         let message: String
         switch (status, code) {
         case (_, "server_starting"): message = "The server is starting. Try again shortly."
         case (_, "stream_limit"): message = "All streams for this account are in use."
+        case (503, "stream_capacity"): message = "The server is busy. Try again shortly."
+        case (422, "server_capacity_measurement_unavailable"):
+            message = "The server needs a capacity measurement for this conversion. Ask the owner to run the capacity test."
+        case (422, "server_capacity_unsustainable"):
+            message = "The server cannot sustain this quality. Choose a lower quality in Playback Options."
         case (_, "source_missing"), (_, "source_unavailable"): message = "This program’s source is unavailable."
         case (_, "playback_session_invalid"): message = "This playback session has ended. Try tuning again."
         case (_, "password_change_required"): message = "Change your password in the server’s web interface before signing in."
@@ -253,6 +351,12 @@ public final class ServerClient: Sendable {
             message = "TV pairing requires access from a local network approved by the server owner."
         case (404, _): message = "This profile or channel is unavailable."
         case (422, _): message = "This program cannot play on this device."
+        case (429, _) where path.hasSuffix("/verify-pin"):
+            if let retryAfter, (1...900).contains(retryAfter) {
+                message = "Too many incorrect profile PINs. Try again in \(Int(retryAfter)) seconds."
+            } else {
+                message = "Too many incorrect profile PINs. Wait a moment and try again."
+            }
         case (429, _): message = "Too many attempts. Wait a moment and try again."
         case (503, _): message = "The server is temporarily unavailable."
         default: message = "Server request failed (\(status))."

@@ -3,6 +3,15 @@
 set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
+# Keep both Intel VA-API drivers and OpenCL ICDs available alongside oneVPL.
+for package in libvpl2 libmfx-gen1.2 intel-media-va-driver-non-free i965-va-driver-shaders intel-opencl-icd intel-opencl-icd-legacy ocl-icd-libopencl1; do
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$package")" = installed ] || { echo "Missing Intel media package: $package" >&2; exit 1; }
+done
+ldconfig -p > "$work/libraries"
+if grep -q 'libmfxhw64\.so' "$work/libraries" || [ -d /opt/intel-legacy ]; then
+    echo 'Unexpected legacy Intel Media SDK runtime' >&2
+    exit 1
+fi
 ffmpeg -hide_banner -encoders > "$work/encoders" 2>&1
 ffmpeg -hide_banner -decoders > "$work/decoders" 2>&1
 ffmpeg -hide_banner -filters > "$work/filters" 2>&1

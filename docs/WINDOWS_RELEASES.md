@@ -14,7 +14,7 @@ Release metadata must say `signing: unsigned`; release notes and installation gu
 - Complete matching dependency source archives and the build recipe.
 - Binary/source checksums, executable identities and a dependency/toolchain inventory.
 
-The source archive is itself a container build context. It records compiler packages but does not promise bit-for-bit reproducibility. The isolated cross-builder uses Ubuntu 24.04 because x265's recipe requires CMake 3.x; application/Linux runtime baselines are unchanged.
+The source archive is itself a container build context. It records compiler packages but does not promise bit-for-bit reproducibility. The isolated cross-builder uses Ubuntu 26.04 and its packaged CMake 4.x, supported by x265 4.2.
 
 The supported media profile retains H.264/AAC output, 8/10/12-bit HEVC, AV1 software decoding, PNG thumbnails and CPU HDR tone mapping. Windows hardware transcoding remains unavailable. This is an application-specific runtime, not a promise of every optional third-party FFmpeg CLI feature.
 

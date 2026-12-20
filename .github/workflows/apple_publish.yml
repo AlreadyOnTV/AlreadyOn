@@ -83,7 +83,8 @@ jobs:
         run: |
           destination=$(python3 ../../scripts/ci/apple_simulator.py "$PLATFORM")
           echo "Testing $SCHEME at $REVISION on $destination"
-          xcodebuild -project AlreadyOn.xcodeproj -scheme "$SCHEME" -configuration Release \
+          python3 ../../scripts/ci/apple_playback_fixture.py Resources/household.mp4 Generated/PlaybackFixture.json \
+            xcodebuild -project AlreadyOn.xcodeproj -scheme "$SCHEME" -configuration Release \
             -destination "$destination" -resultBundlePath "$RUNNER_TEMP/Viewer.xcresult" -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES MARKETING_VERSION="$MARKETING" \
             ALREADYON_SOURCE="$SOURCE" ALREADYON_REVISION="$REVISION" test

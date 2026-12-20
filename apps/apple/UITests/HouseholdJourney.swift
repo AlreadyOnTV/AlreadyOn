@@ -1,14 +1,42 @@
 import XCTest
 
-// The simulator seeds form values. All navigation and network operations still
-// go through the viewer and the embedded, simulator-only URLProtocol fixture.
+// Most journeys start with seeded form values. Manual journeys enter them
+// through the same UI while requests stay in the simulator's URLProtocol.
 final class HouseholdJourney: XCTestCase {
     private let app = XCUIApplication()
 
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.launchArguments = ["-SyntheticHousehold"]
+        #if os(iOS)
+        if name.contains("ManualEntry") { app.launchArguments.append("-SyntheticManualEntry") }
+        if name.contains("ManualCredentials") { app.launchArguments.append("-SyntheticManualCredentials") }
+        if name.contains("OfflineGuide") {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName",
+                                    "UICTContentSizeCategoryAccessibilityL"]
+        }
+        #elseif os(tvOS)
+        if name.contains("WrongAccountPIN") { app.launchArguments.append("-SyntheticWrongAccountPIN") }
+        #endif
+        // The rotation fixture allows only preview and explicit rejoin leases.
+        if name.contains("FullscreenRotation") || name.contains("RemoteFullscreen") {
+            app.launchArguments.append("-SyntheticRotation")
+        }
+        if name.contains("ViewerSettings") { app.launchArguments.append("-SyntheticSettings") }
+        if name.contains("BackgroundResumes") { app.launchArguments.append("-SyntheticResume") }
+        if name.contains("OfflineGuide") { app.launchArguments.append("-SyntheticOfflineGuide") }
+        if name.contains("LongGuide") { app.launchArguments.append("-SyntheticLongGuide") }
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
+        if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
+        if name.contains("SavedSession") { app.launchArguments.append("-SyntheticSavedSession") }
+        if name.contains("LockedSavedSession") { app.launchArguments.append("-SyntheticLockedSession") }
+        if name.contains("RevokedSavedSession") { app.launchArguments.append("-SyntheticRevokedSession") }
+        if name.contains("PlaybackRevocation") { app.launchArguments.append("-SyntheticPlaybackRevocation") }
+        if name.contains("WrongPIN") { app.launchArguments.append("-SyntheticWrongPIN") }
+        if name.contains("TierChange") { app.launchArguments.append("-SyntheticTierChange") }
+        if name.contains("SparseGuide") { app.launchArguments.append("-SyntheticSparseGuide") }
+        if name.contains("GuideRollover") { app.launchArguments.append("-SyntheticGuideRollover") }
+        if name.contains("Tracks") { app.launchArguments.append("-SyntheticTracks") }
         app.launch()
     }
 
@@ -18,57 +46,718 @@ final class HouseholdJourney: XCTestCase {
         return element
     }
 
-    private func activate(_ id: String) {
+    #if os(tvOS)
+    private func waitForFocus(_ id: String) {
         let element = find(id)
-        #if os(tvOS)
-        let remote = XCUIRemote.shared
         let focused = NSPredicate(format: "hasFocus == true")
         let ready = XCTNSPredicateExpectation(predicate: focused, object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "Focus should reach \(id)")
-        remote.press(.select)
+        if XCTWaiter.wait(for: [ready], timeout: 5) != .completed {
+            let target = app.descendants(matching: .any).matching(focused).firstMatch
+            let actual = target.exists ? target.identifier : "none"
+            XCTFail("Focus should reach \(id), found \(actual)")
+        }
+    }
+    #endif
+
+    private func activate(_ id: String) {
+        #if os(tvOS)
+        waitForFocus(id)
+        XCUIRemote.shared.press(.select)
         #else
-        element.tap()
+        find(id).tap()
         #endif
     }
 
-    func testWatchHouseholdChannel() {
+    private func signIn() {
         activate("connectServer")
+        #if os(tvOS)
+        // The fixture supplies credentials, but the remote follows the real form.
+        waitForFocus("username")
+        XCUIRemote.shared.press(.down)
+        waitForFocus("tvPIN")
+        XCUIRemote.shared.press(.down)
+        #endif
         activate("signIn")
+    }
+
+    #if os(tvOS)
+    func testRemoteReturnsFromSignInToServer() {
+        _ = find("onboardingBrand")
+        waitForFocus("connectServer")
+        XCUIRemote.shared.press(.up)
+        waitForFocus("serverAddress")
+        XCUIRemote.shared.press(.down)
+        activate("connectServer")
+        waitForFocus("username")
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("connectServer")
+        XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
+        XCTAssertFalse(app.secureTextFields["tvPIN"].exists)
+    }
+
+    func testRemoteWrongAccountPINReturnsFocusToPIN() {
+        signIn()
+        _ = find("viewerError")
+        waitForFocus("tvPIN")
+        XCTAssertEqual(find("username").value as? String, "viewer")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+    }
+
+    func testRemoteSwitchesProfilesAfterCancellingGuestPIN() {
+        signIn()
         activate("profile-1")
+        _ = find("playbackReady")
+        waitForFocus("channel-101")
+        XCUIRemote.shared.press(.menu)
+        activate("changeProfile")
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        activate("profile-2")
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.menu)
+        activate("profile-2")
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.down)
+        activate("unlockProfile")
+        waitForFocus("channel-103")
+        _ = find("playbackReady")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    func testSavedSessionLongGuideRestoresRemoteFocusAfterChannelChange() {
+        waitForFocus("channel-130")
+        // Browsing past off-air rows must leave the preview selection alone.
+        XCUIRemote.shared.press(.down)
+        waitForFocus("channel-148")
+        XCTAssertFalse(find("channel-148").isSelected)
+        XCUIRemote.shared.press(.up)
+        waitForFocus("channel-130")
+        XCTAssertTrue(find("channel-130").isSelected)
+        activate("channel-130")
+        waitForChannel(130)
+        waitForFocus("closePlayer")
+        XCUIRemote.shared.press(.right)
+        waitForFocus("previousChannel")
+        XCUIRemote.shared.press(.right)
+        // Channels 131–147 are off air, so Next moves beyond the visible rows.
+        activate("nextChannel")
+        waitForChannel(148)
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-148")
+        XCTAssertTrue(find("channel-148").isSelected)
+    }
+
+    func testSavedSessionRemoteFullscreenControls() {
+        openFirstChannel()
+        waitForChannel(101)
+        waitForFocus("closePlayer")
+        XCTAssertEqual(find("closePlayer").label, "Return to guide")
+        let remote = XCUIRemote.shared
+        remote.press(.playPause)
+        XCTAssertEqual(find("playbackPaused").label, "Paused")
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        XCTAssertFalse(find("playbackOptions").isEnabled)
+        remote.press(.playPause)
+        waitForChannel(101)
+        XCTAssertEqual(find("playPause").label, "Pause")
+
+        for control in ["previousChannel", "nextChannel", "playPause", "toggleMute"] {
+            remote.press(.right)
+            waitForFocus(control)
+        }
+        remote.press(.select)
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        remote.press(.right)
+        activate("playbackOptions")
+        waitForFocus("quality-0")
+        XCTAssertTrue(find("quality-0").isSelected)
+        remote.press(.menu)
+        waitForFocus("playbackOptions")
+        remote.press(.right)
+        activate("hidePlayerControls")
+        waitForFocus("showPlayerControls")
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+        remote.press(.select)
+        waitForFocus("closePlayer")
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        waitForChannel(101)
+        remote.press(.menu)
+        waitForFocus("channel-101")
+    }
+
+    private func openRemoteSettings() {
+        waitForFocus("channel-101")
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("changeProfile")
+        XCUIRemote.shared.press(.right)
+        activate("viewerSettings")
+        waitForFocus("settingsDone")
+    }
+
+    func testSavedSessionRemoteViewerSettingsAndReconnect() {
+        _ = find("playbackReady")
+        openRemoteSettings()
+        XCTAssertEqual(find("settingsServer").label, "Household")
+        XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
+        XCTAssertEqual(find("settingsProfile").label, "Family")
+        let remote = XCUIRemote.shared
+        remote.press(.down)
+        waitForFocus("settingsQuality-0")
+        remote.press(.down)
+        activate("settingsQuality-360")
+        XCTAssertTrue(find("settingsQuality-360").isSelected)
+        remote.press(.menu)
+        activate("viewerSettings")
+        waitForFocus("settingsDone")
+        XCTAssertTrue(find("settingsQuality-360").isSelected)
+        remote.press(.up)
+        activate("settingsReconnect")
+        waitForPlayingTitle("Reconnected")
+        openRemoteSettings()
+        remote.press(.up)
+        waitForFocus("settingsReconnect")
+        remote.press(.up)
+        activate("settingsSignOut")
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    func testSavedSessionRemoteOfflineGuideLabelsErrorAndRetries() {
+        let banner = find("viewerError")
+        XCTAssertTrue(banner.label.localizedCaseInsensitiveContains("server"))
+        XCTAssertFalse(banner.label.contains("fixture.alreadyon.test"))
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertEqual(find("profile-1").label, "Family")
+        XCTAssertEqual(find("profile-2").value as? String, "PIN required")
+        activate("profile-1")
+        _ = find("playbackReady")
+        waitForFocus("channel-101")
+        let row = find("channel-101")
+        XCTAssertTrue(row.isSelected)
+        XCTAssertTrue(row.label.contains("Channel 101"))
+        XCTAssertTrue(row.label.contains("Test show 101"))
+        XCTAssertFalse(banner.exists)
+    }
+    #endif
+
+    func testRevokedSavedSessionRequiresSignIn() {
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    func testLockedSavedSessionStopsAtProfilesAndAllowsSignOut() {
+        _ = find("profile-2")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        #if os(tvOS)
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        waitForFocus("profile-2")
+        XCUIRemote.shared.press(.down)
+        #endif
+        activate("signOut")
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["profile-2"].exists)
+    }
+
+    func testSavedSessionRestoresGuideUntilPlaybackRevocation() {
+        _ = find("playbackReady")
+        _ = find("signIn")
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.buttons["retryPlayback"].exists)
+    }
+
+    func testCertificateFailureReturnsToServerWithoutApprovingTrust() {
+        signIn()
+        _ = find("connectServer")
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["acceptServerTrust"].exists)
+    }
+
+    private func waitForChannel(_ number: Int) {
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playbackReady", "Channel \(number)")
+        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 20),
+                      "Expected playback on channel \(number)")
+    }
+
+    private func openFirstChannel() {
         _ = find("channel-101")
         _ = find("playbackReady")
-        #if os(iOS)
-        activate("channel-102")
-        _ = find("closePlayer")
-        activate("closePlayer")
-        _ = find("channel-102")
-        #else
+        #if os(tvOS)
+        // The initial focus can also land on a header control during layout.
+        for _ in 0..<2 {
+            if app.buttons["channel-101"].hasFocus { break }
+            guard app.buttons["changeProfile"].hasFocus || app.buttons["openPlayer"].hasFocus else { break }
+            XCUIRemote.shared.press(.down)
+        }
+        #endif
         activate("channel-101")
         _ = find("closePlayer")
-        XCUIRemote.shared.press(.menu)
+    }
+
+    func testWatchHouseholdChannel() {
+        signIn()
+        activate("profile-1")
+        #if os(iOS)
         _ = find("channel-101")
+        _ = find("playbackReady")
+        activate("channel-102")
+        _ = find("closePlayer")
+        #else
+        openFirstChannel()
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-101")
         XCUIRemote.shared.press(.down)
         activate("channel-102")
         _ = find("closePlayer")
         #endif
+        // The current channel label gets this identifier only after the
+        // replacement item starts playing. Check both directions and wrap.
+        waitForChannel(102)
+        #if os(tvOS)
+        waitForFocus("closePlayer")
+        XCUIRemote.shared.press(.right)
+        waitForFocus("previousChannel")
+        XCUIRemote.shared.press(.right)
+        #endif
+        activate("nextChannel")
+        waitForChannel(103)
+        activate("nextChannel")
+        waitForChannel(101)
+        #if os(tvOS)
+        XCUIRemote.shared.press(.left)
+        #endif
+        activate("previousChannel")
+        waitForChannel(103)
+        #if os(iOS)
+        activate("closePlayer")
+        _ = find("channel-103")
+        #else
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-103")
+        #endif
+    }
+
+    private func chooseTrack(_ id: String) {
+        #if os(tvOS)
+        // The sheet may restore focus to the gear or the first control.
+        for _ in 0..<5 {
+            if app.buttons["playbackOptions"].hasFocus { break }
+            XCUIRemote.shared.press(.right)
+        }
+        #endif
+        activate("playbackOptions")
+        _ = find("quality-0")
+        let target = app.descendants(matching: .any)[id]
+        #if os(tvOS)
+        // Decoder support determines the number of quality rows above Audio.
+        for _ in 0..<14 {
+            if target.exists && target.hasFocus { break }
+            XCUIRemote.shared.press(.down)
+        }
+        #else
+        for _ in 0..<3 {
+            if target.exists && target.isHittable { break }
+            app.swipeUp()
+        }
+        #endif
+        activate(id)
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: target)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+    }
+
+    func testSavedSessionTracksFollowAudioAndAllowManualSubtitles() {
+        openFirstChannel()
+        waitForChannel(101)
+        let caption = app.staticTexts["playbackCaption"]
+        XCTAssertFalse(caption.exists)
+        // The fixture only serves these cues after a Spanish retune for
+        // this file. The profile enables English captions for other audio.
+        chooseTrack("audio-7")
+        waitForChannel(101)
+        XCTAssertEqual(find("playbackCaption").label, "English sidecar")
+        chooseTrack("subtitle-4")
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Embedded Spanish"), object: caption)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
+        chooseTrack("subtitlesOff")
+        waitForChannel(101)
+        XCTAssertFalse(caption.exists)
     }
 
     #if os(iOS)
-    func testCapacityRetryKeepsSession() {
-        activate("connectServer")
-        activate("signIn")
-        activate("profile-1")
-        activate("retryPlayback")
-        _ = find("playbackReady")
+    private func selectedGuideRow(_ number: Int) -> XCUIElement {
+        let row = app.buttons["channel-\(number)"]
+        // Tapping can scroll an offscreen element automatically. Require the
+        // selected row to be reachable before any input can move the guide.
+        let visible = NSPredicate { object, _ in
+            guard let row = object as? XCUIElement else { return false }
+            return row.exists && row.isSelected && row.isHittable
+        }
+        let ready = XCTNSPredicateExpectation(predicate: visible, object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed,
+                       "Expected the guide to reveal selected channel \(number)")
+        return row
     }
 
-    func testLockedProfile() {
-        activate("connectServer")
-        activate("signIn")
-        activate("profile-2")
-        _ = find("profilePIN")
-        activate("unlockProfile")
-        _ = find("channel-101")
+    func testSavedSessionLongGuideRestoresSelectionAfterChannelChange() {
+        selectedGuideRow(130).tap()
+        waitForChannel(130)
+        activate("nextChannel")
+        waitForChannel(148)
+        activate("closePlayer")
+        _ = selectedGuideRow(148)
+        let previous = app.buttons["channel-130"]
+        XCTAssertFalse(previous.exists && previous.isSelected)
+    }
+
+    private func rotatePhone(landscape: Bool) {
+        XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
+        // Check the app's actual layout, since setting the device orientation
+        // alone can succeed even if the app stays locked in portrait.
+        let rotated = NSPredicate { object, _ in
+            guard let app = object as? XCUIApplication else { return false }
+            let frame = app.frame
+            return landscape ? frame.width > frame.height : frame.height > frame.width
+        }
+        let ready = XCTNSPredicateExpectation(predicate: rotated, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+    }
+
+    func testSavedSessionFullscreenRotationAndLiveControls() {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        openFirstChannel()
+        waitForChannel(101)
+        activate("togglePlayerControls")
+        XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
+        rotatePhone(landscape: true)
+        XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
+        activate("togglePlayerControls")
+        waitForChannel(101)
+
+        activate("toggleMute")
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        activate("playPause")
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        XCTAssertFalse(find("playbackOptions").isEnabled)
+        activate("playPause")
+        waitForChannel(101)
+        rotatePhone(landscape: false)
+        waitForChannel(101)
+        XCTAssertEqual(find("playPause").label, "Pause")
+        XCTAssertEqual(find("toggleMute").label, "Unmute")
+        activate("toggleMute")
+        XCTAssertEqual(find("toggleMute").label, "Mute")
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
     }
     #endif
+
+    private func waitForPlayingTitle(_ title: String) {
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playbackReady", title)
+        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 25),
+                      "Expected active playback after refreshing the guide: \(title)")
+    }
+
+    #if os(iOS)
+    private func tapSettingsRow(_ id: String) {
+        let button = app.buttons[id]
+        for _ in 0..<3 {
+            if button.exists && button.isHittable { break }
+            app.swipeUp()
+        }
+        activate(id)
+    }
+
+    func testSavedSessionViewerSettingsAndReconnect() {
+        _ = find("playbackReady")
+        XCTAssertEqual(find("viewerSettings").label, "Settings")
+        activate("viewerSettings")
+        XCTAssertEqual(find("settingsServer").label, "Household")
+        XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
+        XCTAssertEqual(find("settingsProfile").label, "Family")
+        tapSettingsRow("settingsQuality-360")
+        XCTAssertTrue(find("settingsQuality-360").isSelected)
+        // The navigation bar also gives its wrapper this identifier.
+        app.buttons["settingsDone"].tap()
+        _ = find("playbackReady")
+        activate("viewerSettings")
+        tapSettingsRow("settingsReconnect")
+        // This title is available only after revalidating the saved session.
+        waitForPlayingTitle("Reconnected")
+        _ = selectedGuideRow(101)
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        activate("viewerSettings")
+        tapSettingsRow("settingsSignOut")
+        _ = find("signIn")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+    #endif
+
+    private func backgroundAndReturn() {
+        // Activate the existing process. Relaunching would test cold startup.
+        #if os(tvOS)
+        XCUIRemote.shared.press(.home)
+        #else
+        XCUIDevice.shared.press(.home)
+        #endif
+        let background = NSPredicate { object, _ in
+            guard let app = object as? XCUIApplication else { return false }
+            return app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }
+        let hidden = XCTNSPredicateExpectation(predicate: background, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 15), .completed)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+    }
+
+    private func pressPlayPause() {
+        #if os(tvOS)
+        XCUIRemote.shared.press(.playPause)
+        #else
+        activate("playPause")
+        #endif
+    }
+
+    func testSavedSessionBackgroundResumesLiveButKeepsPause() {
+        openFirstChannel()
+        waitForChannel(101)
+        backgroundAndReturn()
+        _ = find("retryResume")
+        #if os(tvOS)
+        XCTAssertEqual(find("resumeError").label, "Couldn’t refresh the guide.")
+        XCTAssertEqual(find("retryResume").label, "Try Again")
+        #endif
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+        activate("retryResume")
+        waitForPlayingTitle("Channel 101 resumed")
+        pressPlayPause()
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        backgroundAndReturn()
+        let paused = NSPredicate(format: "identifier == %@ AND label CONTAINS %@",
+                                 "playingChannel", "Channel 101 paused return")
+        XCTAssertTrue(app.staticTexts.matching(paused).firstMatch.waitForExistence(timeout: 25))
+        XCTAssertEqual(find("playPause").label, "Rejoin live")
+        XCTAssertTrue(find("playPause").isEnabled)
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+        pressPlayPause()
+        waitForPlayingTitle("Channel 101 paused return")
+        #if os(tvOS)
+        XCUIRemote.shared.press(.menu)
+        waitForFocus("channel-101")
+        #else
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
+        #endif
+    }
+
+    #if os(iOS)
+    func testSavedSessionOfflineGuideSupportsLargeTextAndRetry() {
+        // A failed first guide fetch should keep the account on the picker,
+        // with a readable error and a working path back to a live channel.
+        let banner = find("viewerError")
+        XCTAssertTrue(banner.label.localizedCaseInsensitiveContains("server"))
+        XCTAssertFalse(banner.label.contains("fixture.alreadyon.test"))
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        let family = find("profile-1")
+        XCTAssertEqual(family.label, "Family")
+        XCTAssertGreaterThanOrEqual(family.frame.height, 44)
+        XCTAssertEqual(find("profile-2").value as? String, "PIN required")
+        family.tap()
+        let row = selectedGuideRow(101)
+        XCTAssertTrue(row.label.contains("Channel 101"))
+        XCTAssertTrue(row.label.contains("Test show 101"))
+        XCTAssertGreaterThanOrEqual(row.frame.height, 44)
+        XCTAssertFalse(banner.exists)
+        row.tap()
+        waitForChannel(101)
+        XCTAssertEqual(find("closePlayer").label, "Return to guide")
+        XCTAssertEqual(find("playPause").label, "Pause")
+        XCTAssertGreaterThanOrEqual(find("playPause").frame.height, 44)
+        activate("closePlayer")
+        _ = selectedGuideRow(101)
+    }
+
+    private func dismissKeypadIfPresent() {
+        // Hardware keyboard configurations can omit the software toolbar.
+        let done = app.buttons["dismissKeyboard"].firstMatch
+        if done.exists && done.isHittable { done.tap() }
+    }
+
+    func testManualEntryCorrectsAddressAndReturnsFromSignIn() {
+        _ = find("onboardingBrand")
+        let address = find("serverAddress")
+        let connect = find("connectServer")
+        XCTAssertFalse(connect.isEnabled)
+        address.tap()
+        address.typeText("bad:")
+        dismissKeypadIfPresent()
+        connect.tap()
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        activate("clearServerAddress")
+        XCTAssertFalse(connect.isEnabled)
+        address.tap()
+        address.typeText("fixture.alreadyon.test")
+        dismissKeypadIfPresent()
+        connect.tap()
+        _ = find("username")
+        XCTAssertFalse(app.descendants(matching: .any)["viewerError"].exists)
+        activate("changeServer")
+        XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
+        XCTAssertFalse(app.secureTextFields["tvPIN"].exists)
+    }
+
+    func testManualCredentialsSwitchIntoLockedProfileAndSignOut() {
+        activate("connectServer")
+        let username = find("username")
+        username.tap()
+        username.typeText("viewer")
+        let accountPIN = find("tvPIN")
+        accountPIN.tap()
+        accountPIN.typeText("12345")
+        XCTAssertFalse(find("signIn").isEnabled)
+        accountPIN.typeText("0")
+        dismissKeypadIfPresent()
+        activate("signIn")
+        _ = find("viewerError")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertEqual(username.value as? String, "viewer")
+        XCTAssertFalse(app.buttons["profile-1"].exists)
+        accountPIN.tap()
+        accountPIN.typeText("123456")
+        dismissKeypadIfPresent()
+        activate("signIn")
+        activate("profile-1")
+        _ = find("channel-101")
+        _ = find("playbackReady")
+        activate("changeProfile")
+        activate("profile-2")
+        let profilePIN = find("profilePIN")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        profilePIN.tap()
+        profilePIN.typeText("123")
+        XCTAssertFalse(find("unlockProfile").isEnabled)
+        profilePIN.typeText("4")
+        dismissKeypadIfPresent()
+        activate("unlockProfile")
+        // A fresh guide and playback request must use Guest's tier and audio.
+        _ = find("channel-103")
+        _ = find("playbackReady")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        activate("changeProfile")
+        activate("signOut")
+        XCTAssertFalse(find("signIn").isEnabled)
+        XCTAssertFalse(app.buttons["profile-2"].exists)
+        XCTAssertFalse(app.buttons["channel-103"].exists)
+    }
+    #endif
+
+    func testCapacityRetryKeepsSession() {
+        signIn()
+        activate("profile-1")
+        #if os(tvOS)
+        XCTAssertEqual(find("playbackError").label, "All streams for this account are in use.")
+        XCTAssertEqual(find("retryPlayback").label, "Retry Playback")
+        #endif
+        activate("retryPlayback")
+        _ = find("playbackReady")
+        #if os(tvOS)
+        waitForFocus("channel-101")
+        XCTAssertFalse(app.buttons["retryPlayback"].exists)
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        #endif
+    }
+
+    private func submitGuestPIN() {
+        signIn()
+        #if os(tvOS)
+        waitForFocus("profile-1")
+        XCUIRemote.shared.press(.down)
+        #endif
+        activate("profile-2")
+        #if os(tvOS)
+        // tvOS can retain the previous row position when the seeded PIN
+        // enables Unlock. Verify remote access to the field in either case.
+        let field = find("profilePIN")
+        for _ in 0..<2 {
+            if field.hasFocus { break }
+            guard app.buttons["unlockProfile"].hasFocus || app.buttons["cancelProfilePIN"].hasFocus else { break }
+            XCUIRemote.shared.press(.up)
+        }
+        waitForFocus("profilePIN")
+        XCUIRemote.shared.press(.down)
+        #else
+        _ = find("profilePIN")
+        #endif
+        activate("unlockProfile")
+    }
+
+    func testLockedProfileUsesFilteredGuideAndPreferredAudio() {
+        submitGuestPIN()
+        _ = find("channel-103")
+        _ = find("playbackReady")
+        // The guest's remembered channel 101 belongs to the adult lineup.
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.buttons["channel-102"].exists)
+    }
+
+    func testWrongPINStaysOnProfilePrompt() {
+        submitGuestPIN()
+        _ = find("viewerError")
+        _ = find("profilePIN")
+        XCTAssertFalse(app.buttons["signIn"].exists)
+        XCTAssertFalse(app.buttons["channel-103"].exists)
+        #if os(iOS)
+        activate("cancelProfilePIN")
+        _ = find("profile-1")
+        #endif
+    }
+
+    func testSavedSessionGuideRolloverUpdatesCurrentAndNext() {
+        let row = find("channel-101")
+        XCTAssertTrue(row.label.hasSuffix("Sunrise, up next, Daybreak"))
+        // Watch the existing row without refreshing or selecting it. This
+        // transition should occur well before the 30-second network poll.
+        let rollover = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label ENDSWITH %@", "Daybreak, up next, Morning news"),
+            object: row
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [rollover], timeout: 12), .completed)
+        XCTAssertEqual(find("playbackReady").label, "Daybreak")
+        XCTAssertTrue(find("guideClock").label.contains(":"))
+        XCTAssertEqual(find("openPlayer").label, "Open player for Local")
+    }
+
+    func testSavedSessionSparseGuideFallsBackToLiveChannel() {
+        XCTAssertEqual(find("playbackReady").label, "Live show")
+        let remembered = find("channel-102")
+        let live = find("channel-101")
+        XCTAssertFalse(remembered.isEnabled)
+        XCTAssertTrue(remembered.label.contains("Off air"))
+        XCTAssertTrue(remembered.label.contains("First light"))
+        XCTAssertTrue(live.isEnabled)
+        XCTAssertLessThan(remembered.frame.minY, live.frame.minY)
+        #if os(iOS)
+        // A small phone can defer creating the last row until it scrolls into view.
+        if !app.buttons["channel-103"].exists { app.swipeUp() }
+        #endif
+        let empty = find("channel-103")
+        XCTAssertFalse(empty.isEnabled)
+        XCTAssertTrue(empty.label.contains("Off air"))
+        XCTAssertLessThan(live.frame.minY, empty.frame.minY)
+    }
+
+    func testSavedSessionTierChangeStopsTheOldGuide() {
+        _ = find("playbackReady")
+        // Allow a full 30-second refresh interval on the real guide timer.
+        XCTAssertTrue(app.buttons["profile-1"].waitForExistence(timeout: 50))
+        _ = find("viewerError")
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+    }
 }
