@@ -53,6 +53,21 @@ func ReadBurst(now, position time.Time) time.Duration {
 	return min(max(now.Sub(position), 0), PresentationDelay)
 }
 
+// PrepareReplacement starts a replacement ahead of the presented moment so a
+// paced worker can have the active position buffered by the time it is needed.
+// The player still waits for the outgoing position before switching.
+func PrepareReplacement(job *Job, now, position time.Time) bool {
+	lead := min(PresentationDelay/2, max(now.Sub(position), 0))
+	if job.Plan.Mode != "transcode" || job.Plan.VideoCopy || job.Offset <= 100*time.Millisecond ||
+		lead == 0 || job.Duration <= lead+PresentationDelay {
+		return false
+	}
+	job.Offset += lead
+	job.Duration -= lead
+	job.Burst = ReadBurst(now, position.Add(lead))
+	return true
+}
+
 func later(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a

@@ -223,6 +223,16 @@ func TestPlaybackReplacementRequiresOwnedBoundSession(t *testing.T) {
 	if err != nil || session == nil || session.StreamKey != "old-rendition" {
 		t.Fatalf("owned replacement was rejected: %+v %v", session, err)
 	}
+	session, err = p.replacementSession(playback.Capabilities{}, token, key.ID, 107)
+	if err != nil || session == nil || session.StreamKey != "old-rendition" {
+		t.Fatalf("owned manual replacement was rejected: %+v %v", session, err)
+	}
+	if _, err := p.replacementSession(playback.Capabilities{}, token, other.ID, 107); err == nil {
+		t.Fatal("another principal replaced a bound manual session")
+	}
+	if _, err := p.replacementSession(playback.Capabilities{AutoReplacement: true}, "", key.ID, 107); err == nil {
+		t.Fatal("auto replacement without a token was accepted")
+	}
 	if _, err := p.replacementSession(playback.Capabilities{AutoReplacement: true}, token, other.ID, 107); err == nil {
 		t.Fatal("another principal replaced a bound session")
 	}

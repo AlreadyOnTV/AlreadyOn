@@ -60,6 +60,19 @@ type viewerActivity struct {
 	programPositionAt       time.Time
 }
 
+// expireActivity is called with activityMu held; an expired report does not
+// establish whether the viewer intentionally left.
+func (p *PlaybackHTTP) expireActivity(now time.Time) {
+	for key, v := range p.activityRows {
+		if now.Sub(v.lastSeen) >= activityTTL {
+			if !v.ended {
+				logging.Info("viewer activity expired: %s", v.Channel)
+			}
+			delete(p.activityRows, key)
+		}
+	}
+}
+
 // Activity is tied to a player instance, not an FFmpeg rendition or a prefetch.
 func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 	var b struct {
@@ -142,11 +155,7 @@ func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 	if p.activityRows == nil {
 		p.activityRows = map[string]viewerActivity{}
 	}
-	for k, v := range p.activityRows {
-		if now.Sub(v.lastSeen) >= activityTTL {
-			delete(p.activityRows, k)
-		}
-	}
+	p.expireActivity(now)
 	v, exists := p.activityRows[key]
 	if v.ended {
 		writeJSONError(w, 410, "player ended")
@@ -245,13 +254,13 @@ func (p *PlaybackHTTP) endActivity(w http.ResponseWriter, r *http.Request) {
 		p.activityRows = map[string]viewerActivity{}
 	}
 	now := p.Clock.Now()
-	for key, v := range p.activityRows {
-		if now.Sub(v.lastSeen) >= activityTTL {
-			delete(p.activityRows, key)
-		}
-	}
+	p.expireActivity(now)
 	key := fmt.Sprintf("%d:%s", auth.PrincipalID(r.Context()), b.ViewerID)
-	if _, exists := p.activityRows[key]; exists || len(p.activityRows) < 1024 {
+	v, exists := p.activityRows[key]
+	if exists || len(p.activityRows) < 1024 {
+		if exists && !v.ended {
+			logging.Info("viewer left: %s", v.Channel)
+		}
 		// A late in-flight report must not resurrect an explicitly ended player.
 		p.activityRows[key] = viewerActivity{ended: true, lastSeen: now, principal: auth.PrincipalID(r.Context())}
 	}
@@ -262,8 +271,9 @@ func (p *PlaybackHTTP) serverActivity(w http.ResponseWriter, r *http.Request) {
 	now := p.Clock.Now()
 	sessions := []viewerActivity{}
 	p.activityMu.Lock()
+	p.expireActivity(now)
 	for key, v := range p.activityRows {
-		if now.Sub(v.lastSeen) >= activityTTL || !auth.PrincipalActive(r.Context(), p.DB, v.principal, now) {
+		if !auth.PrincipalActive(r.Context(), p.DB, v.principal, now) {
 			delete(p.activityRows, key)
 			continue
 		}

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,6 +125,22 @@ func TestTuneDirectOffsetScopeAndRange(t *testing.T) {
 	var result tuneResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		token string
+		want  int
+	}{
+		{result.Token, http.StatusCreated},
+		{"invalid-token", http.StatusConflict},
+	} {
+		manual := strings.Replace(body, "{", fmt.Sprintf(`{"maxHeight":1080,"replacementToken":%q,`, tc.token), 1)
+		request := httptest.NewRequest("POST", "/api/channels/999/tune", strings.NewReader(manual))
+		request.Header.Set("Authorization", "Bearer "+raw)
+		response := httptest.NewRecorder()
+		management.ServeHTTP(response, request)
+		if response.Code != tc.want {
+			t.Fatalf("manual replacement status = %d, want %d: %s", response.Code, tc.want, response.Body.String())
+		}
 	}
 	if result.ChannelNumber != 999 || result.ChannelName != "test" || result.Program == nil || result.Program.MediaFileID != 999 || result.Program.Title != "sample" {
 		t.Fatalf("missing stream display metadata: %+v", result)

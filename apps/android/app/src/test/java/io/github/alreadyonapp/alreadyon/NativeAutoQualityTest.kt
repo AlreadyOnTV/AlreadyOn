@@ -3,9 +3,19 @@ package io.github.alreadyonapp.alreadyon
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import androidx.media3.common.C
 import org.junit.Test
 
 class NativeAutoQualityTest {
+    @Test fun replacementWaitsForTheOutgoingPositionAndEnoughPlaylist() {
+        assertFalse(replacementPositionAvailable(999, 1000, 2000))
+        assertTrue(replacementPositionAvailable(1000, 1000, 2000))
+        assertFalse(replacementPositionAvailable(2500, 1000, 2000))
+        assertTrue(replacementPositionAvailable(2500, 1000, C.TIME_UNSET))
+    }
+
     @Test fun wideOutputUsesItsFittedRung() {
         val auto = NativeAutoQuality()
         val rung = qualityRungHeight(1280, 532)

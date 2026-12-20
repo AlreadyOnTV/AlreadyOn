@@ -26,6 +26,7 @@ export interface ControlsProps {
   muted: boolean;
   // The active output (0 = automatic) and the presets the source can offer.
   quality: number;
+  currentQuality: string | null;
   qualities: number[];
   tracks: SubtitleTrack[];
   audioTracks: AudioTrack[];
@@ -404,6 +405,11 @@ export function PlayerControls(p: ControlsProps) {
           onChange={(e) => p.onVolume(Number(e.target.value))}
           onPointerUp={(e) => e.currentTarget.blur()}
         />
+        {p.currentQuality && (
+          <span className="playback-quality" aria-label={`Current quality: ${p.currentQuality}`}>
+            {p.currentQuality}
+          </span>
+        )}
         <button
           {...noFocus}
           ref={settingsButtonRef}

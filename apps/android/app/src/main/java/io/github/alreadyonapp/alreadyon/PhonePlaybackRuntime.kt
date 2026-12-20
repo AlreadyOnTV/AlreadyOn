@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
-/** Drives the existing player and lease across programme boundaries even when Compose stops drawing. */
+/** Keeps players and leases stable across programme and quality changes. */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class PhonePlaybackRuntime(
     private val context: Context,
@@ -75,6 +75,7 @@ internal class PhonePlaybackRuntime(
     fun onVisible() = updateService(model.state.value, visible = true)
 
     private fun updateService(state: PhoneState, visible: Boolean) {
+        if (BuildConfig.IS_TV) return
         // Keep the service across live retunes, when the old item is gone and the replacement is still preparing.
         val watching = state.channel != null && state.settings == null && !state.paused &&
             (state.playback != null || state.error == null)

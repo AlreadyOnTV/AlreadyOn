@@ -13,6 +13,7 @@ import (
 	"github.com/alreadyonapp/alreadyon/server/internal/activity"
 	"github.com/alreadyonapp/alreadyon/server/internal/auth"
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
+	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 	"github.com/alreadyonapp/alreadyon/server/internal/playback"
 	"github.com/alreadyonapp/alreadyon/server/internal/schedule"
 )
@@ -141,6 +142,26 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	}
 	report(token, viewer, other, 401)
 	report(token, viewer, raw, 204)
+	background := start("program", "Background Candidate.mp4")
+	countLogs := func(message string) int {
+		count := 0
+		for _, entry := range logging.Entries(nil, 0) {
+			if entry.Message == message {
+				count++
+			}
+		}
+		return count
+	}
+	leftMessage := "viewer left: CH 999 - Synthetic"
+	expiredMessage := "viewer activity expired: CH 999 - Synthetic"
+	leftCount := countLogs(leftMessage)
+	expiredCount := countLogs(expiredMessage)
+	if w := call("DELETE", "/api/playback/sessions", fmt.Sprintf(`{"channelId":999,"token":%q}`, background), raw); w.Code != 204 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if countLogs(leftMessage) != leftCount || countLogs(expiredMessage) != expiredCount {
+		t.Fatal("background session reported as viewer departure")
+	}
 	first := snapshot()
 	if len(first) != 1 || first[0].User != "owner" || first[0].Profile != "Admin" || first[0].Channel != "CH 999 - Synthetic" || first[0].Program != "Mayday (2026)" || first[0].SourceIP != "192.0.2.10" || first[0].BandwidthMbps != nil || first[0].AppVersion != "" || !first[0].StartedAt.Equal(clock.now) || first[0].PlaybackPositionSeconds == nil || *first[0].PlaybackPositionSeconds != 900 {
 		t.Fatalf("first=%+v", first)
@@ -246,8 +267,13 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	if len(snapshot()) != 1 {
 		t.Fatal("cross-principal deletion")
 	}
+	leftCount = countLogs(leftMessage)
 	if w := call("DELETE", "/api/playback/activity", `{"viewerId":"viewer-1234567890"}`, raw); w.Code != 204 {
 		t.Fatal(w.Code)
+	}
+	call("DELETE", "/api/playback/activity", `{"viewerId":"viewer-1234567890"}`, raw)
+	if got := countLogs(leftMessage); got != leftCount+1 {
+		t.Fatalf("explicit departure log count = %d, want %d", got, leftCount+1)
 	}
 	if len(snapshot()) != 0 {
 		t.Fatal("ended row retained")
@@ -255,8 +281,12 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	report(token, viewer, raw, 410)
 	report(token, "viewer-1122334455", raw, 204)
 	clock.now = clock.now.Add(activityTTL)
+	expiredCount = countLogs(expiredMessage)
 	if len(snapshot()) != 0 {
 		t.Fatal("stale viewer retained")
+	}
+	if got := countLogs(expiredMessage); got != expiredCount+2 {
+		t.Fatalf("expired activity log count = %d, want %d", got, expiredCount+2)
 	}
 	session, _ := p.Sessions.Validate(token, 999)
 	if _, err := manager.Inspect(session.StreamKey, session.ID); err == nil {

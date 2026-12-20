@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
@@ -116,17 +117,19 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
         hostView.keepScreenOn = true
         onDispose { hostView.keepScreenOn = previous }
     }
+    // A staged SDR SurfaceView can cover the active picture despite Compose alpha.
+    // Keep it in the view hierarchy until promotion; HDR still requires SurfaceView.
     // TV and HDR use SurfaceView; SDR phone playback retains its rotation-compatible TextureView.
     // TextureView participates in the Compose view's resizing instead of retaining an
     // independently composed SurfaceView buffer with stale bounds after Android 17 rotation.
     // Keep the same player and surface across display modes, preserving the stream and audio.
     ContentFrame(player = player, modifier = if (BuildConfig.IS_TV) modifier else modifier.clickable(onClick = onTap),
-        surfaceType = if (BuildConfig.IS_TV || playback.hdrOutput) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
+        surfaceType = if (playback.hdrOutput || BuildConfig.IS_TV && !staged) SURFACE_TYPE_SURFACE_VIEW else SURFACE_TYPE_TEXTURE_VIEW)
 }
 
 /** Overlay controls occupy the video surface; fullscreen never reserves guide or toolbar space. */
 @Composable
-internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer> = emptyMap(),
+internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer>? = null,
     tv: Boolean = false, tvActive: Boolean = true, controlsSignal: Int = 0, onControlsVisibility: (Boolean) -> Unit = {},
     remoteActions: ReceiveChannel<PlayerRemoteAction>? = null, onMenuVisibility: (Boolean) -> Unit = {},
     onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
@@ -192,6 +195,19 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
         }
     }
     val controlModifier = if (tv) Modifier.focusProperties { canFocus = tvActive } else Modifier
+    val activePlayer = state.playback?.revision?.let { phonePlayers?.get(it) }
+    var currentQuality by remember(activePlayer) {
+        mutableStateOf(activePlayer?.videoSize?.let { currentQualityLabel(it.width, it.height) })
+    }
+    DisposableEffect(activePlayer) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                currentQuality = currentQualityLabel(videoSize.width, videoSize.height)
+            }
+        }
+        activePlayer?.addListener(listener)
+        onDispose { activePlayer?.removeListener(listener) }
+    }
 
     var sourceTime by remember(state.channel?.id) { mutableDoubleStateOf(Double.NaN) }
     var cues by remember { mutableStateOf<List<PhoneCue>>(emptyList()) }
@@ -245,8 +261,8 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     } else Modifier
     Box(modifier.background(Color.Black).then(swipeModifier).then(if (tv && !fullscreen) Modifier.focusProperties { canFocus = false } else Modifier).then(if (tv) Modifier else Modifier.clickable { visible = !visible })) {
         for (playback in listOfNotNull(state.playback, state.pendingPlayback)) {
-            val phonePlayer = phonePlayers[playback.revision]
-            if (!BuildConfig.IS_TV && phonePlayer == null) continue
+            val phonePlayer = phonePlayers?.get(playback.revision)
+            if (phonePlayers != null && phonePlayer == null) continue
             key(playback.revision) {
                 val staged = playback.revision == state.pendingPlayback?.revision
                 val surface = if (staged) Modifier.fillMaxSize().zIndex(-1f).alpha(0f) else Modifier.fillMaxSize()
@@ -337,6 +353,9 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                     Text("${clock(elapsed)} / ${clock(duration)}", color = Color.White, fontSize = 10.sp)
                     Spacer(Modifier.weight(1f))
                     if (!tv) WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z") { interact { model.toggleMute(); menu = false } }
+                    currentQuality?.let {
+                        Text(it, Modifier.padding(end = 8.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    }
                     Box {
                         WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { menu = !menu; page = null } }
                         PlayerPopup(expanded = menu, onDismiss = { if (page != null) page = null else menu = false }) {

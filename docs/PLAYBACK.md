@@ -10,6 +10,8 @@ WebUI saves volume per profile and browser, including zero. Guide loads and prof
 
 The web overlay timer persists across programmes on the same channel. Changing profile or preferred audio language clears manual subtitles.
 
+Web and Android controls show the current decoded quality beside the settings menu, rounded to the nearest 360p, 480p, 720p, 1080p or 4k tier.
+
 In the WebUI, tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
 
 Android mobile guide and picture-in-picture keep the display awake. Background playback respects mute, power and screen timeout. Pausing, exiting playback or dismissing the task ends it.
@@ -36,11 +38,13 @@ The Android and web players sample every five seconds. The [Apple viewer](APPLE_
 
 Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
 
+Android quality replacements can start preparing ahead of the current position; the player switches only after the active picture catches up. SDR replacements use a hidden surface until then.
+
 The manual ceiling carries across channels. At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
 
 When a manual selection exceeds the server's measured conversion capability, the player explains the downgrade in the same overlay used for Tuning, then continues at the supported output. The requested ceiling remains available for the next programme. Manual changes keep the working picture while preparing the replacement; Auto adaptation stays disabled outside Auto.
 
-Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding calibration](VIDEO_PROCESSING.md).
+Server logs show tune outcomes, ceiling changes, buffer and frame samples. A viewer departure is logged when the player ends its activity; an expired activity is logged separately. Background rendition releases do not indicate that a viewer left. See [transcoding calibration](VIDEO_PROCESSING.md).
 
 ## Processing and validation
 

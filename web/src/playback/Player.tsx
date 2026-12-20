@@ -5,7 +5,7 @@ import Hls from "hls.js";
 import { APP_VERSION } from "../version";
 import { apiFetch } from "../api/access";
 import { clientCapabilities } from "./capabilities";
-import { AutoQualityAdapter, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
+import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
 import { BROWSER_CODEC_MESSAGE, CodecHelp } from "./CodecHelp";
 import { responsivePlaylistLoader } from "./playlistLoader";
 import { PlayerControls } from "./PlayerControls";
@@ -97,6 +97,22 @@ export function Player({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const [currentQuality, setCurrentQuality] = useState<string | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const update = () => setCurrentQuality(currentQualityLabel(video.videoWidth, video.videoHeight));
+    const clear = () => setCurrentQuality(null);
+    video.addEventListener("resize", update);
+    video.addEventListener("loadedmetadata", update);
+    video.addEventListener("emptied", clear);
+    update();
+    return () => {
+      video.removeEventListener("resize", update);
+      video.removeEventListener("loadedmetadata", update);
+      video.removeEventListener("emptied", clear);
+    };
+  }, []);
   const { viewportFullscreen, toggleFullscreen, dismissFullscreen } = usePlayerFullscreen(
     stageRef,
     videoRef,
@@ -1796,6 +1812,7 @@ export function Player({
           volume={volume}
           muted={muted}
           quality={displayedQuality}
+          currentQuality={currentQuality}
           qualities={manualQualityChoices(sourceQuality, clientQualityMax)}
           tracks={session.subtitles ?? []}
           audioTracks={session.audioTracks ?? []}

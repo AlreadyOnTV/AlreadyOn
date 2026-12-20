@@ -1,7 +1,16 @@
 // Adaptation-state tests use controlled timestamps instead of browser timing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AutoQualityAdapter, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
+import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
+
+test('current quality follows the closest display tier of the actual video', () => {
+  assert.equal(currentQualityLabel(0, 0), null);
+  assert.equal(currentQualityLabel(320, 240), '360p');
+  assert.equal(currentQualityLabel(640, 480), '480p');
+  assert.equal(currentQualityLabel(1280, 532), '720p');
+  assert.equal(currentQualityLabel(1920, 800), '1080p');
+  assert.equal(currentQualityLabel(3840, 1600), '4k');
+});
 
 test('manual quality tiers follow each streaming source and client, not the previous selection', () => {
   assert.deepEqual(manualQualityChoices(2160, 2160), [2160, 1080, 720, 480, 360]);

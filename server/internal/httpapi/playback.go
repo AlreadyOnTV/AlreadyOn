@@ -132,7 +132,6 @@ func (p *PlaybackHTTP) revoke(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Manager != nil && s.StreamKey != "" {
 		p.Manager.Release(s.StreamKey, s.ID)
-		logging.Info("stream stopped: %s, viewer left", channelLabel(r.Context(), p.DB, body.ChannelID))
 	}
 	w.WriteHeader(204)
 }
