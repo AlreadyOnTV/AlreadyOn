@@ -257,9 +257,15 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                     }, onPosition = { sourceTime = it }, onTap = { if (!tv || fullscreen) visible = !visible })
             }
         }
-        if (state.playback == null) state.error?.let { Text(it, Modifier.align(Alignment.Center), color = Color.White) }
-        if (!pictureInPicture && state.channel != null && !state.playbackReady && state.error == null) {
-            val message = when (state.playbackConnection) {
+        state.error?.let { Text(it, Modifier.align(Alignment.Center), color = Color.White) }
+        LaunchedEffect(state.qualityNotice, state.playbackReady, state.playback?.revision) {
+            if (state.qualityNotice != null && state.playbackReady) {
+                delay(5000)
+                state.playback?.revision?.let(model::clearQualityNotice)
+            }
+        }
+        if (!pictureInPicture && state.channel != null && (!state.playbackReady || state.qualityNotice != null) && state.error == null) {
+            val message = state.qualityNotice ?: when (state.playbackConnection) {
                 PlaybackConnection.RECONNECTING -> "Reconnecting to AlreadyOn…"
                 PlaybackConnection.OFFLINE -> "The AlreadyOn server is offline"
                 PlaybackConnection.CONNECTED -> "Tuning…"
@@ -344,7 +350,8 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                         val selected = displayedQuality(state)
                                         val choices = listOf(0) + manualQualityChoices(state, if (tv) 360 else 240, model.maximumQuality())
                                         // Some sources produce an output between the selectable quality presets.
-                                        val rows = listOf(0) + (choices.drop(1) + selected).filter { it > 0 }.distinct().sortedDescending()
+                                        val rows = listOf(0) + (choices.drop(1) + selected)
+                                            .filter { it > 0 && it <= (choices.maxOrNull() ?: 0) }.distinct().sortedDescending()
                                         val focusHeight = selected.takeIf { it in choices } ?: 0
                                         rows.forEach { height ->
                                             PlayerMenuItem(text = { Text((if (height == selected) "✓ " else "") + qualityLabel(height)) },

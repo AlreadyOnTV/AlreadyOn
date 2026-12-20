@@ -326,7 +326,7 @@ export function PlayerControls(p: ControlsProps) {
             ‹ Quality
           </button>
           <div className="playback-menu-list">
-            {[0, ...new Set([...p.qualities, p.quality].filter((h) => h > 0))].map((h) => (
+            {[0, ...new Set([...p.qualities, p.quality].filter((h) => h > 0 && h <= Math.max(0, ...p.qualities)))].map((h) => (
               <button
                 {...noFocus}
                 key={h}

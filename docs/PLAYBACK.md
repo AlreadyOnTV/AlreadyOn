@@ -36,7 +36,9 @@ The Android and web players sample every five seconds. The [Apple viewer](APPLE_
 
 Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
 
-The manual ceiling carries across channels. The menu lists presets within source and device limits and marks the current output in manual mode.
+The manual ceiling carries across channels. At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
+
+When a manual selection exceeds the server's measured conversion capability, the player explains the downgrade in the same overlay used for Tuning, then continues at the supported output. The requested ceiling remains available for the next programme. Manual changes keep the working picture while preparing the replacement; Auto adaptation stays disabled outside Auto.
 
 Server logs show tune outcomes, ceiling changes, buffer and frame samples. See [transcoding calibration](VIDEO_PROCESSING.md).
 

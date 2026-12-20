@@ -24,6 +24,8 @@ Intel uses the modern oneVPL runtime for QSV. Older GPUs can use VA-API where su
 
 Modern and legacy OpenCL implementations coexist behind the ICD loader. GPU decode/encode availability does not imply HDR tone-mapping support; fixed-function and OpenCL paths are measured separately. Host GPU devices/drivers are still required. Hardware results require validation on each vendor's devices; synthetic probes do not certify every media format.
 
+Full Test measures the primary API's OpenCL HDR rungs independently, even when its fixed-function tone mapper is present but fails. Quick results remain usable for matching paths not yet covered by Full Test. A failed fixed-function case does not disable a separately validated OpenCL path.
+
 HDR fixtures include static mastering/light metadata. QSV VPP is excluded for sources without that metadata because FFmpeg can otherwise skip tone mapping silently; OpenCL or CPU processing remains available.
 
 Viewing progress or refreshing client network capabilities does not cancel a benchmark. Scheduled tests yield before playback admission. Manual tests block new playback until they stop or complete.

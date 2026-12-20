@@ -1774,6 +1774,55 @@ const noWorkers = async (unreleased = () => 0) => {
     );
   }
 
+  async function qualityDowngrade() {
+    seed("quality-limited");
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    await forceEncode(page);
+    trackGrants(page);
+    await login(page);
+    assert((await context.request.put(url + "/api/test/capacity")).ok(), "Install synthetic 720p ceiling");
+    const menu = async () => {
+      await page.locator(".playback-player").hover();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("menuitem", { name: /^Quality/ }).click();
+    };
+    await page.locator(".guide-slot-box").first().click();
+    await playing(page);
+    await menu();
+    assert((await page.getByRole("menuitemradio").allTextContents()).join() === "Auto,1080p,720p,480p,360p",
+      "A 1080p source should offer 1080p despite the server's 720p ceiling");
+    const before = await page.evaluate(() => document.querySelector("video").currentTime);
+    await page.getByRole("menuitemradio", { name: "1080p", exact: true }).click();
+    const message = page.locator(".playback-message");
+    await message.filter({ hasText: "The server cannot handle the selected 1080p quality. Downgrading to 720p" }).waitFor();
+    await page.waitForFunction((before) => {
+      const video = document.querySelector("video");
+      return video.videoHeight === 720 && !video.paused && video.currentTime > before;
+    }, before);
+    await message.waitFor({ state: "hidden", timeout: 10000 });
+    await leave(page);
+    await noWorkers(unreleased);
+
+    seed("quality-sd");
+    await page.evaluate(() => {
+      history.pushState({}, "", "/");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.locator(".guide-slot-box").first().click();
+    await playing(page);
+    await menu();
+    assert((await page.getByRole("menuitemradio").allTextContents()).join() === "Auto,480p,360p",
+      "A new 480p source must not retain higher tiers from the preceding video");
+    assert(!(await message.isVisible()), "A lower-resolution source is not a server downgrade");
+    await leave(page);
+    await noWorkers(unreleased);
+    assert((await context.request.delete(url + "/api/test/capacity")).ok(), "Restore synthetic capacity");
+    await context.close();
+    console.log("PASS: manual server downgrade uses the Tuning overlay without interrupting playback; 480p source hides higher tiers");
+  }
+
   // A large conversion is a two-rung ladder: it starts on the small rung and
   // moves up to the main picture without leaving the page.
   async function ladder() {
@@ -4336,6 +4385,7 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("mobile-overlay")) await mobileOverlay();
     if (!only || only.includes("mobile-landscape")) await mobileLandscape();
     if (!only || only.includes("quality")) await quality();
+    if (!only || only.includes("quality-downgrade")) await qualityDowngrade();
     if (!only || only.includes("ladder")) await ladder();
     if (!only || only.includes("keyboard")) await keyboard();
     if (!only || only.includes("audio")) await audioTracksAndCommercialVolume();

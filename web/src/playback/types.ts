@@ -7,7 +7,7 @@ export interface Snapshot { version: number; browser: string; capturedAt: number
 export interface PlaybackSession {
   channelNumber?: number; channelName?: string; program?: GuideProgram;
   id: string; channelId: number; token: string; expiresAt: string; url: string; ready: boolean;
-  plan: { audioTrackIndex?: number; mode: 'direct' | 'remux' | 'transcode'; reason: string; videoCopy: boolean; audioCopy: boolean; lowHeight?: number };
+  plan: { audioTrackIndex?: number; mode: 'direct' | 'remux' | 'transcode'; reason: string; videoCopy: boolean; audioCopy: boolean; lowHeight?: number; width?: number; height?: number; serverLimited?: boolean };
   serverTime: string; entryStartsAt: string; entryEndsAt: string; sourceOffsetSeconds: number; streamOffsetSeconds: number;
   hlsOrigin: string; mediaFileId: number; kind: string; presentationDelaySeconds?: number;
   mediaUrl: string; durationSeconds: number; sourceHeight: number; uhd?: boolean; subtitles: SubtitleTrack[];
