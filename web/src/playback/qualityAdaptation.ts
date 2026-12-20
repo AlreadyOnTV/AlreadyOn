@@ -41,6 +41,14 @@ export function qualityRungHeight(width: number, height: number): number {
   return QUALITY_RUNGS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;
 }
 
+export function currentQualityLabel(width: number, height: number): string | null {
+  if (width <= 0 || height <= 0) return null;
+  const fittedHeight = qualityRungHeight(width, height);
+  const rung = QUALITY_RUNGS.slice(1).reduce((closest, candidate) =>
+    Math.abs(candidate - fittedHeight) < Math.abs(closest - fittedHeight) ? candidate : closest);
+  return rung === 2160 ? "4k" : `${rung}p`;
+}
+
 export class AutoQualityAdapter {
   private lastSample?: PlaybackPressure;
   private stallWindows = 0;

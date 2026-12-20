@@ -3,6 +3,14 @@ package io.github.alreadyonapp.alreadyon
 // Format active playback state for concise player overflow-menu labels.
 
 import java.util.Locale
+import kotlin.math.abs
+
+internal fun currentQualityLabel(width: Int, height: Int): String? {
+    if (width <= 0 || height <= 0) return null
+    val fittedHeight = qualityRungHeight(width, height)
+    val rung = listOf(360, 480, 720, 1080, 2160).minBy { abs(it - fittedHeight) }
+    return if (rung == 2160) "4k" else "${rung}p"
+}
 
 // Keep the requested ceiling for the next tune and show the current output in the menu.
 internal fun displayedQuality(state: PhoneState): Int {

@@ -5,6 +5,15 @@ import org.junit.Test
 
 // Cover active track labels, missing metadata, and guide timeline rollover.
 class PlayerMenuStatusTest {
+    @Test fun currentQualityUsesTheNearestDisplayedShelf() {
+        assertNull(currentQualityLabel(0, 0))
+        assertEquals("360p", currentQualityLabel(320, 240))
+        assertEquals("480p", currentQualityLabel(640, 480))
+        assertEquals("720p", currentQualityLabel(1280, 532))
+        assertEquals("1080p", currentQualityLabel(1920, 800))
+        assertEquals("4k", currentQualityLabel(3840, 1600))
+    }
+
     @Test fun manualQualityFollowsTheOutputAcrossChannels() {
         val uhd = PhonePlayback("", "", 0, 1, capturedAt = 0, sourceRungHeight = 2160, outputRungHeight = 2160)
         val state = PhoneState(playback = uhd, quality = 2160)

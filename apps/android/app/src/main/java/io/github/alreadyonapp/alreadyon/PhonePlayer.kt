@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
@@ -194,6 +195,19 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
         }
     }
     val controlModifier = if (tv) Modifier.focusProperties { canFocus = tvActive } else Modifier
+    val activePlayer = state.playback?.revision?.let { phonePlayers?.get(it) }
+    var currentQuality by remember(activePlayer) {
+        mutableStateOf(activePlayer?.videoSize?.let { currentQualityLabel(it.width, it.height) })
+    }
+    DisposableEffect(activePlayer) {
+        val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                currentQuality = currentQualityLabel(videoSize.width, videoSize.height)
+            }
+        }
+        activePlayer?.addListener(listener)
+        onDispose { activePlayer?.removeListener(listener) }
+    }
 
     var sourceTime by remember(state.channel?.id) { mutableDoubleStateOf(Double.NaN) }
     var cues by remember { mutableStateOf<List<PhoneCue>>(emptyList()) }
@@ -339,6 +353,9 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                     Text("${clock(elapsed)} / ${clock(duration)}", color = Color.White, fontSize = 10.sp)
                     Spacer(Modifier.weight(1f))
                     if (!tv) WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z") { interact { model.toggleMute(); menu = false } }
+                    currentQuality?.let {
+                        Text(it, Modifier.padding(end = 8.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    }
                     Box {
                         WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { menu = !menu; page = null } }
                         PlayerPopup(expanded = menu, onDismiss = { if (page != null) page = null else menu = false }) {
