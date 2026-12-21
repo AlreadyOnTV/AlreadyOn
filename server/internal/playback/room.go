@@ -16,6 +16,10 @@ var ErrMakingRoom = errors.New("playback: lowering other streams to make room; r
 // switch. Ceilings that were not followed are then withdrawn.
 var RoomTimeout = 30 * time.Second
 
+// RaiseCooldown spaces automatic raises after a quality limit changes, so
+// replacements and stopping conversions settle before capacity is replanned.
+var RaiseCooldown = 15 * time.Second
+
 // roomReservation holds capacity for a viewer while others lower their quality.
 type roomReservation struct {
 	job     Job
@@ -41,6 +45,51 @@ func ceilingJob(job Job, height int) Job {
 	}
 	job.Plan = p
 	return job
+}
+
+// rungJob describes job at another quality rung, higher or lower. It is used
+// only for capacity estimates; the viewer's next tune makes the real plan.
+func rungJob(job Job, height int) Job {
+	current := PlanQualityHeight(job.Plan)
+	if height <= 0 || height == current {
+		return job
+	}
+	if height < current {
+		return ceilingJob(job, height)
+	}
+	p := job.Plan
+	if p.Height > 0 {
+		p.Width = p.Width * height / p.Height / 2 * 2
+	}
+	p.Height = height
+	job.Plan = p
+	return job
+}
+
+// shareFitsLocked plans fixed jobs plus each planned stream at its rung:
+// running streams from their own job, the unnamed candidate from candidate.
+func (m *Manager) shareFitsLocked(fixed []Job, byKey map[string]*managed, candidate Job) FitsFunc {
+	return func(streams []PlannedStream) bool {
+		jobs := append([]Job(nil), fixed...)
+		for _, p := range streams {
+			job := candidate
+			if s := byKey[p.Key]; p.Key != "" && s != nil {
+				job = s.Job
+			}
+			jobs = append(jobs, rungJob(job, p.Height))
+		}
+		if len(jobs) == 0 {
+			return true
+		}
+		total := 0
+		for _, job := range jobs {
+			total += jobResourceCost(job)
+		}
+		if total > m.settings.MaxProcesses {
+			return false
+		}
+		return m.admission == nil || m.admission(jobs[:len(jobs)-1], jobs[len(jobs)-1]) == nil
+	}
 }
 
 func (m *Manager) liveRoom(owner string) *roomReservation {
@@ -109,24 +158,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 		byKey[s.key] = s
 		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since})
 	}
-	fits := func(streams []PlannedStream) bool {
-		jobs := append([]Job(nil), fixed...)
-		for _, p := range streams {
-			job := candidate
-			if s := byKey[p.Key]; p.Key != "" && s != nil {
-				job = s.Job
-			}
-			jobs = append(jobs, ceilingJob(job, p.Height))
-		}
-		total := 0
-		for _, job := range jobs {
-			total += jobResourceCost(job)
-		}
-		if total > m.settings.MaxProcesses {
-			return false
-		}
-		return m.admission == nil || m.admission(jobs[:len(jobs)-1], jobs[len(jobs)-1]) == nil
-	}
+	fits := m.shareFitsLocked(fixed, byKey, candidate)
 	result := Admit(active, PlannedStream{Height: PlanQualityHeight(candidate.Plan), Ceiling: candidate.RequestedHeight, Since: now}, fits)
 	// A candidate that fits on its own at a lower rung reserves that rung too.
 	if result.Decision == AdmitRefuse || result.Decision == AdmitFits && result.Candidate >= PlanQualityHeight(candidate.Plan) {
@@ -141,6 +173,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 		s.ServerCeiling = lowered.Height
 	}
 	m.rooms[candidate.Owner] = room
+	m.raiseAfter = now.Add(RaiseCooldown)
 	return room.height, ErrMakingRoom
 }
 
@@ -186,5 +219,48 @@ func (m *Manager) restoreRoomLocked(room *roomReservation, unresponsive bool) {
 		}
 		s.ServerCeiling = previous
 		s.ignoresCeiling = s.ignoresCeiling || unresponsive
+	}
+}
+
+// redistributeLocked raises streams that were lowered for other viewers once
+// capacity is free again (see Redistribute). A raised stream's ceiling is
+// cleared when it reaches its viewer's requested quality. Nothing is raised
+// while a viewer waits for room or during RaiseCooldown after a change.
+func (m *Manager) redistributeLocked(now time.Time) {
+	if len(m.rooms) > 0 || now.Before(m.raiseAfter) {
+		return
+	}
+	var fixed []Job
+	byKey := map[string]*managed{}
+	var active []PlannedStream
+	for _, s := range m.streams {
+		if s.cost == 0 || s.Done {
+			continue
+		}
+		height := PlanQualityHeight(s.Job.Plan)
+		if s.ServerCeiling > 0 {
+			height = min(height, s.ServerCeiling)
+		}
+		// Only a lowered viewer that can follow a new ceiling is raised.
+		if s.ServerCeiling == 0 || s.Job.RequestedHeight <= height || len(s.leases) != 1 || s.closing ||
+			s.replacement != nil || s.replaces != nil || s.ignoresCeiling {
+			fixed = append(fixed, ceilingJob(s.Job, s.ServerCeiling))
+			continue
+		}
+		byKey[s.key] = s
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since})
+	}
+	if len(active) == 0 {
+		return
+	}
+	for _, raised := range Redistribute(active, m.shareFitsLocked(fixed, byKey, Job{})) {
+		s := byKey[raised.Key]
+		logging.Info("capacity shared: capacity is free again; raising the viewer of %s from %dp to %dp",
+			filepath.Base(s.Job.Path), min(PlanQualityHeight(s.Job.Plan), s.ServerCeiling), raised.Height)
+		s.ServerCeiling = raised.Height
+		if raised.Height >= s.Job.RequestedHeight {
+			s.ServerCeiling = 0
+		}
+		m.raiseAfter = now.Add(RaiseCooldown)
 	}
 }

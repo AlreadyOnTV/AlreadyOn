@@ -136,3 +136,49 @@ func TestMakeRoomWithdrawsUnfollowedCeilingsAndRefusesAtTheFloor(t *testing.T) {
 		t.Fatalf("refusal changed state: ceiling %d", tv.ServerCeiling)
 	}
 }
+
+func TestLoweredViewerIsRaisedWhenCapacityFreesUp(t *testing.T) {
+	m, clock := newRoomManager(t, 2400)
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 2160, 2160)); err != nil {
+		t.Fatal(err)
+	}
+	phone := roomJob("phone/1", 1080, 1080)
+	if _, err := m.MakeRoom(phone); !errors.Is(err, ErrMakingRoom) {
+		t.Fatalf("make room: %v", err)
+	}
+	if _, err := m.AcquireReplacement(t.Context(), "tv-1080", "tv-2", "tv", "tv-1", roomJob("tv/1", 1080, 2160)); err != nil {
+		t.Fatal(err)
+	}
+	m.Release("tv", "tv-1")
+	waitStopped(t, m, 1)
+	if _, err := m.Acquire(t.Context(), "phone", "phone-1", phone); err != nil {
+		t.Fatal(err)
+	}
+	// While the phone watches there is no spare capacity to give back.
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	if tv, _ := m.Inspect("tv-1080", "tv-2"); tv.ServerCeiling != 1080 {
+		t.Fatalf("raised while the phone still watches: %d", tv.ServerCeiling)
+	}
+	if _, err := m.MakeRoom(roomJob("web/1", 1080, 1080)); !errors.Is(err, ErrMakingRoom) {
+		t.Fatalf("third viewer make room: %v", err)
+	}
+	m.Release("phone", "phone-1")
+	waitStopped(t, m, 1)
+	// A viewer waiting for room is not undone by a raise.
+	m.Sweep()
+	if tv, _ := m.Inspect("tv-1080", "tv-2"); tv.ServerCeiling > 1080 || tv.ServerCeiling == 0 {
+		t.Fatalf("raised while a viewer waits for room: %d", tv.ServerCeiling)
+	}
+	m.CancelRoom("web/1")
+	m.Sweep()
+	if tv, _ := m.Inspect("tv-1080", "tv-2"); tv.ServerCeiling == 0 {
+		t.Fatal("raised before the cooldown")
+	}
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	tv, _ := m.Inspect("tv-1080", "tv-2")
+	if tv.ServerCeiling != 0 {
+		t.Fatalf("ceiling after the phone left = %d", tv.ServerCeiling)
+	}
+}

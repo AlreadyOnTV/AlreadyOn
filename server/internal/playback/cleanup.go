@@ -57,15 +57,17 @@ type managed struct {
 // Manager owns private output, workers and viewer leases. Its clock and worker
 // are injectable; Sweep can be called deterministically without timer sleeps.
 type Manager struct {
-	mu         sync.Mutex
-	root       string
-	unlock     func() error
-	clock      schedule.Clock
-	worker     Worker
-	admission  AdmissionPolicy
-	settings   Settings
-	streams    map[string]*managed
-	rooms      map[string]*roomReservation
+	mu        sync.Mutex
+	root      string
+	unlock    func() error
+	clock     schedule.Clock
+	worker    Worker
+	admission AdmissionPolicy
+	settings  Settings
+	streams   map[string]*managed
+	rooms     map[string]*roomReservation
+	// raiseAfter delays automatic raises until quality limits settle.
+	raiseAfter time.Time
 	active     int
 	activeCost int
 	closed     bool
@@ -251,6 +253,7 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 	}
 	if room != nil {
 		delete(m.rooms, job.Owner)
+		m.raiseAfter = m.clock.Now().Add(RaiseCooldown)
 		if room.height < job.RequestedHeight {
 			s.ServerCeiling = room.height
 		}
@@ -356,6 +359,7 @@ func (m *Manager) Sweep() {
 		}
 	}
 	m.expireRoomsLocked(now)
+	m.redistributeLocked(now)
 }
 
 // Serve sweeps at most five seconds after expiry; the runner's bounded kill

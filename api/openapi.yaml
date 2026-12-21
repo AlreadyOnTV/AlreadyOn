@@ -3974,7 +3974,8 @@ components:
               description: >-
                 Present while the server asks this viewer to use at most this quality rung so another
                 viewer fits. Clients follow it with a quality replacement; tunes that replace this stream
-                are limited to it. Absent means no server limit.
+                are limited to it. The server raises or removes it when capacity frees up. Absent means
+                no server limit.
             sourceHeight:
               type: integer
             details:
