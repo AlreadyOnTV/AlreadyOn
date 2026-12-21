@@ -263,8 +263,8 @@ struct ViewerFeedback: View {
     var body: some View {
         switch model.resumeState {
         case .ready:
-            PlaybackFeedback(state: playback.state, paused: model.isPaused, retry: playback.retry,
-                             retryFocus: retryFocus)
+            PlaybackFeedback(state: playback.state, paused: model.isPaused, freeingCapacity: playback.freeingCapacity,
+                             retry: playback.retry, retryFocus: retryFocus)
         case .checking:
             ProgressView("Refreshing guide…")
                 .padding()
@@ -309,6 +309,7 @@ private struct RetryFocus: ViewModifier {
 struct PlaybackFeedback: View {
     let state: PlaybackState
     var paused = false
+    var freeingCapacity = false
     let retry: () -> Void
     var retryFocus: FocusState<Bool>.Binding? = nil
 
@@ -325,7 +326,7 @@ struct PlaybackFeedback: View {
         case .playing:
             EmptyView()
         case .tuning, .recovering:
-            ProgressView(state == .tuning ? "Tuning…" : "Reconnecting…")
+            ProgressView(state == .recovering ? "Reconnecting…" : freeingCapacity ? "Freeing up server capacity…" : "Tuning…")
                 .padding(16)
                 .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
                 .allowsHitTesting(false)

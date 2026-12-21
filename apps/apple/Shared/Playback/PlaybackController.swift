@@ -61,6 +61,8 @@ public final class PlaybackController: ObservableObject {
     @Published public private(set) var caption = ""
     public let player = AVPlayer()
     @Published public private(set) var state: PlaybackState = .idle
+    /// True while the server lowers other viewers' streams so this tune fits.
+    @Published public private(set) var freeingCapacity = false
     @Published public private(set) var audioTracks: [PlaybackAudio] = []
     private var capabilities = CapabilityCache()
     private var qualityPreferences: QualityPreferences
@@ -228,6 +230,7 @@ public final class PlaybackController: ObservableObject {
         previous?.cancel()
         clearCurrentItem()
         state = .tuning
+        freeingCapacity = false
         sharedRestore = 0
         sharedRaisedFor = nil
         // A new tune must wait for the old lease to be released on accounts
@@ -253,6 +256,7 @@ public final class PlaybackController: ObservableObject {
                     let replacing = replacement
                     replacement = nil
                     try await playEntry(selection, forceEncode: forceEncode, report: report, replacing: replacing)
+                    freeingCapacity = false
                     failures = 0
                     capacitySince = nil
                     makingRoomSeen = false
@@ -292,8 +296,10 @@ public final class PlaybackController: ObservableObject {
                     makingRoomSeen = capacity && (makingRoomSeen || PlaybackRecovery.isMakingRoom(error))
                     let capacityElapsed = capacitySince.map { $0.duration(to: ContinuousClock.now) } ?? .zero
                     let window = makingRoomSeen ? max(capacityRetryWindow, PlaybackRecovery.makingRoomRetryWindow) : capacityRetryWindow
+                    freeingCapacity = capacity && PlaybackRecovery.isMakingRoom(error)
                     guard let delay = PlaybackRecovery.delay(for: error, failures: failures, capacityElapsed: capacityElapsed,
                                                              capacityWindow: window) else {
+                        freeingCapacity = false
                         state = .failed(response?.localizedDescription ?? (error as? PlaybackProblem)?.localizedDescription
                                         ?? PlaybackProblem.player.localizedDescription)
                         return

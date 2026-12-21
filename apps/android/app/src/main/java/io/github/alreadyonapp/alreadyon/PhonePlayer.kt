@@ -284,7 +284,7 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
             val message = state.qualityNotice ?: when (state.playbackConnection) {
                 PlaybackConnection.RECONNECTING -> "Reconnecting to AlreadyOn…"
                 PlaybackConnection.OFFLINE -> "The AlreadyOn server is offline"
-                PlaybackConnection.CONNECTED -> "Tuning…"
+                PlaybackConnection.CONNECTED -> if (state.freeingCapacity) "Freeing up server capacity…" else "Tuning…"
                 PlaybackConnection.AT_CAPACITY -> "Server is at capacity"
             }
             Text(message, Modifier.align(Alignment.TopCenter).fillMaxWidth()

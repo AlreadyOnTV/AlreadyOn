@@ -48,6 +48,8 @@ internal data class PhoneState(
     val error: String? = null, val trustIssue: Boolean = false, val profiles: List<ViewerProfile> = emptyList(),
     val restoringConnection: Boolean = false, val playbackReady: Boolean = false,
     val playbackConnection: PlaybackConnection = PlaybackConnection.CONNECTED,
+    // The server is lowering other viewers' streams so this tune fits.
+    val freeingCapacity: Boolean = false,
     val qualityNotice: String? = null,
     val profile: ViewerProfile? = null, val channels: List<GuideChannel> = emptyList(),
     val channel: GuideChannel? = null, val playback: PhonePlayback? = null, val pendingPlayback: PhonePlayback? = null,
@@ -647,7 +649,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         val previous = viewing
         previous?.cancel()
         update { it.copy(channel = channel, playback = null, pendingPlayback = null, playbackReady = false, qualityNotice = null,
-            playbackConnection = PlaybackConnection.CONNECTED, error = null) }
+            playbackConnection = PlaybackConnection.CONNECTED, freeingCapacity = false, error = null) }
         viewing = viewModelScope.launch {
             previous?.join()
             var activityStarted = false
@@ -971,15 +973,20 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private suspend fun <T> whileCapacityBusy(prepare: suspend () -> T): T {
         val started = SystemClock.elapsedRealtime()
         var makingRoomSeen = false
-        while (true) {
-            try {
-                return prepare()
-            } catch (failure: ServerFailure) {
-                val wait = capacityRetryDelayMs(failure.code, failure.makingRoom, makingRoomSeen,
-                    SystemClock.elapsedRealtime() - started) ?: throw failure
-                makingRoomSeen = makingRoomSeen || failure.makingRoom
-                delay(wait)
+        try {
+            while (true) {
+                try {
+                    return prepare()
+                } catch (failure: ServerFailure) {
+                    val wait = capacityRetryDelayMs(failure.code, failure.makingRoom, makingRoomSeen,
+                        SystemClock.elapsedRealtime() - started) ?: throw failure
+                    makingRoomSeen = makingRoomSeen || failure.makingRoom
+                    if (failure.makingRoom) update { it.copy(freeingCapacity = true) }
+                    delay(wait)
+                }
             }
+        } finally {
+            if (makingRoomSeen) update { it.copy(freeingCapacity = false) }
         }
     }
 

@@ -72,6 +72,7 @@ const CAPACITY_RETRY_MS = 10000;
 // for 30 seconds; keep retrying a little longer than that.
 const MAKING_ROOM_RETRY_MS = 40000;
 const SERVER_AT_CAPACITY = "Server is at capacity";
+const FREEING_CAPACITY = "Freeing up server capacity…";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function release(session: Authorization) {
   await apiFetch("/api/playback/sessions", {
@@ -1156,6 +1157,7 @@ export function Player({
       autoDecision,
       adaptiveHeight,
       attempts = entryStartsAt ? 1 : 45,
+      announce = false,
     }: {
       entryStartsAt?: string;
       stopOnCapacity?: boolean;
@@ -1164,6 +1166,8 @@ export function Player({
       autoDecision?: AutoDecision;
       adaptiveHeight?: number;
       attempts?: number;
+      // Show the wait in the status while the picture is not playing.
+      announce?: boolean;
     } = {}): Promise<Prepared | null> {
       const requestedAt = performance.now();
       const capabilities = await clientCapabilities();
@@ -1256,6 +1260,7 @@ export function Player({
             throw e;
           // Waiting for room is bounded by time, not by the attempt count.
           if (makingRoom) attempt--;
+          if (makingRoom && announce) setStatus(FREEING_CAPACITY);
           await sleep(makingRoom ? 2_000 : capacity ? 1_000 : 300);
         }
       }
@@ -1626,7 +1631,7 @@ export function Player({
           await drop(prepared.value.token);
           prepared = null;
         }
-        prepared ??= await prepare();
+        prepared ??= await prepare({ announce: true });
         if (prepared && !stopped) {
           attach(prepared, true);
           if (
@@ -1655,7 +1660,7 @@ export function Player({
       try {
         await releasePending.current;
         await sleep(150);
-        const prepared = await prepare();
+        const prepared = await prepare({ announce: true });
         if (prepared && !stopped) {
           attach(prepared);
           if (

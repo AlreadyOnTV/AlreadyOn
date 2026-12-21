@@ -1184,6 +1184,9 @@ const noWorkers = async (unreleased = () => 0) => {
           refusals.push(await response.json().catch(() => ({})));
       });
       const admitted = second.waitForResponse((r) => /\/tune$/.test(r.url()) && r.status() === 201, { timeout: 60000 });
+      const freeing = second.locator(".playback-message")
+        .filter({ hasText: "Freeing up server capacity…" })
+        .waitFor({ timeout: 30000 });
       // Another channel, so the viewers cannot share one conversion.
       await second.locator(".guide-slot-box").nth(1).click();
       const tuned = await (await admitted).json();
@@ -1193,6 +1196,7 @@ const noWorkers = async (unreleased = () => 0) => {
       assert(refusals.length > 0 && refusals.every((r) => r.code === "stream_capacity" && r.makingRoom === true),
         `The waiting viewer must be told room is being made: ${JSON.stringify(refusals)}`);
       await notice;
+      await freeing;
       await first.waitForFunction(() => {
         const video = document.querySelector("video");
         return video.videoHeight === 720 && !video.paused;
