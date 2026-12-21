@@ -6,7 +6,7 @@ Startup and Quick Test measure 360p SDR capacity, then check 720p within the rem
 
 [Auto quality](PLAYBACK.md#auto-quality) steps down after sustained buffering or frame loss. Exclusive replacements substitute their admission demand while shared renditions retain normal accounting. Dashboard history shows the confirmed trigger: manual change, healthy increase, sustained frame loss or persistent buffering. It does not attribute symptoms to hardware or network bottlenecks.
 
-Quick and Full results remain separate. See Test Results shows the default backend, FFmpeg encoder and slot ceiling. Each completed case is saved immediately with its completion time. Later Full Tests run only missing cases or results at least 24 hours old. Manual Full Test asks before pausing active streams.
+Quick and Full results remain separate. See Test Results shows the default backend, FFmpeg encoder and slot ceiling. Each completed case is saved immediately with its completion time. Later Full Tests run only missing or failed cases and results at least 24 hours old. A failed sample keeps earlier validated data; time paused for host pressure does not count against sample deadlines. Manual Full Test asks before pausing active streams.
 
 Recommendation comparison uses only matching source/encoder/decode/tone-map
 pipelines and ignores concurrency differences. It recommends Full Test only when a newer quick

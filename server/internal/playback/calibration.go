@@ -10,6 +10,7 @@ import (
 
 	"github.com/alreadyonapp/alreadyon/server/internal/activity"
 	"github.com/alreadyonapp/alreadyon/server/internal/config"
+	"github.com/alreadyonapp/alreadyon/server/internal/governor"
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 )
@@ -116,7 +117,8 @@ func (c *Calibration) sample(ctx context.Context, test calibrationCase, count in
 		budget = 6 * time.Second
 		warmup, window = miniSampleWarmup, miniSampleWindow
 	}
-	trial, cancel := context.WithTimeout(ctx, budget)
+	// Count only time the governor lets benchmark processes run.
+	trial, cancel := governor.WithTimeout(governor.WithPriority(ctx, governor.PriorityBenchmark), budget)
 	defer cancel()
 	if test.resources != nil {
 		trial = context.WithValue(trial, resourceKey{}, test.resources)
@@ -484,9 +486,35 @@ func (p ProfileCapacity) completionTime() time.Time {
 	return p.MeasuredAt // Older caches recorded sample time but not case completion.
 }
 
+// recordCalibrationResult replaces the case's saved result. A failed sample
+// (for example one held by host pressure) keeps earlier validated data and is
+// left unstamped, so the next scheduled or manual run retries it.
+func recordCalibrationResult(profiles []ProfileCapacity, result ProfileCapacity, now time.Time) ([]ProfileCapacity, bool) {
+	if !result.Verified {
+		for _, prior := range profiles {
+			if prior.Verified && prior.caseKey() == result.caseKey() {
+				return profiles, false
+			}
+		}
+	} else {
+		result.LastCompleted = now
+	}
+	filtered := profiles[:0]
+	for _, prior := range profiles {
+		if prior.caseKey() != result.caseKey() {
+			filtered = append(filtered, prior)
+		}
+	}
+	return append(filtered, result), true
+}
+
 func dueFullCalibrationCases(cases []calibrationCase, profiles []ProfileCapacity, now time.Time) []calibrationCase {
 	byKey := make(map[calibrationCaseKey]time.Time, len(profiles))
 	for _, profile := range profiles {
+		// Failed samples, including older caches that stamped them, stay due.
+		if !profile.Verified {
+			continue
+		}
 		at := profile.completionTime()
 		if !at.After(now) && at.After(byKey[profile.caseKey()]) {
 			byKey[profile.caseKey()] = at
@@ -663,15 +691,14 @@ func (c *Calibration) run(ctx context.Context, full, startup bool) {
 		if !result.Verified && ctx.Err() != nil {
 			break
 		}
-		result.LastCompleted = time.Now()
-		filtered := profiles[:0]
-		for _, prior := range profiles {
-			if prior.caseKey() != result.caseKey() {
-				filtered = append(filtered, prior)
-			}
+		updated, recorded := recordCalibrationResult(profiles, result, time.Now())
+		if !recorded {
+			logging.Warn("calibration: kept validated %s %dp after a failed sample", result.SourceClass, result.TargetHeight)
+			completed++
+			continue
 		}
-		profiles = append(filtered, result)
-		record := calibrationCache{Device: device, At: result.LastCompleted, Threads: c.Tuner.Threads(), Profiles: profiles}
+		profiles = updated
+		record := calibrationCache{Device: device, At: time.Now(), Threads: c.Tuner.Threads(), Profiles: profiles}
 		if device == SettingIntel {
 			record.IntelRuntime = intelCalibrationRuntime
 		}

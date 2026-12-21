@@ -317,19 +317,46 @@ func TestFullCalibrationResumesOnlyMissingAndExpiredCases(t *testing.T) {
 	}
 	profile := func(height int, age time.Duration) ProfileCapacity {
 		return ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: height, SourceFPS: video.FrameRate,
-			LastCompleted: now.Add(-age)}
+			Verified: true, LastCompleted: now.Add(-age)}
 	}
 	history := []ProfileCapacity{profile(360, time.Hour), profile(480, 24*time.Hour), profile(720, 48*time.Hour)}
 	due := dueFullCalibrationCases(cases(), history, now)
 	if len(due) != 3 || due[0].plan.Height != 1080 || due[1].plan.Height != 720 || due[2].plan.Height != 480 {
 		t.Fatalf("expected missing then oldest cases, got %+v", due)
 	}
-	// A completed failure also counts as completed. Interrupted 720p/480p
-	// cases keep their old timestamps and are retried.
+	// A completed case is not repeated. Interrupted 720p/480p cases keep their
+	// old timestamps and are retried.
 	history = append(history, profile(1080, 0))
 	due = dueFullCalibrationCases(cases(), history, now)
 	if len(due) != 2 || due[0].plan.Height != 720 || due[1].plan.Height != 480 {
 		t.Fatalf("resume repeated a finished case: %+v", due)
+	}
+	// Older caches stamped failed samples; those cases stay due.
+	failed := profile(1080, 0)
+	failed.Verified = false
+	history[len(history)-1] = failed
+	due = dueFullCalibrationCases(cases(), history, now)
+	if len(due) != 3 || due[0].plan.Height != 1080 {
+		t.Fatalf("a failed sample was treated as fresh: %+v", due)
+	}
+}
+
+func TestFailedCalibrationSampleKeepsValidatedResultAndStaysDue(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 3, 0, 0, time.UTC)
+	verified := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720, Verified: true, Streams: 2, LastCompleted: now.Add(-25 * time.Hour)}
+	failed := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720}
+	profiles, recorded := recordCalibrationResult([]ProfileCapacity{verified}, failed, now)
+	if recorded || len(profiles) != 1 || !profiles[0].Verified || profiles[0].Streams != 2 {
+		t.Fatalf("a failed sample replaced validated data: %+v", profiles)
+	}
+	profiles, recorded = recordCalibrationResult(nil, failed, now)
+	if !recorded || len(profiles) != 1 || !profiles[0].LastCompleted.IsZero() {
+		t.Fatalf("a failed sample should be kept unstamped: %+v", profiles)
+	}
+	retry := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720, Verified: true, Streams: 1}
+	profiles, recorded = recordCalibrationResult(profiles, retry, now)
+	if !recorded || len(profiles) != 1 || !profiles[0].Verified || !profiles[0].LastCompleted.Equal(now) {
+		t.Fatalf("a successful retry should replace the failure: %+v", profiles)
 	}
 }
 
