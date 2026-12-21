@@ -120,8 +120,9 @@ func measureStreams(ctx context.Context, sample string, probe library.ProbeResul
 			state.mu.Unlock()
 		}()
 	}
-	readyDeadline := time.NewTimer(8 * time.Second)
-	defer readyDeadline.Stop()
+	// Governor holds and pauses do not count against the warm-up allowance.
+	warm, stopWarm := governor.WithTimeout(governor.WithPriority(ctx, governor.PriorityBenchmark), 8*time.Second)
+	defer stopWarm()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -137,9 +138,10 @@ func measureStreams(ctx context.Context, sample string, probe library.ProbeResul
 			break
 		}
 		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-readyDeadline.C:
+		case <-warm.Done():
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, fmt.Errorf("calibration pipeline did not warm up")
 		case <-tick.C:
 		}

@@ -6,7 +6,7 @@ Startup and Quick Test measure 360p SDR capacity, then check 720p within the rem
 
 [Auto quality](PLAYBACK.md#auto-quality) steps down after sustained buffering or frame loss. Exclusive replacements substitute their admission demand while shared renditions retain normal accounting. Dashboard history shows the confirmed trigger: manual change, healthy increase, sustained frame loss or persistent buffering. It does not attribute symptoms to hardware or network bottlenecks.
 
-Quick and Full results remain separate. See Test Results shows the default backend, FFmpeg encoder and slot ceiling. Each completed case is saved immediately with its completion time. Later Full Tests run only missing cases or results at least 24 hours old. Manual Full Test asks before pausing active streams.
+Quick and Full results remain separate. See Test Results shows the default backend, FFmpeg encoder and slot ceiling. Each completed case is saved immediately with its completion time. Later Full Tests run only missing or failed cases and results at least 24 hours old. A failed sample keeps earlier validated data; time paused for host pressure does not count against sample deadlines. Manual Full Test asks before pausing active streams.
 
 Recommendation comparison uses only matching source/encoder/decode/tone-map
 pipelines and ignores concurrency differences. It recommends Full Test only when a newer quick
@@ -25,6 +25,8 @@ Intel uses the modern oneVPL runtime for QSV. Older GPUs can use VA-API where su
 Modern and legacy OpenCL implementations coexist behind the ICD loader. GPU decode/encode availability does not imply HDR tone-mapping support; fixed-function and OpenCL paths are measured separately. Host GPU devices/drivers are still required. Hardware results require validation on each vendor's devices; synthetic probes do not certify every media format.
 
 Full Test measures the primary API's OpenCL HDR rungs independently, even when its fixed-function tone mapper is present but fails. Quick results remain usable for matching paths not yet covered by Full Test. A failed fixed-function case does not disable a separately validated OpenCL path.
+
+1080p H.264 is measured with separate 30 fps and 60 fps clips. Sources at 30 fps or below, including 24 fps, use the 30 fps results, so a failed 1080p60 case does not cap them at 720p. 60 fps sources use only 60 fps results. Alternate backends are compared on the 60 fps clip. Existing results remain valid; the next Full Test measures the new cases.
 
 HDR fixtures include static mastering/light metadata. QSV VPP is excluded for sources without that metadata because FFmpeg can otherwise skip tone mapping silently; OpenCL or CPU processing remains available.
 

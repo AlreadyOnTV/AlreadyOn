@@ -68,25 +68,32 @@ func loadBenchmarkInputs(directory string) (*benchmarkInputs, error) {
 		return nil, err
 	}
 	for _, s := range capacitySources {
-		for _, fps := range []float64{s.fps} {
+		for _, fps := range benchmarkFrameRates(s.class, s.fps) {
 			if _, ok := files[inputName(s.class, fps)]; !ok {
-				return nil, fmt.Errorf("missing benchmark input for %s", s.class)
-			}
-		}
-	}
-	for _, class := range []SourceClass{SourceHEVCPQ, SourceHEVCHLG} {
-		for _, fps := range []float64{24, 30, 60} {
-			if _, ok := files[inputName(class, fps)]; !ok {
-				return nil, fmt.Errorf("missing HDR benchmark input")
+				return nil, fmt.Errorf("missing benchmark input for %s at %g fps", s.class, fps)
 			}
 		}
 	}
 	hash := sha256.Sum256(append(raw, recipe...))
 	return &benchmarkInputs{files: files, fingerprint: hex.EncodeToString(hash[:])}, nil
 }
+
+// benchmarkFrameRates lists the prepared clips for a source class. HDR and
+// 1080p H.264 sources are measured at lower frame rates too, so 24/30 fps
+// channels are not judged by the cost of a 60 fps conversion.
+func benchmarkFrameRates(class SourceClass, fps float64) []float64 {
+	switch class {
+	case SourceHEVCPQ, SourceHEVCHLG:
+		return []float64{24, 30, 60}
+	case SourceH264HD:
+		return []float64{30, 60}
+	}
+	return []float64{fps}
+}
+
 func inputName(class SourceClass, fps float64) string {
 	name := string(class)
-	if class == SourceHEVCPQ || class == SourceHEVCHLG {
+	if class == SourceHEVCPQ || class == SourceHEVCHLG || class == SourceH264HD && fps != 60 {
 		name += "-" + strconv.FormatFloat(fps, 'f', -1, 64)
 	}
 	return name + ".mkv"

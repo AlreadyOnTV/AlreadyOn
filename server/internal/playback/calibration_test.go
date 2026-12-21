@@ -317,19 +317,46 @@ func TestFullCalibrationResumesOnlyMissingAndExpiredCases(t *testing.T) {
 	}
 	profile := func(height int, age time.Duration) ProfileCapacity {
 		return ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: height, SourceFPS: video.FrameRate,
-			LastCompleted: now.Add(-age)}
+			Verified: true, LastCompleted: now.Add(-age)}
 	}
 	history := []ProfileCapacity{profile(360, time.Hour), profile(480, 24*time.Hour), profile(720, 48*time.Hour)}
 	due := dueFullCalibrationCases(cases(), history, now)
 	if len(due) != 3 || due[0].plan.Height != 1080 || due[1].plan.Height != 720 || due[2].plan.Height != 480 {
 		t.Fatalf("expected missing then oldest cases, got %+v", due)
 	}
-	// A completed failure also counts as completed. Interrupted 720p/480p
-	// cases keep their old timestamps and are retried.
+	// A completed case is not repeated. Interrupted 720p/480p cases keep their
+	// old timestamps and are retried.
 	history = append(history, profile(1080, 0))
 	due = dueFullCalibrationCases(cases(), history, now)
 	if len(due) != 2 || due[0].plan.Height != 720 || due[1].plan.Height != 480 {
 		t.Fatalf("resume repeated a finished case: %+v", due)
+	}
+	// Older caches stamped failed samples; those cases stay due.
+	failed := profile(1080, 0)
+	failed.Verified = false
+	history[len(history)-1] = failed
+	due = dueFullCalibrationCases(cases(), history, now)
+	if len(due) != 3 || due[0].plan.Height != 1080 {
+		t.Fatalf("a failed sample was treated as fresh: %+v", due)
+	}
+}
+
+func TestFailedCalibrationSampleKeepsValidatedResultAndStaysDue(t *testing.T) {
+	now := time.Date(2026, 12, 21, 0, 3, 0, 0, time.UTC)
+	verified := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720, Verified: true, Streams: 2, LastCompleted: now.Add(-25 * time.Hour)}
+	failed := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720}
+	profiles, recorded := recordCalibrationResult([]ProfileCapacity{verified}, failed, now)
+	if recorded || len(profiles) != 1 || !profiles[0].Verified || profiles[0].Streams != 2 {
+		t.Fatalf("a failed sample replaced validated data: %+v", profiles)
+	}
+	profiles, recorded = recordCalibrationResult(nil, failed, now)
+	if !recorded || len(profiles) != 1 || !profiles[0].LastCompleted.IsZero() {
+		t.Fatalf("a failed sample should be kept unstamped: %+v", profiles)
+	}
+	retry := ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: 720, Height: 720, Verified: true, Streams: 1}
+	profiles, recorded = recordCalibrationResult(profiles, retry, now)
+	if !recorded || len(profiles) != 1 || !profiles[0].Verified || !profiles[0].LastCompleted.Equal(now) {
+		t.Fatalf("a successful retry should replace the failure: %+v", profiles)
 	}
 }
 
@@ -383,5 +410,37 @@ func TestFailedNativeToneMappingDoesNotDisplaceValidatedOpenCL(t *testing.T) {
 	selected, found = c.PreferredPipeline(source, EncoderIntelVAAPI, 1080)
 	if !found || selected.ToneMapper != "opencl" || selected.Height != 720 {
 		t.Fatalf("partial full pass discarded the working quick path: %+v found=%t", selected, found)
+	}
+}
+
+func TestFilmRateH264ClipRaisesOnlyLowFrameRateCeilings(t *testing.T) {
+	sixty := ProfileCapacity{SourceClass: SourceH264HD, SourceFPS: 60, SourceWidth: 1920, SourceHeight: 1080,
+		TargetHeight: 1080, Height: 1080, FPS: 60, Threads: 2, Verified: true, SingleSpeed: 1.1, CPUCores: 2}
+	sixtyHD := sixty
+	sixtyHD.TargetHeight, sixtyHD.Height, sixtyHD.FPS, sixtyHD.SingleSpeed, sixtyHD.Streams, sixtyHD.CPUCores = 720, 720, 30, 2.6, 4, 1
+	film := sixty
+	film.SourceFPS, film.FPS, film.SingleSpeed, film.Streams, film.CPUCores = 30, 30, 2, 2, 1
+	c := &Capacity{}
+	c.publishProfiles([]ProfileCapacity{sixty, sixtyHD, film})
+	for _, tc := range []struct {
+		fps    float64
+		height int
+	}{{24, 1080}, {30, 1080}, {60, 720}} {
+		source := sourceInfo()
+		source.Streams[0].FrameRate = tc.fps
+		got, found := c.PreferredPipeline(source, "", 1080)
+		if !found || got.Height != tc.height {
+			t.Fatalf("%gfps source ceiling %+v, want %dp", tc.fps, got, tc.height)
+		}
+	}
+	// The status summary has no source frame rate and must not show the 30 fps
+	// clip's 1080p30 result as a sustained 60 fps-source ceiling.
+	for _, sample := range c.Status().Samples {
+		if sample.Height == 1080 && sample.FPS == 30 {
+			t.Fatalf("30 fps clip leaked into the summary: %+v", c.Status().Samples)
+		}
+	}
+	if representativeComparison(SourceH264HD, 30) || !representativeComparison(SourceH264HD, 60) {
+		t.Fatal("alternate backends should compare only the 60 fps H.264 clip")
 	}
 }

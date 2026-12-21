@@ -10,6 +10,7 @@ import (
 
 	"github.com/alreadyonapp/alreadyon/server/internal/activity"
 	"github.com/alreadyonapp/alreadyon/server/internal/config"
+	"github.com/alreadyonapp/alreadyon/server/internal/governor"
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 )
@@ -116,7 +117,8 @@ func (c *Calibration) sample(ctx context.Context, test calibrationCase, count in
 		budget = 6 * time.Second
 		warmup, window = miniSampleWarmup, miniSampleWindow
 	}
-	trial, cancel := context.WithTimeout(ctx, budget)
+	// Count only time the governor lets benchmark processes run.
+	trial, cancel := governor.WithTimeout(governor.WithPriority(ctx, governor.PriorityBenchmark), budget)
 	defer cancel()
 	if test.resources != nil {
 		trial = context.WithValue(trial, resourceKey{}, test.resources)
@@ -249,9 +251,14 @@ func (c *Calibration) cases(ctx context.Context, inputs *benchmarkInputs, thread
 	return cases, nil
 }
 
+// representativeComparison bounds alternate-backend and quality trials to one
+// clip per class: 30 fps for HDR and the original 60 fps clip for 1080p H.264.
 func representativeComparison(class SourceClass, fps float64) bool {
-	if class == SourceHEVCPQ || class == SourceHEVCHLG {
+	switch class {
+	case SourceHEVCPQ, SourceHEVCHLG:
 		return fps >= 29 && fps <= 31
+	case SourceH264HD:
+		return fps >= 59
 	}
 	return true
 }
@@ -484,9 +491,35 @@ func (p ProfileCapacity) completionTime() time.Time {
 	return p.MeasuredAt // Older caches recorded sample time but not case completion.
 }
 
+// recordCalibrationResult replaces the case's saved result. A failed sample
+// (for example one held by host pressure) keeps earlier validated data and is
+// left unstamped, so the next scheduled or manual run retries it.
+func recordCalibrationResult(profiles []ProfileCapacity, result ProfileCapacity, now time.Time) ([]ProfileCapacity, bool) {
+	if !result.Verified {
+		for _, prior := range profiles {
+			if prior.Verified && prior.caseKey() == result.caseKey() {
+				return profiles, false
+			}
+		}
+	} else {
+		result.LastCompleted = now
+	}
+	filtered := profiles[:0]
+	for _, prior := range profiles {
+		if prior.caseKey() != result.caseKey() {
+			filtered = append(filtered, prior)
+		}
+	}
+	return append(filtered, result), true
+}
+
 func dueFullCalibrationCases(cases []calibrationCase, profiles []ProfileCapacity, now time.Time) []calibrationCase {
 	byKey := make(map[calibrationCaseKey]time.Time, len(profiles))
 	for _, profile := range profiles {
+		// Failed samples, including older caches that stamped them, stay due.
+		if !profile.Verified {
+			continue
+		}
 		at := profile.completionTime()
 		if !at.After(now) && at.After(byKey[profile.caseKey()]) {
 			byKey[profile.caseKey()] = at
@@ -663,15 +696,14 @@ func (c *Calibration) run(ctx context.Context, full, startup bool) {
 		if !result.Verified && ctx.Err() != nil {
 			break
 		}
-		result.LastCompleted = time.Now()
-		filtered := profiles[:0]
-		for _, prior := range profiles {
-			if prior.caseKey() != result.caseKey() {
-				filtered = append(filtered, prior)
-			}
+		updated, recorded := recordCalibrationResult(profiles, result, time.Now())
+		if !recorded {
+			logging.Warn("calibration: kept validated %s %dp after a failed sample", result.SourceClass, result.TargetHeight)
+			completed++
+			continue
 		}
-		profiles = append(filtered, result)
-		record := calibrationCache{Device: device, At: result.LastCompleted, Threads: c.Tuner.Threads(), Profiles: profiles}
+		profiles = updated
+		record := calibrationCache{Device: device, At: time.Now(), Threads: c.Tuner.Threads(), Profiles: profiles}
 		if device == SettingIntel {
 			record.IntelRuntime = intelCalibrationRuntime
 		}
@@ -725,7 +757,7 @@ func (c *Calibration) remember(mode string, cache calibrationCache) {
 
 func appendBenchmarkResults(results []BenchmarkResult, mode string, profiles []ProfileCapacity) []BenchmarkResult {
 	for _, p := range profiles {
-		name := mode + " Test · " + benchmarkPipelineLabel(p.SourceClass, p.Encoder, p.HardwareDecode, p.ToneMapper, p.Height, p.FPS)
+		name := mode + " Test · " + benchmarkPipelineLabel(p.SourceClass, p.SourceFPS, p.Encoder, p.HardwareDecode, p.ToneMapper, p.Height, p.FPS)
 		multiplier := p.SingleSpeed
 		if len(p.Speeds) > 0 {
 			multiplier = minimumSpeed(p.Speeds)
@@ -739,10 +771,11 @@ func appendBenchmarkResults(results []BenchmarkResult, mode string, profiles []P
 }
 
 func benchmarkTestLabel(test calibrationCase) string {
-	return benchmarkPipelineLabel(test.class, test.plan.Encoder, test.plan.Decoder == "hardware", test.plan.ToneMapper, test.plan.Height, test.plan.FPS)
+	video, _ := Tracks(test.source)
+	return benchmarkPipelineLabel(test.class, video.FrameRate, test.plan.Encoder, test.plan.Decoder == "hardware", test.plan.ToneMapper, test.plan.Height, test.plan.FPS)
 }
 
-func benchmarkPipelineLabel(class SourceClass, encoder string, hardwareDecode bool, toneMapper string, height int, fps float64) string {
+func benchmarkPipelineLabel(class SourceClass, sourceFPS float64, encoder string, hardwareDecode bool, toneMapper string, height int, fps float64) string {
 	device, driver := "CPU", "FFmpeg software"
 	switch encoder {
 	case EncoderIntelQSV:
@@ -762,7 +795,11 @@ func benchmarkPipelineLabel(class SourceClass, encoder string, hardwareDecode bo
 	if toneMapper != "" {
 		tone = toneMapper + " tone map"
 	}
-	return fmt.Sprintf("%s/%s - %s, %s, %s, %dp at %.0ffps", device, driver, class, decode, tone, height, fps)
+	source := string(class)
+	if sourceFPS > 0 {
+		source += fmt.Sprintf(" %.0ffps", sourceFPS)
+	}
+	return fmt.Sprintf("%s/%s - %s, %s, %s, %dp at %.0ffps", device, driver, source, decode, tone, height, fps)
 }
 
 func (c *Calibration) recommendFullLocked() bool {
@@ -830,7 +867,9 @@ func (c *Capacity) publishProfiles(profiles []ProfileCapacity) {
 	c.status.Processes = 1
 	c.status.Calibration = "representative"
 	for _, p := range profiles {
-		if !p.Verified {
+		// The summary samples carry no source frame rate, so they keep
+		// describing the 60 fps H.264 clip. Profiles still serve 24/30 fps.
+		if !p.Verified || p.SourceClass == SourceH264HD && p.SourceFPS < 59 {
 			continue
 		}
 		if p.TargetHeight == AutoCapacityHeight && p.Height == AutoCapacityHeight {
