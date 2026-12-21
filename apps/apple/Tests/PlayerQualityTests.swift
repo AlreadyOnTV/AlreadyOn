@@ -2,6 +2,7 @@ import AVFoundation
 import XCTest
 @testable import AlreadyOnCore
 
+// Exercise decoded video dimensions separately from the selected quality ceiling.
 final class PlayerQualityTests: XCTestCase {
     @MainActor
     func testCurrentQualityUsesPresentationDimensionsAndWideFilmRungs() {
