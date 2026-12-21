@@ -156,7 +156,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 			height = min(height, s.ServerCeiling)
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since, Client: s.Job.ClientKind})
 	}
 	fits := m.shareFitsLocked(fixed, byKey, candidate)
 	result := Admit(active, PlannedStream{Height: PlanQualityHeight(candidate.Plan), Ceiling: candidate.RequestedHeight, Since: now}, fits)
@@ -248,7 +248,7 @@ func (m *Manager) redistributeLocked(now time.Time) {
 			continue
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since, Client: s.Job.ClientKind})
 	}
 	if len(active) == 0 {
 		return

@@ -80,6 +80,10 @@ func TestRedistributeRaisesTogetherThenLongestWatchingFirst(t *testing.T) {
 		{"equal bumps while they fit", []PlannedStream{planned("a", 480, 1080, 0), planned("b", 480, 1080, 1)}, 8, map[string]int{"a": 1080, "b": 1080}},
 		{"one rung each, oldest first", []PlannedStream{planned("c", 480, 1080, 2), planned("a", 720, 1080, 0), planned("b", 720, 1080, 1)}, 9,
 			map[string]int{"a": 1080, "b": 1080}},
+		{"TVs, then browsers, then phones before age", []PlannedStream{
+			client(planned("phone", 720, 1080, 0), "phone"), client(planned("web", 720, 1080, 1), "web"),
+			client(planned("tv", 720, 1080, 2), "tv"), client(planned("oldtv", 720, 1080, 1), "tv")}, 13,
+			map[string]int{"oldtv": 1080, "tv": 1080}},
 		{"respects each viewer's ceiling", []PlannedStream{planned("manual", 360, 360, 0), planned("auto", 480, 720, 1)}, 16, map[string]int{"auto": 720}},
 		{"nothing spare", []PlannedStream{planned("a", 720, 1080, 0), planned("b", 720, 1080, 1)}, 4, map[string]int{}},
 	} {
@@ -89,4 +93,9 @@ func TestRedistributeRaisesTogetherThenLongestWatchingFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+func client(s PlannedStream, kind string) PlannedStream {
+	s.Client = kind
+	return s
 }

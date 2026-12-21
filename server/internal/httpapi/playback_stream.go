@@ -353,7 +353,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job.AutoQuality = adaptive
-	job.Owner, job.RequestedHeight = owner, requestedHeight
+	job.Owner, job.RequestedHeight, job.ClientKind = owner, requestedHeight, client
 	job.Burst = playback.ReadBurst(p.Clock.Now(), jobClock.Now())
 	job.Device = device
 	if p.Tuner != nil {

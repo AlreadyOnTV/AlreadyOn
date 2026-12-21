@@ -20,6 +20,22 @@ type PlannedStream struct {
 	Ceiling int
 	// Since is when its longest-watching viewer started; earlier is served first.
 	Since time.Time
+	// Client is the viewer's app kind; see raisePriority.
+	Client string
+}
+
+// raisePriority orders viewers for spare capacity: TVs first, then web
+// browsers, then phones, then unknown clients.
+func raisePriority(client string) int {
+	switch client {
+	case "tv":
+		return 0
+	case "web":
+		return 1
+	case "phone":
+		return 2
+	}
+	return 3
 }
 
 // FitsFunc reports whether a set of conversions can run together within the
@@ -90,8 +106,8 @@ func newer(i, j int, streams []PlannedStream, candidate int) bool {
 
 // Redistribute raises streams after capacity is released. While it fits,
 // every stream below its ceiling rises one rung together. Otherwise each
-// stream, longest watching first, gets at most one more rung if it still
-// fits, so the newest viewers receive the last of the spare capacity. It
+// stream gets at most one more rung if it still fits, TVs first, then web
+// browsers, then phones, and longest watching first within each kind. It
 // returns the streams whose rung changed, with their new Height.
 func Redistribute(active []PlannedStream, fits FitsFunc) []PlannedStream {
 	streams := slices.Clone(active)
@@ -115,7 +131,12 @@ func Redistribute(active []PlannedStream, fits FitsFunc) []PlannedStream {
 	for i := range order {
 		order[i] = i
 	}
-	slices.SortStableFunc(order, func(a, b int) int { return streams[a].Since.Compare(streams[b].Since) })
+	slices.SortStableFunc(order, func(a, b int) int {
+		if c := raisePriority(streams[a].Client) - raisePriority(streams[b].Client); c != 0 {
+			return c
+		}
+		return streams[a].Since.Compare(streams[b].Since)
+	})
 	for _, i := range order {
 		if !raisable(streams[i]) {
 			continue

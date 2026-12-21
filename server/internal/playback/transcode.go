@@ -38,6 +38,9 @@ type Job struct {
 	// RequestedHeight is the highest rung the viewer asked for: its manual
 	// selection or Auto's device limit. 0 when unknown.
 	RequestedHeight int
+	// ClientKind is the requesting app ("tv", "web" or "phone"; "" when
+	// unknown). It orders capacity raises.
+	ClientKind string
 	// Report is told when the runner falls back to a simpler pipeline, so the
 	// stream's plan and details stay true. It may be nil.
 	Report func(Plan, Pipeline)
