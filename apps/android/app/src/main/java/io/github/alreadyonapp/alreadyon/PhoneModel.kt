@@ -1196,8 +1196,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         }
         // Android downmixes 5.1 AAC for stereo outputs, so advertising it lets this
         // device join 5.1 conversions that browsers started for the same airing.
+        // The probe omits the bitrate: Android caps AAC at 510 kb/s in its
+        // built-in limits, which would reject the server's 512 kb/s 5.1 output
+        // although decoders handle it.
         for ((channels, bitrate) in listOf(6 to 512_000, 2 to 192_000)) {
-            if (codecs.findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, channels).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, bitrate) }) != null) {
+            if (codecs.findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, channels).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC) }) != null) {
                 audio.put(JSONObject().put("codec", "aac").put("channels", channels).put("sampleRate", 48000).put("bitrate", bitrate).put("profile", "LC").put("hls", true))
             }
         }
