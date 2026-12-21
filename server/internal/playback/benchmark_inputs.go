@@ -74,9 +74,16 @@ func loadBenchmarkInputs(directory string) (*benchmarkInputs, error) {
 			}
 		}
 	}
+	if _, ok := files[hevcSDR4KInput]; !ok {
+		return nil, fmt.Errorf("missing benchmark input %s", hevcSDR4KInput)
+	}
 	hash := sha256.Sum256(append(raw, recipe...))
 	return &benchmarkInputs{files: files, fingerprint: hex.EncodeToString(hash[:])}, nil
 }
+
+// hevcSDR4KInput measures 4K SDR HEVC, which the 1080p clip cannot cover
+// because measured results apply only to sources no larger than their clip.
+const hevcSDR4KInput = "hevc-sdr-2160p.mkv"
 
 // benchmarkFrameRates lists the prepared clips for a source class. HDR and
 // 1080p H.264 sources are measured at lower frame rates too, so 24/30 fps
