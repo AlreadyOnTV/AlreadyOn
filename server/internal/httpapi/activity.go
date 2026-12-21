@@ -101,6 +101,8 @@ func (p *PlaybackHTTP) reportActivity(w http.ResponseWriter, r *http.Request) {
 		qualityChange = "Quality successfully increased"
 	case "server_ceiling":
 		qualityChange = "Cause undetermined" // Compatibility with older clients.
+	case "shared_capacity":
+		qualityChange = "Shared with another viewer"
 	case "low_buffer":
 		qualityChange = "Low playback buffer"
 	case "draining_buffer":

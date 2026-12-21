@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -23,7 +24,17 @@ func (blockingWorker) Run(ctx context.Context, _ playback.Job) error {
 	return ctx.Err()
 }
 
-func TestSameChannelViewersShareACompatibleConversion(t *testing.T) {
+type shareFixture struct {
+	p       *PlaybackHTTP
+	manager *playback.Manager
+	handler http.Handler
+	keys    []string
+}
+
+// newShareFixture serves channel 999 from a 1080p HEVC file that every test
+// device must convert; each API key is a separate device.
+func newShareFixture(t *testing.T, devices int) shareFixture {
+	t.Helper()
 	db := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "sample.mkv")
@@ -50,34 +61,55 @@ func TestSameChannelViewersShareACompatibleConversion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	raw, _, err := auth.GenerateAPIKey(context.Background(), db, testOwnerID(t, db), "test")
-	if err != nil {
-		t.Fatal(err)
+	f := shareFixture{}
+	for i := range devices {
+		raw, _, err := auth.GenerateAPIKey(context.Background(), db, testOwnerID(t, db), "device "+strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.keys = append(f.keys, raw)
 	}
 	manager, err := playback.NewManager(t.TempDir(), clock, blockingWorker{}, playback.DefaultSettings())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer manager.Close()
-	p := NewPlaybackHTTP(db, playback.NewSessions(clock), manager)
-	p.Clock = clock
-	handler := auth.RequireAuth(db, NewRouter(t.TempDir(), t.TempDir(), db, p))
-	tune := func(body string) tuneResponse {
-		t.Helper()
-		r := httptest.NewRequest("POST", "http://localhost:19900/api/channels/999/tune", strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+raw)
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		var result tuneResponse
-		if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
-			t.Fatalf("tune: %d %s", w.Code, w.Body.String())
-		}
-		return result
+	t.Cleanup(func() { _ = manager.Close() })
+	f.manager = manager
+	f.p = NewPlaybackHTTP(db, playback.NewSessions(clock), manager)
+	f.p.Clock = clock
+	f.handler = auth.RequireAuth(db, NewRouter(t.TempDir(), t.TempDir(), db, f.p))
+	return f
+}
+
+// post sends body to path as device and returns the status and response.
+func (f shareFixture) post(device int, path, body string) (int, []byte) {
+	r := httptest.NewRequest("POST", "http://localhost:19900"+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+f.keys[device])
+	w := httptest.NewRecorder()
+	f.handler.ServeHTTP(w, r)
+	return w.Code, w.Body.Bytes()
+}
+
+func (f shareFixture) tune(t *testing.T, device int, body string) tuneResponse {
+	t.Helper()
+	code, raw := f.post(device, "/api/channels/999/tune", body)
+	var result tuneResponse
+	if code != 201 || json.Unmarshal(raw, &result) != nil {
+		t.Fatalf("tune: %d %s", code, raw)
 	}
-	device := func(kind string, width, height int, extra string) string {
-		return `{` + extra + `"capabilities":{"clientKind":"` + kind + `","hls":true,"mbps":50,"containers":["mp4"],"video":[{"codec":"h264","profile":"High","level":42,"width":` +
-			strconv.Itoa(width) + `,"height":` + strconv.Itoa(height) + `,"fps":60,"bitrate":20000000,"pixelFormat":"yuv420p"}],"audio":[{"codec":"aac","channels":2,"sampleRate":48000,"bitrate":320000}]}}`
-	}
+	return result
+}
+
+func shareDevice(kind string, width, height int, extra string) string {
+	return `{` + extra + `"capabilities":{"clientKind":"` + kind + `","hls":true,"mbps":50,"containers":["mp4"],"video":[{"codec":"h264","profile":"High","level":42,"width":` +
+		strconv.Itoa(width) + `,"height":` + strconv.Itoa(height) + `,"fps":60,"bitrate":20000000,"pixelFormat":"yuv420p"}],"audio":[{"codec":"aac","channels":2,"sampleRate":48000,"bitrate":320000}]}}`
+}
+
+func TestSameChannelViewersShareACompatibleConversion(t *testing.T) {
+	f := newShareFixture(t, 1)
+	manager := f.manager
+	tune := func(body string) tuneResponse { t.Helper(); return f.tune(t, 0, body) }
+	device := shareDevice
 	tv := tune(device("tv", 1920, 1080, `"maxHeight":1080,`))
 	if tv.Plan.Height != 1080 {
 		t.Fatalf("tv plan = %+v", tv.Plan)
@@ -91,5 +123,63 @@ func TestSameChannelViewersShareACompatibleConversion(t *testing.T) {
 	small := tune(device("phone", 1280, 720, ""))
 	if _, renditions, _ := manager.Counts(); small.Plan.Height > 720 || renditions != 2 {
 		t.Fatalf("incompatible device: plan=%dp renditions=%d", small.Plan.Height, renditions)
+	}
+}
+
+func TestNewViewerWaitsWhileAnotherLowersItsQuality(t *testing.T) {
+	f := newShareFixture(t, 2)
+	// Room for 1440 rungs of conversion: one 1080p stream, or two at 720p.
+	f.manager.SetAdmissionPolicy(func(active []playback.Job, candidate playback.Job) error {
+		total := playback.PlanQualityHeight(candidate.Plan)
+		for _, job := range active {
+			total += playback.PlanQualityHeight(job.Plan)
+		}
+		if total > 1440 {
+			return playback.ErrBusy
+		}
+		return nil
+	})
+	tv := f.tune(t, 0, shareDevice("tv", 1920, 1080, `"maxHeight":1080,`))
+	tvSession, err := f.p.Sessions.Validate(tv.Token, 999)
+	if err != nil || tv.Plan.Height != 1080 || tv.ServerCeiling != 0 {
+		t.Fatalf("tv = %+v, %v", tv.Plan, err)
+	}
+	// A 720p-only phone cannot share the 1080p conversion.
+	phone := shareDevice("phone", 1280, 720, `"maxHeight":720,`)
+	code, raw := f.post(1, "/api/channels/999/tune", phone)
+	if code != 503 || !strings.Contains(string(raw), `"makingRoom":true`) || !strings.Contains(string(raw), `"code":"stream_capacity"`) {
+		t.Fatalf("phone = %d %s", code, raw)
+	}
+	status := func() tuneResponse {
+		t.Helper()
+		code, raw := f.post(0, "/api/playback/status", `{"token":"`+tv.Token+`","channelId":999}`)
+		var result tuneResponse
+		if code != 200 || json.Unmarshal(raw, &result) != nil {
+			t.Fatalf("status = %d %s", code, raw)
+		}
+		return result
+	}
+	if ceiling := status().ServerCeiling; ceiling != 720 {
+		t.Fatalf("tv ceiling = %d", ceiling)
+	}
+	if code, raw = f.post(1, "/api/channels/999/tune", phone); code != 503 || !strings.Contains(string(raw), `"makingRoom":true`) {
+		t.Fatalf("phone retry before the TV lowered = %d %s", code, raw)
+	}
+	// The TV's replacement is held to the ceiling even when it asks for more.
+	lowered := f.tune(t, 0, shareDevice("tv", 1920, 1080, `"maxHeight":1080,"replacementToken":"`+tv.Token+`",`))
+	if lowered.Plan.Height != 720 || lowered.ServerCeiling != 720 {
+		t.Fatalf("replacement = %dp ceiling %d", lowered.Plan.Height, lowered.ServerCeiling)
+	}
+	f.manager.Release(tvSession.StreamKey, tvSession.ID)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if processes, _, _ := f.manager.Counts(); processes == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("old TV conversion did not stop")
+		}
+	}
+	if admitted := f.tune(t, 1, phone); admitted.Plan.Height != 720 || admitted.ServerCeiling != 0 {
+		t.Fatalf("phone = %dp ceiling %d", admitted.Plan.Height, admitted.ServerCeiling)
 	}
 }

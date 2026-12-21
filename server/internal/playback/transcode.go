@@ -32,6 +32,12 @@ type Job struct {
 	Device           string        // DRI render node for a hardware encoder
 	Threads          int           // CPU threads for decoding and filtering; 0 is DefaultThreads
 	Details          Details       // what the player shows about this stream; not used to run FFmpeg
+	// Owner identifies the device and channel requesting the stream, so a
+	// room reservation made for it is honoured on its retry.
+	Owner string
+	// RequestedHeight is the highest rung the viewer asked for: its manual
+	// selection or Auto's device limit. 0 when unknown.
+	RequestedHeight int
 	// Report is told when the runner falls back to a simpler pipeline, so the
 	// stream's plan and details stay true. It may be nil.
 	Report func(Plan, Pipeline)

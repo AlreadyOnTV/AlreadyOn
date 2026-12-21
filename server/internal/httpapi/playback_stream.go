@@ -68,6 +68,9 @@ type tuneResponse struct {
 	Details playback.Details `json:"details"`
 	// Runtime contains process-scoped live diagnostics for remux/transcode.
 	Runtime playback.RuntimeStats `json:"runtime"`
+	// ServerCeiling, when set, is the highest quality rung the server asks this
+	// viewer to use so another viewer fits. Clients replace the stream to follow.
+	ServerCeiling int `json:"serverCeiling,omitempty"`
 }
 
 type autoDecision struct {
@@ -85,7 +88,7 @@ func (d *autoDecision) logFields() string {
 	}
 	reason := d.Reason
 	switch reason {
-	case "healthy", "server_ceiling", "low_buffer", "draining_buffer", "dropped_frames", "buffering":
+	case "healthy", "server_ceiling", "shared_capacity", "low_buffer", "draining_buffer", "dropped_frames", "buffering":
 	default:
 		reason = "unreported"
 	}
@@ -165,6 +168,22 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 			body.Capabilities.AutoMaxHeight = start
 		} else {
 			body.Capabilities.AutoMaxHeight = min(maximum, max(floor, body.Capabilities.AutoMaxHeight))
+		}
+	}
+	requestedHeight := body.MaxHeight
+	if requestedHeight == 0 {
+		requestedHeight = maximum
+	}
+	// A viewer asked to make room for another, or waiting for that room, stays
+	// within the server's ceiling whatever it requests.
+	owner := fmt.Sprintf("%d/%d", auth.PrincipalID(r.Context()), id)
+	if ceiling := p.shareCeiling(owner, body.ReplacementToken, auth.PrincipalID(r.Context()), id); ceiling > 0 {
+		if body.MaxHeight > 0 {
+			body.MaxHeight = min(body.MaxHeight, ceiling)
+		} else if body.Capabilities.AutoMaxHeight > 0 {
+			body.Capabilities.AutoMaxHeight = min(body.Capabilities.AutoMaxHeight, ceiling)
+		} else {
+			body.MaxHeight = ceiling
 		}
 	}
 	adaptive := body.MaxHeight == 0 && body.Capabilities.AutoMaxHeight > 0
@@ -334,6 +353,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job.AutoQuality = adaptive
+	job.Owner, job.RequestedHeight = owner, requestedHeight
 	job.Burst = playback.ReadBurst(p.Clock.Now(), jobClock.Now())
 	job.Device = device
 	if p.Tuner != nil {
@@ -431,6 +451,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		logging.Info("stream shared: %s: session=%s joined %dp rendition with %d viewer(s); own plan was %dp",
 			label, s.ID[:min(8, len(s.ID))], playback.PlanQualityHeight(shared.Plan), shared.Viewers, playback.PlanQualityHeight(plan))
 		key = shared.Key
+		p.Manager.CancelRoom(owner)
 		return joined, true
 	}
 	var stream playback.ManagedStream
@@ -444,6 +465,18 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, playback.ErrBusy) {
 		if stream, joined = join(floor); joined {
 			err = nil
+		}
+	}
+	// Before settling for less itself, a new viewer asks higher-quality
+	// conversions to step down, but never below playback.ShareFloorHeight.
+	if errors.Is(err, playback.ErrBusy) && replace == nil && plan.Mode != "direct" {
+		if height, roomErr := p.Manager.MakeRoom(job); errors.Is(roomErr, playback.ErrMakingRoom) {
+			logAuto("making_room", 0)
+			p.Sessions.Revoke(token)
+			logging.Info("stream waiting: %s: other viewers are lowering their quality so this %dp stream fits", label, height)
+			w.Header().Set("Retry-After", "2")
+			writeJSON(w, 503, map[string]any{"error": "making room for this stream; retry shortly", "code": "stream_capacity", "makingRoom": true})
+			return
 		}
 	}
 	// Keep the same grant while trying cheaper measured rungs on an initial tune.
@@ -553,6 +586,23 @@ func (p *PlaybackHTTP) replacementSession(capabilities playback.Capabilities, to
 	return &session, nil
 }
 
+// shareCeiling is the server's quality limit for this tune: the rung held for
+// a waiting viewer, or the ceiling of the stream it replaces. 0 means none.
+func (p *PlaybackHTTP) shareCeiling(owner, replacementToken string, principalID, channelID int64) int {
+	ceiling := p.Manager.RoomHeight(owner)
+	if replacementToken == "" {
+		return ceiling
+	}
+	previous, err := p.Sessions.Validate(replacementToken, channelID)
+	if err != nil || previous.KeyID != principalID || previous.StreamKey == "" {
+		return ceiling
+	}
+	if stream, err := p.Manager.Inspect(previous.StreamKey, previous.ID); err == nil && stream.ServerCeiling > 0 && (ceiling == 0 || stream.ServerCeiling < ceiling) {
+		ceiling = stream.ServerCeiling
+	}
+	return ceiling
+}
+
 func channelLabel(ctx context.Context, db *sql.DB, id int64) string {
 	var number int
 	var name string
@@ -596,7 +646,7 @@ func (p *PlaybackHTTP) tuneResult(r *http.Request, s playback.Session, token str
 		value := toProgramResponse(resolved)
 		program = &value
 	}
-	return tuneResponse{ChannelNumber: c.Number, ChannelName: c.Name, Program: program, Session: s, Token: token, MediaURL: fmt.Sprintf("%s/media/%d", base, s.ChannelID), URL: fmt.Sprintf("%s/media/%d/%s?token=%s", base, s.ChannelID, name, url.QueryEscape(token)), HLSOrigin: origin, Plan: j.Plan, Ready: ready, ServerTime: p.Clock.Now(), EntryStartsAt: j.Entry.StartsAt, EntryEndsAt: j.Entry.EndsAt, SourceOffsetSeconds: j.Entry.SourceOffsetSeconds, StreamOffsetSeconds: j.Offset.Seconds(), MediaFileID: j.Entry.MediaFileID, Kind: string(j.Entry.Kind), PresentationDelaySeconds: playback.PresentationDelay.Seconds(), DurationSeconds: j.Source.DurationSeconds, SourceHeight: sourceHeight(j.Source), UHD: p.hardwareEncoderWorks(r.Context()), AudioTracks: playback.AudioTracks(j.Source), Subtitles: playback.SourceSubtitles(r.Context(), p.DB, j.Path, j.Source), Details: j.Details, Runtime: stream.Runtime, ReportsQualityChange: true}, nil
+	return tuneResponse{ChannelNumber: c.Number, ChannelName: c.Name, Program: program, Session: s, Token: token, MediaURL: fmt.Sprintf("%s/media/%d", base, s.ChannelID), URL: fmt.Sprintf("%s/media/%d/%s?token=%s", base, s.ChannelID, name, url.QueryEscape(token)), HLSOrigin: origin, Plan: j.Plan, Ready: ready, ServerTime: p.Clock.Now(), EntryStartsAt: j.Entry.StartsAt, EntryEndsAt: j.Entry.EndsAt, SourceOffsetSeconds: j.Entry.SourceOffsetSeconds, StreamOffsetSeconds: j.Offset.Seconds(), MediaFileID: j.Entry.MediaFileID, Kind: string(j.Entry.Kind), PresentationDelaySeconds: playback.PresentationDelay.Seconds(), DurationSeconds: j.Source.DurationSeconds, SourceHeight: sourceHeight(j.Source), UHD: p.hardwareEncoderWorks(r.Context()), AudioTracks: playback.AudioTracks(j.Source), Subtitles: playback.SourceSubtitles(r.Context(), p.DB, j.Path, j.Source), Details: j.Details, Runtime: stream.Runtime, ReportsQualityChange: true, ServerCeiling: stream.ServerCeiling}, nil
 }
 
 func sourceHeight(src library.ProbeResult) int {

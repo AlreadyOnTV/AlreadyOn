@@ -1,0 +1,138 @@
+package playback
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// newRoomManager admits conversions while the sum of their rungs stays within
+// budget, a stand-in for the calibrated capacity model.
+func newRoomManager(t *testing.T, budget int) (*Manager, *testClock) {
+	t.Helper()
+	clock := &testClock{now: time.Now()}
+	settings := DefaultSettings()
+	settings.MaxProcesses, settings.LeaseSeconds = 4, 120
+	m, err := NewManager(t.TempDir(), clock, workerFunc(func(ctx context.Context, _ Job) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	m.SetAdmissionPolicy(func(active []Job, candidate Job) error {
+		total := PlanQualityHeight(candidate.Plan)
+		for _, job := range active {
+			total += PlanQualityHeight(job.Plan)
+		}
+		if total > budget {
+			return ErrBusy
+		}
+		return nil
+	})
+	return m, clock
+}
+
+func roomJob(owner string, height, requested int) Job {
+	return Job{Path: "/media/a.mkv", Owner: owner, RequestedHeight: requested, Plan: sharedPlan(height*16/9/2*2, height, 4000000)}
+}
+
+func waitStopped(t *testing.T, m *Manager, processes int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if active, _, _ := m.Counts(); active <= processes {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("conversion did not stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestMakeRoomLowersAndHoldsCapacityUntilTheViewerSwitches(t *testing.T) {
+	m, _ := newRoomManager(t, 2400)
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 2160, 2160)); err != nil {
+		t.Fatal(err)
+	}
+	phone := roomJob("phone/1", 1080, 1080)
+	if _, err := m.Acquire(t.Context(), "phone", "phone-1", phone); !errors.Is(err, ErrBusy) {
+		t.Fatalf("phone admitted beside 4K: %v", err)
+	}
+	if height, err := m.MakeRoom(phone); !errors.Is(err, ErrMakingRoom) || height != 1080 {
+		t.Fatalf("make room = %d, %v", height, err)
+	}
+	if tv, _ := m.Inspect("tv", "tv-1"); tv.ServerCeiling != 1080 {
+		t.Fatalf("tv ceiling = %d", tv.ServerCeiling)
+	}
+	if m.RoomHeight("phone/1") != 1080 {
+		t.Fatal("phone has no reservation")
+	}
+	// Until the TV switches, the waiting phone is not admitted and its
+	// reserved place is not given to a third viewer.
+	if _, err := m.Acquire(t.Context(), "phone", "phone-2", phone); !errors.Is(err, ErrBusy) {
+		t.Fatalf("phone admitted before the TV lowered: %v", err)
+	}
+	if _, err := m.MakeRoom(phone); !errors.Is(err, ErrMakingRoom) {
+		t.Fatalf("retry replanned: %v", err)
+	}
+	if _, err := m.Acquire(t.Context(), "web", "web-1", roomJob("web/2", 480, 1080)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("third viewer took the reserved place: %v", err)
+	}
+	// The TV follows its ceiling with a quality replacement, which keeps it.
+	lowered, err := m.AcquireReplacement(t.Context(), "tv-1080", "tv-2", "tv", "tv-1", roomJob("tv/1", 1080, 2160))
+	if err != nil {
+		t.Fatalf("lowered replacement refused: %v", err)
+	}
+	if lowered.ServerCeiling != 1080 {
+		t.Fatalf("replacement ceiling = %d", lowered.ServerCeiling)
+	}
+	m.Release("tv", "tv-1")
+	waitStopped(t, m, 1)
+	admitted, err := m.Acquire(t.Context(), "phone", "phone-3", phone)
+	if err != nil {
+		t.Fatalf("phone refused after the TV lowered: %v", err)
+	}
+	if admitted.ServerCeiling != 0 || m.RoomHeight("phone/1") != 0 {
+		t.Fatalf("phone ceiling = %d, reservation = %d", admitted.ServerCeiling, m.RoomHeight("phone/1"))
+	}
+}
+
+func TestMakeRoomWithdrawsUnfollowedCeilingsAndRefusesAtTheFloor(t *testing.T) {
+	m, clock := newRoomManager(t, 1600)
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 1080, 1080)); err != nil {
+		t.Fatal(err)
+	}
+	phone := roomJob("phone/1", 1080, 1080)
+	if height, err := m.MakeRoom(phone); !errors.Is(err, ErrMakingRoom) || height != 720 {
+		t.Fatalf("make room = %d, %v", height, err)
+	}
+	clock.advance(RoomTimeout + time.Second)
+	m.Sweep()
+	if tv, _ := m.Inspect("tv", "tv-1"); tv.ServerCeiling != 0 {
+		t.Fatalf("expired ceiling kept: %d", tv.ServerCeiling)
+	}
+	// A viewer that ignored a ceiling is not asked again; the newcomer can
+	// still reserve a lower rung that fits beside it.
+	if height, err := m.MakeRoom(phone); !errors.Is(err, ErrMakingRoom) || height != 480 {
+		t.Fatalf("make room beside an unresponsive viewer = %d, %v", height, err)
+	}
+	if tv, _ := m.Inspect("tv", "tv-1"); tv.ServerCeiling != 0 {
+		t.Fatalf("unresponsive viewer lowered again: %d", tv.ServerCeiling)
+	}
+
+	m2, _ := newRoomManager(t, 900)
+	if _, err := m2.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 720, 720)); err != nil {
+		t.Fatal(err)
+	}
+	// 480 + 480 still exceeds the budget: refuse without lowering anyone.
+	if _, err := m2.MakeRoom(roomJob("phone/1", 720, 720)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("admitted below the floor: %v", err)
+	}
+	if tv, _ := m2.Inspect("tv", "tv-1"); tv.ServerCeiling != 0 || m2.RoomHeight("phone/1") != 0 {
+		t.Fatalf("refusal changed state: ceiling %d", tv.ServerCeiling)
+	}
+}
