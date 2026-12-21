@@ -59,6 +59,8 @@ public final class PlaybackController: ObservableObject {
     public var qualityHeights: [Int] { capabilities.snapshot.qualityHeights }
     @Published public private(set) var maxHeight = 0
     @Published public private(set) var currentQuality: String?
+    /// Tests shorten the capacity window; production uses PlaybackRecovery's default.
+    var capacityRetryWindow = PlaybackRecovery.capacityRetryWindow
 
     public var qualityHeading: String {
         Self.qualityHeading(selection: maxHeight, currentQuality: currentQuality)
@@ -221,6 +223,7 @@ public final class PlaybackController: ObservableObject {
         task = Task {
             await previous?.value
             var failures = 0
+            var capacitySince: ContinuousClock.Instant?
             var forceEncode = false
             var expired = 0
             while !Task.isCancelled {
@@ -235,6 +238,7 @@ public final class PlaybackController: ObservableObject {
                 do {
                     try await playEntry(selection, forceEncode: forceEncode, report: report)
                     failures = 0
+                    capacitySince = nil
                     expired = 0
                     forceEncode = false
                 } catch Boundary.expiredBeforePlayback {
@@ -262,7 +266,11 @@ public final class PlaybackController: ObservableObject {
                         onSessionExpired?(selection.client)
                         return
                     }
-                    guard let delay = PlaybackRecovery.delay(for: error, failures: failures) else {
+                    let capacity = PlaybackRecovery.isCapacityRefusal(error)
+                    if capacity { capacitySince = capacitySince ?? ContinuousClock.now } else { capacitySince = nil }
+                    let capacityElapsed = capacitySince.map { $0.duration(to: ContinuousClock.now) } ?? .zero
+                    guard let delay = PlaybackRecovery.delay(for: error, failures: failures, capacityElapsed: capacityElapsed,
+                                                             capacityWindow: capacityRetryWindow) else {
                         state = .failed(response?.localizedDescription ?? (error as? PlaybackProblem)?.localizedDescription
                                         ?? PlaybackProblem.player.localizedDescription)
                         return
@@ -274,8 +282,13 @@ public final class PlaybackController: ObservableObject {
                         }
                         forceEncode = true
                     }
-                    failures += 1
-                    state = .recovering
+                    // A brief capacity refusal is part of tuning, not a lost connection.
+                    if capacity {
+                        state = .tuning
+                    } else {
+                        failures += 1
+                        state = .recovering
+                    }
                     try? await Task.sleep(for: delay)
                 }
             }

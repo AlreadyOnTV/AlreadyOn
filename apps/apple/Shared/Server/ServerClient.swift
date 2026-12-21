@@ -336,7 +336,7 @@ public final class ServerClient: Sendable {
         switch (status, code) {
         case (_, "server_starting"): message = "The server is starting. Try again shortly."
         case (_, "stream_limit"): message = "All streams for this account are in use."
-        case (503, "stream_capacity"): message = "The server is busy. Try again shortly."
+        case (503, "stream_capacity"): message = "Server is at capacity"
         case (422, "server_capacity_measurement_unavailable"):
             message = "The server needs a capacity measurement for this conversion. Ask the owner to run the capacity test."
         case (422, "server_capacity_unsustainable"):

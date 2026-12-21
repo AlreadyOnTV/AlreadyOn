@@ -35,6 +35,17 @@ final class PlaybackDelayTests: XCTestCase {
         }
     }
 
+    func testCapacityRefusalRetriesOnlyWithinItsWindow() throws {
+        let url = try XCTUnwrap(URL(string: "https://fixture.alreadyon.test/api/channels/101/tune"))
+        let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil,
+                                                  headerFields: ["Retry-After": "1"]))
+        let error = ServerClient.failure(reply, path: url.path, data: Data(#"{"code":"stream_capacity"}"#.utf8))
+        XCTAssertEqual(error.localizedDescription, "Server is at capacity")
+        // The ordinary five-failure budget does not shorten the capacity window.
+        XCTAssertEqual(PlaybackRecovery.delay(for: error, failures: 8, capacityElapsed: .seconds(9)), .seconds(1))
+        XCTAssertNil(PlaybackRecovery.delay(for: error, failures: 0, capacityElapsed: .seconds(10)))
+    }
+
     func testTemporaryFailuresAndRejectedMedia() {
         XCTAssertEqual(PlaybackRecovery.delay(for: URLError(.timedOut), failures: 0), .seconds(5))
         XCTAssertEqual(PlaybackRecovery.delay(for: PlaybackProblem.player, failures: 0), .seconds(5))

@@ -3,7 +3,21 @@ import Foundation
 // Each retry obtains a fresh lease. Never retry a rejected media URL,
 // a challenged account or a conversion the server cannot sustain.
 enum PlaybackRecovery {
-    static func delay(for error: Error, failures: Int) -> Duration? {
+    // Covers a just-released conversion finishing teardown during channel
+    // changes. A longer refusal means the server is full, so playback stops.
+    static let capacityRetryWindow: Duration = .seconds(10)
+
+    static func isCapacityRefusal(_ error: Error) -> Bool {
+        (error as? ServerError).map { $0.status == 503 && $0.code == "stream_capacity" } ?? false
+    }
+
+    /// `capacityElapsed` is the time since the first consecutive capacity refusal.
+    static func delay(for error: Error, failures: Int, capacityElapsed: Duration = .zero,
+                      capacityWindow: Duration = PlaybackRecovery.capacityRetryWindow) -> Duration? {
+        if isCapacityRefusal(error), let response = error as? ServerError {
+            guard capacityElapsed < capacityWindow else { return nil }
+            return .seconds(max(1, min(response.retryAfter ?? 1, 5)))
+        }
         guard failures < 5 else { return nil }
         if let response = error as? ServerError {
             guard !response.isSessionExpired, [401, 409, 410, 503].contains(response.status) else { return nil }

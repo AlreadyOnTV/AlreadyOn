@@ -7,22 +7,28 @@ import XCTest
 // The fixture enforces a single active token even across manual retries.
 final class PlaybackRecoveryTests: XCTestCase {
     @MainActor
-    func testCapacityRetriesRespectDelayReleaseEachLeaseAndStop() async throws {
-        let api = RecoveryAPI(Array(repeating: .busy, count: 6) + [.accountLimit])
+    func testSustainedCapacityShowsServerAtCapacityAndStopsRetrying() async throws {
+        let api = RecoveryAPI(Array(repeating: .busy, count: 4) + [.accountLimit])
         let start = ContinuousClock.now
-        let controller = try tune(api)
+        let controller = try tune(api, capacityWindow: .milliseconds(2500))
         defer { controller.stop() }
-        _ = try await failure(controller)
-        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(5))
+        let message = try await failure(controller)
+        XCTAssertEqual(message, "Server is at capacity")
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), .seconds(2))
         let automatic = await api.heights
-        XCTAssertEqual(automatic, Array(repeating: 0, count: 6))
+        XCTAssertEqual(automatic, Array(repeating: 0, count: 4))
         XCTAssertNil(controller.player.currentItem)
+        // A full server stays idle until the viewer retries.
+        try await Task.sleep(for: .milliseconds(1500))
+        let idle = await api.heights
+        XCTAssertEqual(idle.count, 4)
+        XCTAssertEqual(controller.state, .failed(message))
 
         controller.retry()
-        let message = try await failure(controller)
-        XCTAssertTrue(message.lowercased().contains("account"))
+        let next = try await failure(controller)
+        XCTAssertTrue(next.lowercased().contains("account"))
         let releases = await api.released
-        XCTAssertEqual(releases, Array(1...7))
+        XCTAssertEqual(releases, Array(1...5))
     }
 
     @MainActor
@@ -31,10 +37,10 @@ final class PlaybackRecoveryTests: XCTestCase {
         let controller = try tune(api)
         defer { controller.stop() }
         let limit = ContinuousClock.now + .seconds(10)
-        while controller.state == .tuning && ContinuousClock.now < limit {
+        while await api.heights.isEmpty && ContinuousClock.now < limit {
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertEqual(controller.state, .recovering)
+        XCTAssertEqual(controller.state, .tuning)
         controller.selectQuality(360)
         let manual = try await failure(controller)
         XCTAssertEqual(controller.maxHeight, 360)
@@ -69,7 +75,7 @@ final class PlaybackRecoveryTests: XCTestCase {
     }
 
     @MainActor
-    private func tune(_ api: RecoveryAPI) throws -> PlaybackController {
+    private func tune(_ api: RecoveryAPI, capacityWindow: Duration = PlaybackRecovery.capacityRetryWindow) throws -> PlaybackController {
         let client = ServerClient(syntheticStore: SessionStore(synthetic: true)) {
             try await api.respond($0)
         }
@@ -80,6 +86,7 @@ final class PlaybackRecoveryTests: XCTestCase {
             #"{"id":1,"name":"Test","audienceTier":"adult","hasPin":false}"#.utf8
         ))
         let controller = PlaybackController()
+        controller.capacityRetryWindow = capacityWindow
         controller.tune(channel: channel, profile: profile, client: client)
         return controller
     }
