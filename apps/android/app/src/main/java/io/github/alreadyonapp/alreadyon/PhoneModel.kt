@@ -1194,8 +1194,12 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     .put("pixelFormat", "yuv420p10le").put("container", "mp4").put("colorTransfer", description))
             }
         }
-        if (codecs.findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, 2).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, 192000) }) != null) {
-            audio.put(JSONObject().put("codec", "aac").put("channels", 2).put("sampleRate", 48000).put("bitrate", 192000).put("profile", "LC").put("hls", true))
+        // Android downmixes 5.1 AAC for stereo outputs, so advertising it lets this
+        // device join 5.1 conversions that browsers started for the same airing.
+        for ((channels, bitrate) in listOf(6 to 512_000, 2 to 192_000)) {
+            if (codecs.findDecoderForFormat(MediaFormat.createAudioFormat("audio/mp4a-latm", 48000, channels).apply { setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC); setInteger(MediaFormat.KEY_BIT_RATE, bitrate) }) != null) {
+                audio.put(JSONObject().put("codec", "aac").put("channels", channels).put("sampleRate", 48000).put("bitrate", bitrate).put("profile", "LC").put("hls", true))
+            }
         }
         // MP4 permits direct HDR when video, audio and the connection all support the source.
         capabilities = JSONObject().put("hls", true).put("containers", JSONArray().put("mp4")).put("video", video).put("audio", audio).put("mbps", 0)
