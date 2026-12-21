@@ -30,7 +30,7 @@ final class ViewerModel: ObservableObject {
     @Published var addressInput = ""
     @Published var showPlayer = false
 
-    let playback = PlaybackController()
+    let playback: PlaybackController
     let synthetic: Bool
     private let defaults: UserDefaults
     private var client: ServerClient?
@@ -55,11 +55,13 @@ final class ViewerModel: ObservableObject {
         #if targetEnvironment(simulator)
         if let address = ServerClient.syntheticAddress {
             synthetic = true
+            playback = PlaybackController()
             if !ProcessInfo.processInfo.arguments.contains("-SyntheticManualEntry") { addressInput = address.host }
             return
         }
         #endif
         synthetic = false
+        playback = PlaybackController(defaults: defaults)
         addressInput = defaults.string(forKey: Key.recentServer) ?? ""
     }
 
@@ -454,6 +456,7 @@ final class ViewerModel: ObservableObject {
         self.isPaused = false
         self.channels = guide
         self.lockedProfile = nil
+        playback.loadQualityPreferences(origin: api.origin)
         self.stage = .guide
         var saved = savedServer(for: api.address) ?? RememberedServer(name: serverName)
         saved.lastProfile = profile.id

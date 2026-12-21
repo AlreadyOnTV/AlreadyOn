@@ -6,6 +6,7 @@ import { APP_VERSION } from "../version";
 import { apiFetch } from "../api/access";
 import { clientCapabilities } from "./capabilities";
 import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
+import { clampAutoHeight, learnedQualityHeight, readQualityPreference, updateQualityPreference } from "./qualityPreference";
 import { BROWSER_CODEC_MESSAGE, CodecHelp } from "./CodecHelp";
 import { responsivePlaylistLoader } from "./playlistLoader";
 import { PlayerControls } from "./PlayerControls";
@@ -26,10 +27,6 @@ import {
   subtitleVariant,
   type Cue,
 } from "./subtitles";
-import {
-  readQuality,
-  writeQuality,
-} from "../users/deviceStorage";
 import { useUsers } from "../users/UsersContext";
 import type { AudioTrack, PlaybackSession, SubtitleTrack } from "./types";
 import "./Player.css";
@@ -420,14 +417,9 @@ export function Player({
       );
     else setSubtitleChoice(profileLanguage);
   };
-  const stored = useMemo(() => readQuality(currentUserId), [currentUserId]);
-  const [chosen, setChosen] = useState<{
-    profileId: number;
-    value: number;
-  } | null>(null);
+  const [quality, setQuality] = useState(() => readQualityPreference().selection);
   const [clientQualityMax, setClientQualityMax] = useState(1080);
   const clientQualityMaxRef = useRef(clientQualityMax);
-  const quality = chosen?.profileId === currentUserId ? chosen.value : stored;
   const qualitySession = session?.channelId === channelId ? session : undefined;
   const sourceVideo = qualitySession?.details?.sourceVideo;
   const outputVideo = qualitySession?.details?.outputVideo;
@@ -440,12 +432,10 @@ export function Player({
   const autoQualityHeight = useRef(720);
   const manualQuality = useRef<number | null>(null);
   const chooseQuality = (height: number) => {
-    const resetAuto = height === 0 && autoQualityHeight.current !== 720;
-    if (height === 0) autoQualityHeight.current = 720;
-    writeQuality(currentUserId, height);
-    setChosen({ profileId: currentUserId, value: height });
+    if (height === 0) autoQualityHeight.current = readQualityPreference().autoHeight;
+    updateQualityPreference({ selection: height });
+    setQuality(height);
     if (height !== qualityRef.current) manualQuality.current = height;
-    if (resetAuto && qualityRef.current === 0) void api.current?.requality(true);
   };
 
   useEffect(() => {
@@ -523,7 +513,7 @@ export function Player({
     // Only the viewer's own pause counts: a paused player stays paused when new
     // data arrives or the next program starts.
     let userPaused = false;
-    autoQualityHeight.current = 720;
+    autoQualityHeight.current = readQualityPreference().autoHeight;
     const qualityAdapter = new AutoQualityAdapter();
     const viewerId = Array.from(
       crypto.getRandomValues(new Uint8Array(16)),
@@ -997,6 +987,24 @@ export function Player({
       seek();
       void video.play().catch(refused);
     };
+    const rememberPlayingQuality = () => {
+      if (stopped || moving || !started || !current || current.quality !== qualityRef.current ||
+          video.paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.dataset.firstPictureMs) return;
+      const { value, quality, autoMaxHeight } = current;
+      const source = value.details?.sourceVideo;
+      const sourceHeight = source ? qualityRungHeight(source.width, source.height) : value.sourceHeight;
+      if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      const outputHeight = qualityRungHeight(video.videoWidth, video.videoHeight);
+      const planned = value.details?.outputVideo;
+      // A manual HLS ladder can present a temporary low rung before its main picture.
+      if (value.plan.lowHeight && planned && outputHeight < qualityRungHeight(planned.width, planned.height)) return;
+      const learned = learnedQualityHeight(autoQualityHeight.current, quality || autoMaxHeight,
+        sourceHeight, outputHeight, clientQualityMaxRef.current);
+      if (learned !== autoQualityHeight.current) {
+        autoQualityHeight.current = learned;
+        updateQualityPreference({ autoHeight: learned });
+      }
+    };
     const playing = () => {
       if (current?.qualityChange) {
         lastQualityChange = current.qualityChange;
@@ -1008,6 +1016,7 @@ export function Player({
           performance.now() - Number(video.dataset.startupStartedAt),
         );
       }
+      rememberPlayingQuality();
       thaw();
       setPaused(false);
       clearTimeout(waiting);
@@ -1080,6 +1089,7 @@ export function Player({
     video.addEventListener("loadedmetadata", ready);
     video.addEventListener("canplay", ready);
     video.addEventListener("playing", playing);
+    video.addEventListener("resize", rememberPlayingQuality);
     video.addEventListener("error", failed);
     video.addEventListener("waiting", stalled);
     video.addEventListener("timeupdate", position);
@@ -1125,6 +1135,7 @@ export function Player({
       autoReplacement = false,
       replacementToken,
       autoDecision,
+      adaptiveHeight,
       attempts = entryStartsAt ? 1 : 45,
     }: {
       entryStartsAt?: string;
@@ -1132,6 +1143,7 @@ export function Player({
       autoReplacement?: boolean;
       replacementToken?: string;
       autoDecision?: AutoDecision;
+      adaptiveHeight?: number;
       attempts?: number;
     } = {}): Promise<Prepared | null> {
       const requestedAt = performance.now();
@@ -1144,7 +1156,7 @@ export function Player({
       for (let attempt = 0; attempt < attempts; attempt++) {
         if (stopped) return null;
         const maxHeight = qualityRef.current;
-        const autoMaxHeight = maxHeight === 0 ? autoQualityHeight.current : 0;
+        const autoMaxHeight = maxHeight === 0 ? clampAutoHeight(adaptiveHeight ?? autoQualityHeight.current, maximum) : 0;
         const audio = { ...audioRef.current };
         const tunedCapabilities = {
           ...capabilities,
@@ -1397,7 +1409,6 @@ export function Player({
       swapping = true;
       const previous = current;
       const oldAutoHeight = autoQualityHeight.current;
-      if (adaptiveHeight !== undefined) autoQualityHeight.current = adaptiveHeight;
       let released = false;
       let adopted = false;
       try {
@@ -1408,6 +1419,7 @@ export function Player({
             autoReplacement: adaptiveHeight !== undefined,
             replacementToken: adaptiveHeight !== undefined ? current.value.token : undefined,
             autoDecision: decision,
+            adaptiveHeight,
           });
         } catch (e) {
           if (
@@ -1438,14 +1450,10 @@ export function Player({
           // owned by another viewer instead of leaving the settings change pending.
           fresh = await prepare({ attempts: 8 });
         }
-        if (!fresh) {
-          if (adaptiveHeight !== undefined) autoQualityHeight.current = oldAutoHeight;
-          return;
-        }
+        if (!fresh) return;
         const old = current;
         if (stopped) return;
-        if (adaptiveHeight !== undefined && pendingManualQuality) {
-          if (qualityRef.current === 0 && autoQualityHeight.current === adaptiveHeight) autoQualityHeight.current = 720;
+        if (adaptiveHeight !== undefined && (pendingManualQuality || qualityRef.current !== 0 || fresh.quality !== 0)) {
           await drop(fresh.value.token);
           return;
         }
@@ -1457,7 +1465,6 @@ export function Player({
           if (fresh.value.mediaFileId !== old.value.mediaFileId ||
               fresh.value.entryStartsAt !== old.value.entryStartsAt ||
               (adaptiveHeight - oldHeight) * (newHeight - oldHeight) <= 0) {
-            autoQualityHeight.current = oldAutoHeight;
             await drop(fresh.value.token);
             return;
           }
@@ -1474,6 +1481,7 @@ export function Player({
           old.autoMaxHeight = fresh.autoMaxHeight;
           old.audio = fresh.audio;
           showQualityDowngrade(fresh);
+          rememberPlayingQuality();
           await drop(fresh.value.token);
         } else {
           clearTimeout(prefetch);
@@ -1503,7 +1511,6 @@ export function Player({
         }
       } catch (e) {
         if (adaptiveHeight !== undefined) {
-          if (qualityRef.current === 0) autoQualityHeight.current = oldAutoHeight;
           return;
         }
         if (released) {
@@ -1533,8 +1540,6 @@ export function Player({
         !stopped &&
         current &&
         (current.quality !== qualityRef.current ||
-          current.autoMaxHeight !==
-            (qualityRef.current === 0 ? autoQualityHeight.current : 0) ||
           current.audio !== JSON.stringify(audioRef.current))
       )
         void requality();
@@ -1558,7 +1563,9 @@ export function Player({
         let prepared = next ? await next : null;
         if (
           prepared &&
-          (prepared.audio !== JSON.stringify(audioRef.current) ||
+          (prepared.quality !== qualityRef.current ||
+            prepared.autoMaxHeight !== (qualityRef.current === 0 ? clampAutoHeight(autoQualityHeight.current, clientQualityMaxRef.current) : 0) ||
+            prepared.audio !== JSON.stringify(audioRef.current) ||
             Date.parse(prepared.value.entryEndsAt) <=
               wallTime() - liveDelay() * 1000)
         ) {
@@ -1570,8 +1577,6 @@ export function Player({
           attach(prepared, true);
           if (
             prepared.quality !== qualityRef.current ||
-            prepared.autoMaxHeight !==
-              (qualityRef.current === 0 ? autoQualityHeight.current : 0) ||
             prepared.audio !== JSON.stringify(audioRef.current)
           )
             setTimeout(() => void requality(), 0);
@@ -1600,8 +1605,6 @@ export function Player({
           attach(prepared);
           if (
             prepared.quality !== qualityRef.current ||
-            prepared.autoMaxHeight !==
-              (qualityRef.current === 0 ? autoQualityHeight.current : 0) ||
             prepared.audio !== JSON.stringify(audioRef.current)
           )
             setTimeout(() => void requality(), 0);
@@ -1631,6 +1634,7 @@ export function Player({
       video.removeEventListener("loadedmetadata", ready);
       video.removeEventListener("canplay", ready);
       video.removeEventListener("playing", playing);
+      video.removeEventListener("resize", rememberPlayingQuality);
       video.removeEventListener("error", failed);
       video.removeEventListener("waiting", stalled);
       video.removeEventListener("timeupdate", position);

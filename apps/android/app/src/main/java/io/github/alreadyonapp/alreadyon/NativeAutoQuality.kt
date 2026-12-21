@@ -13,6 +13,28 @@ internal fun qualityRungHeight(width: Int, height: Int): Int {
     return qualityHeights.firstOrNull { abs(it - fittedHeight) <= 2 } ?: fittedHeight
 }
 
+// Invalid persisted preferences fall back to the platform's cold-start setting.
+internal fun normalizeQualityPreference(height: Int, default: Int, minimum: Int, maximum: Int): Int {
+    val selected = height.takeIf { it in qualityHeights } ?: default
+    if (selected == 0) return 0
+    return selected.coerceIn(minimum, maximum)
+}
+
+// A low-resolution source alone says nothing about the ceiling the device can sustain.
+internal fun successfulQualityRung(output: Int, source: Int, requested: Int, serverLimited: Boolean,
+    hdr: Boolean, minimum: Int, maximum: Int, previous: Int, ladderMain: Int = 0): Int? {
+    if (output <= 0 || requested <= 0) return null
+    val rung = qualityHeights.lastOrNull { it <= output && it in minimum..maximum } ?: return null
+    val sourceRung = qualityHeights.lastOrNull { it <= source && it <= maximum } ?: 0
+    val mainRung = qualityHeights.lastOrNull { it <= ladderMain && it <= maximum } ?: 0
+    // A manual HLS ladder can temporarily decode its low rendition before reaching the main stream.
+    if (rung < mainRung) return null
+    val sourceLimited = if (source > 0) sourceRung <= rung else !serverLimited
+    if (rung < requested && sourceLimited && rung <= previous) return null
+    if (output > requested && !hdr) return null
+    return rung
+}
+
 internal data class NativeAutoDecision(val reason: String, val bufferMs: Long, val bufferDropMs: Long,
     val droppedFrames: Int) {
     fun toJson(): JSONObject = JSONObject().put("reason", reason).put("bufferMs", bufferMs)

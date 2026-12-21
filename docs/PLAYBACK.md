@@ -28,7 +28,7 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 
 ## Auto quality
 
-| Device | Minimum | Auto start |
+| Device | Minimum | Auto start before learning |
 | --- | ---: | ---: |
 | Android phone or tablet | 240p | 480p |
 | Browser | 360p | 720p |
@@ -40,7 +40,9 @@ Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conve
 
 Android quality replacements can start preparing ahead of the current position; the player switches only after the active picture catches up. SDR replacements use a hidden surface until then.
 
-The manual ceiling carries across channels. At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
+Each device remembers its quality selection and last successfully played quality for that server across channels, app restarts and browser reloads. Auto starts at the remembered tier, within current decoder, network and server limits, and continues adjusting while watching. The table above applies to a device with no learned setting. A lower-resolution source alone does not erase a higher learned tier. Manual selections persist until changed; successful manual playback can inform the next Auto tune. Browser site-data removal or app-data removal resets these preferences.
+
+At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
 
 When a manual selection exceeds the server's measured conversion capability, the player explains the downgrade in the same overlay used for Tuning, then continues at the supported output. The requested ceiling remains available for the next programme. Manual changes keep the working picture while preparing the replacement; Auto adaptation stays disabled outside Auto.
 

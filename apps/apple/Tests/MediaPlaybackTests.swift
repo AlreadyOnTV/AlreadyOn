@@ -59,7 +59,10 @@ final class MediaPlaybackTests: XCTestCase {
         let profile = try ServerClient.decode(Profile.self, data: Data(
             #"{"id":1,"name":"Test","audienceTier":"adult","hasPin":false}"#.utf8
         ))
-        let controller = PlaybackController()
+        let suite = "MediaPlaybackQuality-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = PlaybackController(defaults: defaults)
         controller.player.isMuted = true
         defer { controller.stop() }
         controller.tune(channel: channel, profile: profile, client: client)
@@ -103,6 +106,10 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertEqual(item.presentationSize.width, 320, accuracy: 1)
         XCTAssertEqual(item.presentationSize.height, 180, accuracy: 1)
         XCTAssertEqual(controller.qualityHeading, "Quality (Auto 240p)")
+        let recorded = QualityPreferences(defaults: defaults).record(for: address.origin)
+        // The transcoded fixture represents a downscaled higher-resolution source.
+        // Direct/remux fixtures play the original low-resolution source.
+        XCTAssertEqual(recorded.learnedHeight, mode == .transcode ? 240 : nil)
         XCTAssertEqual(controller.state, .playing)
         if handoff {
             // No user selection. The next entry must arrive via a new lease
@@ -237,6 +244,8 @@ private actor MediaAPI {
          "ready":\(ready),"plan":{"mode":"\(mode.rawValue)"},"mediaFileId":\(following ? 43 : 42),
          "serverTime":"2026-05-01T\(now)Z","entryStartsAt":"2026-05-01T\(start)Z",
          "entryEndsAt":"2026-05-01T\(end)Z","sourceOffsetSeconds":2,"presentationDelaySeconds":8,
+         "sourceHeight":\(mode == .transcode ? 1080 : 180),
+         "details":{"sourceVideo":{"width":\(mode == .transcode ? 1920 : 320),"height":\(mode == .transcode ? 1080 : 180)}},
          "streamOffsetSeconds":4,"hlsOrigin":\(date.map { "\"\($0)\"" } ?? "null")}
         """.utf8)
     }

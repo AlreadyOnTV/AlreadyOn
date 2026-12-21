@@ -7,7 +7,6 @@
 // which is enough to discard any in-memory draft and show the
 // last-saved values again.
 import { useState } from "react";
-import { reloadKeepingQuality } from "../../users/deviceStorage";
 
 export default function SettingsActions({
   hasChanges,
@@ -24,7 +23,7 @@ export default function SettingsActions({
     setError(null);
     try {
       await onSave();
-      reloadKeepingQuality();
+      window.location.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save changes");
       setSaving(false);
@@ -38,7 +37,7 @@ export default function SettingsActions({
         <button className="admin-btn" disabled={!hasChanges || saving} onClick={handleSave}>
           {saving ? "Saving…" : "Save Changes"}
         </button>
-        <button className="admin-btn admin-btn-secondary" onClick={reloadKeepingQuality}>
+        <button className="admin-btn admin-btn-secondary" onClick={() => window.location.reload()}>
           Cancel
         </button>
       </div>

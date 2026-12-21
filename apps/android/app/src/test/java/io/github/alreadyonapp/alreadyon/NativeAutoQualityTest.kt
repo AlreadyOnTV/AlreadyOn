@@ -9,6 +9,44 @@ import androidx.media3.common.C
 import org.junit.Test
 
 class NativeAutoQualityTest {
+    @Test fun startupPreferencesClampToSupportedRungs() {
+        assertEquals(0, normalizeQualityPreference(0, 0, 360, 2160))
+        assertEquals(0, normalizeQualityPreference(-1, 0, 360, 2160))
+        assertEquals(480, normalizeQualityPreference(0, 480, 240, 2160))
+        assertEquals(720, normalizeQualityPreference(123, 720, 360, 2160))
+        assertEquals(1080, normalizeQualityPreference(2160, 720, 360, 1080))
+        assertEquals(360, normalizeQualityPreference(240, 720, 360, 2160))
+    }
+
+    @Test fun successfulQualityRemembersAdoptedOutputButPreservesHigherSourceCeilings() {
+        fun learn(output: Int, source: Int, requested: Int, capped: Boolean = false, hdr: Boolean = false, previous: Int = 720) =
+            successfulQualityRung(output, source, requested, capped, hdr, 360, 2160, previous)
+        assertEquals(720, learn(720, 1080, 720))
+        assertEquals(1080, learn(1080, 2160, 1080))
+        assertEquals(480, learn(480, 2160, 1080))
+        assertNull(learn(480, 480, 720, capped = true))
+        assertNull(learn(480, 540, 720, capped = true))
+        assertEquals(480, learn(480, 720, 1080, capped = true))
+        assertEquals(480, learn(480, 0, 1080, capped = true))
+        assertNull(learn(480, 480, 1080))
+        assertEquals(480, learn(480, 480, 1080, previous = 360))
+        assertNull(learn(0, 2160, 720))
+        assertNull(learn(360, 0, 720))
+        assertNull(learn(2160, 2160, 720))
+        assertEquals(2160, learn(2160, 2160, 720, hdr = true))
+        assertEquals(1080, successfulQualityRung(2160, 2160, 720, false, true, 360, 1080, 720))
+    }
+
+    @Test fun manualLadderWaitsForTheMainDecodedRendition() {
+        fun learn(output: Int) = successfulQualityRung(output, 2160, 1080, false, false,
+            360, 2160, 720, ladderMain = 1080)
+        assertNull(learn(480))
+        assertNull(learn(720))
+        assertEquals(1080, learn(1080))
+        assertEquals(720, successfulQualityRung(720, 2160, 1080, true, false,
+            360, 2160, 1080, ladderMain = 720))
+    }
+
     @Test fun replacementWaitsForTheOutgoingPositionAndEnoughPlaylist() {
         assertFalse(replacementPositionAvailable(999, 1000, 2000))
         assertTrue(replacementPositionAvailable(1000, 1000, 2000))

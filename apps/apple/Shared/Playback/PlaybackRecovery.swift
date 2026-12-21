@@ -29,15 +29,19 @@ struct PlaybackProgress {
         lastAdvance = now
     }
 
-    mutating func observe(_ seconds: Double, now: ContinuousClock.Instant) throws {
+    @discardableResult
+    mutating func observe(_ seconds: Double, now: ContinuousClock.Instant) throws -> Bool {
+        var advanced = false
         if seconds.isFinite {
             if let previous = position, seconds > previous {
                 lastAdvance = now
                 advancing = true
+                advanced = true
             }
             // Small backward corrections must not repeatedly count the same frame.
             position = max(position ?? seconds, seconds)
         }
         guard now < lastAdvance + .seconds(15) else { throw PlaybackProblem.timeout }
+        return advanced
     }
 }
