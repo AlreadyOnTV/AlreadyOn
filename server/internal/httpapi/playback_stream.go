@@ -177,7 +177,8 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	// A viewer asked to make room for another, or waiting for that room, stays
 	// within the server's ceiling whatever it requests.
 	owner := fmt.Sprintf("%d/%d", auth.PrincipalID(r.Context()), id)
-	if ceiling := p.shareCeiling(owner, body.ReplacementToken, auth.PrincipalID(r.Context()), id); ceiling > 0 {
+	serverCeiling := p.shareCeiling(owner, body.ReplacementToken, auth.PrincipalID(r.Context()), id)
+	if ceiling := serverCeiling; ceiling > 0 {
 		if body.MaxHeight > 0 {
 			body.MaxHeight = min(body.MaxHeight, ceiling)
 		} else if body.Capabilities.AutoMaxHeight > 0 {
@@ -441,12 +442,12 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		joinLimit = maximum
 	}
 	explained := false
-	join := func(minHeight int) (playback.ManagedStream, bool) {
-		if replace != nil || plan.Mode == "direct" {
+	join := func(minHeight, maxHeight int) (playback.ManagedStream, bool) {
+		if plan.Mode == "direct" {
 			return playback.ManagedStream{}, false
 		}
 		shareable := p.Manager.Shareable(e, path, job.Offset)
-		shared, ok := playback.BestShared(shareable, plan, source, body.Capabilities, minHeight, joinLimit)
+		shared, ok := playback.BestShared(shareable, plan, source, body.Capabilities, minHeight, maxHeight)
 		if !ok && !explained {
 			explained = true
 			for _, candidate := range shareable {
@@ -462,7 +463,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		if !ok || shared.Key == key {
 			return playback.ManagedStream{}, false
 		}
-		joined, joinErr := p.Manager.Join(shared.Key, s.ID)
+		joined, joinErr := p.Manager.Join(shared.Key, s.ID, joinLimit)
 		if joinErr != nil {
 			return playback.ManagedStream{}, false
 		}
@@ -490,13 +491,21 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	var stream playback.ManagedStream
 	joined := false
 	if replace != nil {
-		stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, replace.StreamKey, replace.ID, job)
-	} else if stream, joined = join(playback.PlanQualityHeight(plan)); !joined {
+		// Viewers of a shared conversion change quality together: the first
+		// to follow starts the replacement and the others join it, up to the
+		// server's ceiling.
+		planned := playback.PlanQualityHeight(plan)
+		if !p.Manager.MovesTogether(replace.StreamKey) {
+			stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, replace.StreamKey, replace.ID, job)
+		} else if stream, joined = join(planned, max(planned, serverCeiling)); !joined {
+			stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, replace.StreamKey, replace.ID, job)
+		}
+	} else if stream, joined = join(playback.PlanQualityHeight(plan), joinLimit); !joined {
 		stream, err = p.Manager.Acquire(r.Context(), key, s.ID, job)
 	}
 	// When full, any compatible conversion at or above the client floor beats refusing.
-	if errors.Is(err, playback.ErrBusy) {
-		if stream, joined = join(floor); joined {
+	if errors.Is(err, playback.ErrBusy) && replace == nil {
+		if stream, joined = join(floor, joinLimit); joined {
 			err = nil
 		}
 	}

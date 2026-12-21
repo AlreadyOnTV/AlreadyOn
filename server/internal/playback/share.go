@@ -40,10 +40,23 @@ func (m *Manager) Shareable(entry schedule.Entry, path string, offset time.Durat
 	return shared
 }
 
+// MovesTogether reports whether the stream under key has several viewers or
+// is a shared conversion the server asked to change quality. Such viewers
+// should join the first one's quality replacement rather than each starting
+// their own.
+func (m *Manager) MovesTogether(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.streams[key]
+	return s != nil && (s.moving || len(s.leases) > 1)
+}
+
 // Join leases an existing live rendition to viewer. Unlike Acquire it never
 // starts a conversion, so a rendition that ended since Shareable is reported
-// as os.ErrNotExist rather than restarted under a mismatched key.
-func (m *Manager) Join(key, viewer string) (ManagedStream, error) {
+// as os.ErrNotExist rather than restarted under a mismatched key. limit is
+// the highest rung the viewer can follow when the server raises the
+// rendition (0 = no limit).
+func (m *Manager) Join(key, viewer string, limit int) (ManagedStream, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -56,7 +69,7 @@ func (m *Manager) Join(key, viewer string) (ManagedStream, error) {
 	if _, exists := s.leases[viewer]; !exists && m.viewerCount() >= m.settings.MaxViewers {
 		return ManagedStream{}, ErrBusy
 	}
-	s.leases[viewer] = streamLease{expires: m.clock.Now().Add(m.settings.Lease())}
+	s.leases[viewer] = streamLease{expires: m.clock.Now().Add(m.settings.Lease()), limit: limit}
 	return s.ManagedStream, nil
 }
 

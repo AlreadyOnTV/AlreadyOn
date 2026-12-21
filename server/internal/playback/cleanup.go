@@ -35,6 +35,10 @@ type ManagedStream struct {
 
 type streamLease struct {
 	expires time.Time
+	// limit is the highest rung a viewer that joined someone else's
+	// conversion can follow (its manual choice or decoder ceiling); 0 for the
+	// viewer whose own job started the conversion.
+	limit int
 }
 
 type managed struct {
@@ -52,6 +56,22 @@ type managed struct {
 	// ignoresCeiling marks a viewer that did not follow a server ceiling
 	// before a room reservation expired (an older client).
 	ignoresCeiling bool
+	// moving marks a shared conversion the server asked to change quality.
+	// Its viewers move together: the first replacement takes its capacity and
+	// the others join that replacement (see AcquireReplacement).
+	moving bool
+}
+
+// raiseCeiling is the highest rung a capacity raise may give s: its job's
+// limit, lowered to what every joined viewer can follow.
+func (s *managed) raiseCeiling() int {
+	ceiling := s.Job.raiseCeiling()
+	for _, lease := range s.leases {
+		if lease.limit > 0 && (ceiling == 0 || lease.limit < ceiling) {
+			ceiling = lease.limit
+		}
+	}
+	return ceiling
 }
 
 // Manager owns private output, workers and viewer leases. Its clock and worker
@@ -164,9 +184,11 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		if _, exists := s.leases[viewer]; !exists && s.replacement != nil {
 			return ManagedStream{}, ErrBusy
 		}
-		if _, exists := s.leases[viewer]; !exists && m.viewerCount() >= m.settings.MaxViewers {
+		existing, exists := s.leases[viewer]
+		if !exists && m.viewerCount() >= m.settings.MaxViewers {
 			return ManagedStream{}, ErrBusy
 		}
+		lease.limit = existing.limit
 		s.leases[viewer] = lease
 		return s.ManagedStream, nil
 	}
@@ -182,7 +204,7 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		occupiedCost += jobResourceCost(r)
 	}
 	var replaced *managed
-	if old := m.streams[oldKey]; old != nil && oldKey != key && !old.closing && old.Err == nil && old.replacement == nil && len(old.leases) == 1 {
+	if old := m.streams[oldKey]; old != nil && oldKey != key && !old.closing && old.Err == nil && old.replacement == nil && (len(old.leases) == 1 || old.moving) {
 		lease, owned := old.leases[oldViewer]
 		if owned && m.clock.Now().Before(lease.expires) {
 			replaced = old

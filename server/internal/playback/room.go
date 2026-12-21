@@ -145,9 +145,9 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 		if s.cost == 0 || s.Done {
 			continue
 		}
-		// Shared and mid-switch conversions, and viewers that ignored an
-		// earlier ceiling, keep their quality.
-		if len(s.leases) != 1 || s.closing || s.replacement != nil || s.replaces != nil || s.ignoresCeiling {
+		// Mid-switch conversions and viewers that ignored an earlier ceiling
+		// keep their quality. Shared conversions are lowered as one stream.
+		if s.closing || s.replacement != nil || s.replaces != nil || s.ignoresCeiling {
 			fixed = append(fixed, ceilingJob(s.Job, s.ServerCeiling))
 			continue
 		}
@@ -156,7 +156,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 			height = min(height, s.ServerCeiling)
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
 	}
 	fits := m.shareFitsLocked(fixed, byKey, candidate)
 	result := Admit(active, PlannedStream{Height: PlanQualityHeight(candidate.Plan), Ceiling: candidate.RequestedHeight, Since: now}, fits)
@@ -171,6 +171,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 		logging.Info("capacity shared: asking the viewer of %s to lower %dp to %dp so another viewer fits",
 			filepath.Base(s.Job.Path), PlanQualityHeight(s.Job.Plan), lowered.Height)
 		s.ServerCeiling = lowered.Height
+		s.moving = len(s.leases) > 1
 	}
 	m.rooms[candidate.Owner] = room
 	m.raiseAfter = now.Add(RaiseCooldown)
@@ -218,6 +219,7 @@ func (m *Manager) restoreRoomLocked(room *roomReservation, unresponsive bool) {
 			continue
 		}
 		s.ServerCeiling = previous
+		s.moving = false
 		s.ignoresCeiling = s.ignoresCeiling || unresponsive
 	}
 }
@@ -250,13 +252,13 @@ func (m *Manager) redistributeLocked(now time.Time) {
 			height = min(height, s.ServerCeiling)
 		}
 		// Only a lowered viewer that can follow a new ceiling is raised.
-		if s.ServerCeiling == 0 || s.Job.raiseCeiling() <= height || len(s.leases) != 1 || s.closing ||
+		if s.ServerCeiling == 0 || s.raiseCeiling() <= height || s.closing ||
 			s.replacement != nil || s.replaces != nil || s.ignoresCeiling {
 			fixed = append(fixed, ceilingJob(s.Job, s.ServerCeiling))
 			continue
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
 	}
 	if len(active) == 0 {
 		return
@@ -264,7 +266,9 @@ func (m *Manager) redistributeLocked(now time.Time) {
 	for _, raised := range Redistribute(active, m.shareFitsLocked(fixed, byKey, Job{})) {
 		s := byKey[raised.Key]
 		ceiling := raised.Height
-		if ceiling >= s.Job.raiseCeiling() {
+		// The ceiling is lifted only once nothing but the job's own limit
+		// binds; a joined viewer's lower limit stays as the ceiling.
+		if limit := s.raiseCeiling(); ceiling >= limit && limit == s.Job.raiseCeiling() {
 			ceiling = 0
 		}
 		// A viewer that has not yet followed an earlier raise keeps it, unrepeated.
@@ -274,6 +278,7 @@ func (m *Manager) redistributeLocked(now time.Time) {
 		logging.Info("capacity shared: capacity is free again; raising the viewer of %s from %dp to %dp",
 			filepath.Base(s.Job.Path), min(PlanQualityHeight(s.Job.Plan), s.ServerCeiling), raised.Height)
 		s.ServerCeiling = ceiling
+		s.moving = len(s.leases) > 1
 		m.raiseAfter = now.Add(RaiseCooldown)
 	}
 }

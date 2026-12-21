@@ -113,7 +113,7 @@ func TestManagerJoinsOnlyLiveRenditionsOfTheSameAiring(t *testing.T) {
 	if shared := m.Shareable(sameAiring, "/media/a.mkv", 5*time.Second); len(shared) != 2 {
 		t.Fatalf("shareable after the replacement's start = %+v", shared)
 	}
-	if _, err := m.Join("tv", "phone"); err != nil {
+	if _, err := m.Join("tv", "phone", 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, renditions, viewers := m.Counts(); renditions != 3 || viewers != 4 {
@@ -123,7 +123,7 @@ func TestManagerJoinsOnlyLiveRenditionsOfTheSameAiring(t *testing.T) {
 	if _, err := m.Inspect("tv", "phone"); err != nil {
 		t.Fatalf("owner leaving stopped the joined viewer: %v", err)
 	}
-	if _, err := m.Join("missing", "phone"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := m.Join("missing", "phone", 0); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("join of a vanished rendition = %v", err)
 	}
 	if _, renditions, _ := m.Counts(); renditions != 3 {

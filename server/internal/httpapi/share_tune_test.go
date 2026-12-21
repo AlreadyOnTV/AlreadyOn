@@ -209,3 +209,36 @@ func TestAutoStepUpThatPlansNoHigherIsRefused(t *testing.T) {
 		t.Fatalf("processes=%d renditions=%d attainable=%d err=%v", processes, renditions, stream.Job.AttainableHeight, err)
 	}
 }
+
+func TestSharedViewersFollowALoweredConversionTogether(t *testing.T) {
+	f := newShareFixture(t, 3)
+	f.manager.SetAdmissionPolicy(func(active []playback.Job, candidate playback.Job) error {
+		total := playback.PlanQualityHeight(candidate.Plan)
+		for _, job := range active {
+			total += playback.PlanQualityHeight(job.Plan)
+		}
+		if total > 1440 {
+			return playback.ErrBusy
+		}
+		return nil
+	})
+	tvDevice := shareDevice("tv", 1920, 1080, `"maxHeight":1080,`)
+	tv := f.tune(t, 0, tvDevice)
+	phone := f.tune(t, 1, shareDevice("phone", 1920, 1080, ""))
+	if _, renditions, viewers := f.manager.Counts(); renditions != 1 || viewers != 2 {
+		t.Fatalf("phone did not share: renditions=%d viewers=%d", renditions, viewers)
+	}
+	// A 720p-only newcomer asks the shared 1080p conversion to step down.
+	if code, raw := f.post(2, "/api/channels/999/tune", shareDevice("web", 1280, 720, `"maxHeight":720,`)); code != 503 || !strings.Contains(string(raw), `"makingRoom":true`) {
+		t.Fatalf("newcomer = %d %s", code, raw)
+	}
+	lowered := f.tune(t, 0, shareDevice("tv", 1920, 1080, `"maxHeight":1080,"replacementToken":"`+tv.Token+`",`))
+	if lowered.Plan.Height != 720 {
+		t.Fatalf("tv replacement = %dp", lowered.Plan.Height)
+	}
+	// The phone joins the TV's replacement instead of starting a third conversion.
+	followed := f.tune(t, 1, shareDevice("phone", 1920, 1080, `"replacementToken":"`+phone.Token+`",`))
+	if processes, renditions, _ := f.manager.Counts(); followed.Plan.Height != 720 || processes != 2 || renditions != 2 {
+		t.Fatalf("phone = %dp, processes=%d renditions=%d", followed.Plan.Height, processes, renditions)
+	}
+}

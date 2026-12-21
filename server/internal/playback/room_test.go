@@ -244,3 +244,43 @@ func TestRaiseStopsAtTheAttainableHeight(t *testing.T) {
 		t.Fatalf("limited attainable = %d", got.Job.AttainableHeight)
 	}
 }
+
+func TestSharedConversionIsLoweredAndRaisedTogether(t *testing.T) {
+	m, clock := newRoomManager(t, 1500)
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 1080, 2160)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Join("tv", "phone-1", 1080); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.MakeRoom(roomJob("web/1", 1080, 1080)); !errors.Is(err, ErrMakingRoom) {
+		t.Fatalf("shared conversion not lowered: %v", err)
+	}
+	tv, _ := m.Inspect("tv", "tv-1")
+	if tv.ServerCeiling == 0 || tv.ServerCeiling >= 1080 || !m.MovesTogether("tv") {
+		t.Fatalf("ceiling = %d, moving = %t", tv.ServerCeiling, m.MovesTogether("tv"))
+	}
+	// The first viewer to follow takes the shared conversion's capacity; the
+	// other joins its replacement.
+	lowered := roomJob("tv/1", tv.ServerCeiling, 2160)
+	if _, err := m.AcquireReplacement(t.Context(), "tv-low", "tv-2", "tv", "tv-1", lowered); err != nil {
+		t.Fatalf("shared replacement refused: %v", err)
+	}
+	if _, err := m.Join("tv-low", "phone-2", 1080); err != nil {
+		t.Fatal(err)
+	}
+	m.Release("tv", "tv-1")
+	m.Release("tv", "phone-1")
+	waitStopped(t, m, 1)
+	if _, err := m.Acquire(t.Context(), "web", "web-1", roomJob("web/1", 1500-tv.ServerCeiling, 1080)); err != nil {
+		t.Fatalf("newcomer refused after the shared viewers lowered: %v", err)
+	}
+	m.Release("web", "web-1")
+	waitStopped(t, m, 1)
+	// The raise stops at the phone's 1080p limit instead of the TV's 4K.
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	if got, _ := m.Inspect("tv-low", "tv-2"); got.ServerCeiling != 1080 {
+		t.Fatalf("raised ceiling = %d, want the joined phone's 1080p", got.ServerCeiling)
+	}
+}
