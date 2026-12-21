@@ -1137,6 +1137,78 @@ const noWorkers = async (unreleased = () => 0) => {
     console.log("PASS: same-channel viewers join a compatible conversion; a lower rendition is never joined");
   }
 
+  // A new viewer that cannot share waits while a higher-quality viewer steps
+  // down to its server ceiling, instead of being refused.
+  async function makingRoom() {
+    seed("sharing");
+    const admin = await browser.newContext();
+    const setup = await admin.newPage();
+    await login(setup);
+    await leave(setup);
+    const settings = await (await admin.request.get(url + "/api/settings/playback")).json();
+    const workers = () =>
+      cp.spawnSync("pgrep", ["-a", "-P", process.env.PLAYBACK_TEST_SERVER_PID], { encoding: "utf8" })
+        .stdout.split("\n").filter((line) => /ffmpeg/.test(line)).length;
+    const viewers = [];
+    const viewer = async (maxHeight) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      await forceEncode(page, maxHeight);
+      trackGrants(page);
+      await login(page);
+      viewers.push({ context, page });
+      return page;
+    };
+    try {
+      assert((await admin.request.put(url + "/api/settings/playback", {
+        data: { ...settings, autoProcesses: false, maxProcesses: 4, ladder: false },
+      })).ok(), "Allow independent conversions");
+      assert((await admin.request.put(url + "/api/test/capacity?profile=sharing")).ok(), "Install sharing capacity");
+      const first = await viewer(1080);
+      await first.locator(".guide-slot-box").first().click();
+      await first.waitForFunction(() => {
+        const video = document.querySelector("video");
+        return video.videoHeight === 1080 && !video.paused && video.readyState >= 3;
+      }, null, { timeout: 30000 });
+      const notice = first.locator(".playback-message")
+        .filter({ hasText: "Sharing the server with another viewer. Lowering quality to 720p" })
+        .waitFor({ timeout: 30000 });
+      const second = await viewer(720);
+      const refusals = [];
+      second.on("response", async (response) => {
+        if (/\/tune$/.test(response.url()) && response.status() === 503)
+          refusals.push(await response.json().catch(() => ({})));
+      });
+      const admitted = second.waitForResponse((r) => /\/tune$/.test(r.url()) && r.status() === 201, { timeout: 60000 });
+      // Another channel, so the viewers cannot share one conversion.
+      await second.locator(".guide-slot-box").nth(1).click();
+      const tuned = await (await admitted).json();
+      const plan = tuned.plan;
+      assert(tuned.channelId !== 998, "The second viewer must tune the other channel");
+      assert(plan.height === 720, `The waiting viewer must get its 720p stream: ${JSON.stringify(plan)}`);
+      assert(refusals.length > 0 && refusals.every((r) => r.code === "stream_capacity" && r.makingRoom === true),
+        `The waiting viewer must be told room is being made: ${JSON.stringify(refusals)}`);
+      await notice;
+      await first.waitForFunction(() => {
+        const video = document.querySelector("video");
+        return video.videoHeight === 720 && !video.paused;
+      }, null, { timeout: 30000 });
+      await playing(second);
+      assert(workers() === 2, `Expected the two 720p conversions only, got ${workers()} workers`);
+      assert(!(await second.getByRole("alert").filter({ hasText: "Server is at capacity" }).isVisible()),
+        "A viewer that was given room must not see the capacity message");
+      for (const { page } of viewers) await leavePlaying(page);
+      await noWorkers(unreleased);
+    } finally {
+      for (const { context } of viewers) await context.close();
+      await admin.request.delete(url + "/api/test/capacity");
+      await admin.request.put(url + "/api/settings/playback", { data: settings });
+      await admin.close();
+    }
+    console.log("PASS: a new viewer waits while a 1080p viewer steps down to 720p, then both play");
+  }
+
   // Player controls: real episode length, a pause that sticks while new segments
   // arrive, arrow keys that still drive the guide, and subtitle language choice.
   async function controls() {
@@ -4497,6 +4569,7 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("server-reconnect")) await serverReconnect();
     if (!only || only.includes("server-capacity")) await serverAtCapacity();
     if (!only || only.includes("shared-conversion")) await sharedConversion();
+    if (!only || only.includes("making-room")) await makingRoom();
     if (!only || only.includes("transitions")) await transitions();
     if (!only || only.includes("short")) await shortEntries();
     if (!only || only.includes("controls")) await controls();

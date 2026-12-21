@@ -15,6 +15,8 @@ export interface PlaybackSession {
   details?: StreamDetails;
   runtime?: { cpuUtil?: number };
   reportsQualityChange?: boolean;
+  // Present while the server asks this viewer to stay at or below this rung so another viewer fits.
+  serverCeiling?: number;
 }
 export interface VideoDetails { codec: string; profile?: string; width: number; height: number; fps: number; bitrate: number; pixelFormat?: string; dynamicRange: string; method: string }
 export interface AudioDetails { codec: string; profile?: string; channels: number; layout?: string; sampleRate: number; bitrate: number; language?: string; method: string }

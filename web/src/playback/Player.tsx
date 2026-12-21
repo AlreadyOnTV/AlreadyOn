@@ -32,7 +32,7 @@ import type { AudioTrack, PlaybackSession, SubtitleTrack } from "./types";
 import "./Player.css";
 
 type Authorization = Pick<PlaybackSession, "token" | "channelId">;
-type QualityChange = "user" | "increased" | "undetermined" | Exclude<AutoDecision["reason"], "healthy">;
+type QualityChange = "user" | "increased" | "undetermined" | "shared_capacity" | Exclude<AutoDecision["reason"], "healthy">;
 // quality is the ceiling this stream was requested with (0 = automatic).
 type Prepared = {
   qualityChange?: QualityChange;
@@ -42,6 +42,8 @@ type Prepared = {
   quality: number;
   autoMaxHeight: number;
   audio: string;
+  // The server limited this stream's quality to share capacity; raise it when the limit lifts.
+  shared?: boolean;
 };
 type RequestError = Error & {
   status?: number;
@@ -49,6 +51,7 @@ type RequestError = Error & {
   missingCodecs?: string[];
   retryAt?: string;
   serverTime?: string;
+  makingRoom?: boolean;
 };
 // Server-provided presentation delay; this fallback matches older servers.
 const LIVE_DELAY = 8;
@@ -63,6 +66,9 @@ const MAX_START_WAIT_MS = 12000;
 // Covers a just-released conversion finishing teardown during channel changes.
 // A longer refusal means the server is full, so the player stops retrying.
 const CAPACITY_RETRY_MS = 10000;
+// While other viewers lower their quality the server holds this tune's place
+// for 30 seconds; keep retrying a little longer than that.
+const MAKING_ROOM_RETRY_MS = 40000;
 const SERVER_AT_CAPACITY = "Server is at capacity";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function release(session: Authorization) {
@@ -621,6 +627,7 @@ export function Player({
               : [],
             retryAt: data.retryAt,
             serverTime: data.serverTime,
+            makingRoom: data.makingRoom === true,
           },
         );
       }
@@ -875,7 +882,8 @@ export function Player({
           bufferedSeconds: active ? bufferedAt(video.currentTime) : 0,
           outputHeight: output ? qualityRungHeight(output.width, output.height) : (active?.value.sourceHeight ?? 360),
           maxHeight: Math.min(source ? qualityRungHeight(source.width, source.height) :
-            (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current),
+            (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current,
+            active?.value.serverCeiling || Infinity),
           stalled: video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
           positionSeconds: video.currentTime,
           droppedVideoFrames: frameQuality?.droppedVideoFrames,
@@ -1162,6 +1170,7 @@ export function Player({
         Math.min(height, Math.floor(width * 9 / 16))));
       clientQualityMaxRef.current = maximum;
       setClientQualityMax(maximum);
+      let makingRoomSeen = false;
       for (let attempt = 0; attempt < attempts; attempt++) {
         if (stopped) return null;
         const maxHeight = qualityRef.current;
@@ -1231,16 +1240,21 @@ export function Player({
           await drop(grant.token);
           if (stopped) return null;
           const capacity = (e as RequestError).code === "stream_capacity";
+          const makingRoom = capacity && (e as RequestError).makingRoom === true;
+          makingRoomSeen ||= makingRoom;
           if (
             (capacity &&
-              (stopOnCapacity ||
-                performance.now() - requestedAt >= CAPACITY_RETRY_MS)) ||
+              ((stopOnCapacity && !makingRoom) ||
+                performance.now() - requestedAt >=
+                  (makingRoomSeen ? MAKING_ROOM_RETRY_MS : CAPACITY_RETRY_MS))) ||
             entryStartsAt ||
             ![409, 503].includes((e as RequestError).status ?? 0) ||
-            attempt === attempts - 1
+            (attempt >= attempts - 1 && !makingRoom)
           )
             throw e;
-          await sleep(capacity ? 1_000 : 300);
+          // Waiting for room is bounded by time, not by the attempt count.
+          if (makingRoom) attempt--;
+          await sleep(makingRoom ? 2_000 : capacity ? 1_000 : 300);
         }
       }
       return null;
@@ -1262,9 +1276,11 @@ export function Player({
           autoMaxHeight: active.autoMaxHeight,
           qualityChange: active.qualityChange,
           audio: active.audio,
+          shared: active.shared,
         };
         setSession(value);
         if (!userPaused) seek();
+        followServerCeiling(current);
         heartbeat = setTimeout(() => void update(), active.quality === 0 && !value.plan.videoCopy ? 5000 : 10000);
       } catch (e) {
         if (stopped || current !== active) return;
@@ -1411,7 +1427,23 @@ export function Player({
     // Switches the airing entry to the newly chosen quality. The new stream is
     // prepared while the old one keeps playing; only then is the picture
     // swapped, holding the last frame for the moment the new stream needs.
-    async function requality(adaptiveHeight?: number, decision?: AutoDecision, manual = false) {
+    // Follows the server's sharing ceiling: lowers the stream to it, or raises a
+    // shared stream once the ceiling lifts. Auto raises itself as usual.
+    function followServerCeiling(active: Prepared) {
+      const ceiling = active.value.serverCeiling ?? 0;
+      const output = active.value.details?.outputVideo;
+      const height = output ? qualityRungHeight(output.width, output.height) :
+        qualityRungHeight(active.value.plan.width ?? 0, active.value.plan.height ?? 0);
+      if (ceiling > 0) active.shared = true;
+      if (ceiling > 0 && height > ceiling) {
+        const label = ceiling === 2160 ? "4K" : `${ceiling}p`;
+        setQualityNotice(`Sharing the server with another viewer. Lowering quality to ${label}…`);
+        void requality(active.quality === 0 ? ceiling : undefined, undefined, false, true);
+      } else if (active.shared && active.quality > 0 && height < active.quality && (ceiling === 0 || ceiling > height)) {
+        void requality(undefined, undefined, false, true);
+      }
+    }
+    async function requality(adaptiveHeight?: number, decision?: AutoDecision, manual = false, shared = false) {
       if (stopped) return;
       if (manual) pendingManualQuality = true;
       if (moving || swapping || !current) return;
@@ -1428,13 +1460,15 @@ export function Player({
           fresh = await prepare({
             stopOnCapacity: true,
             autoReplacement: adaptiveHeight !== undefined,
-            replacementToken: adaptiveHeight !== undefined ? current.value.token : undefined,
+            // A shared-capacity change replaces this stream so the server keeps its place and ceiling.
+            replacementToken: adaptiveHeight !== undefined || shared ? current.value.token : undefined,
             autoDecision: decision,
             adaptiveHeight,
           });
         } catch (e) {
           if (
             adaptiveHeight !== undefined ||
+            shared ||
             (e as RequestError).code !== "stream_capacity" ||
             stopped ||
             moving
@@ -1507,6 +1541,7 @@ export function Player({
               previous.value.mediaFileId === fresh.value.mediaFileId &&
               (before.width !== after.width || before.height !== after.height)) {
             if (manual) fresh.qualityChange = "user";
+            else if (shared) fresh.qualityChange = "shared_capacity";
             else if (decision) {
               const raised = qualityRungHeight(after.width, after.height) >
                 qualityRungHeight(before.width, before.height);
@@ -1521,7 +1556,7 @@ export function Player({
           if (old) void drop(old.value.token);
         }
       } catch (e) {
-        if (adaptiveHeight !== undefined) {
+        if (adaptiveHeight !== undefined || shared) {
           return;
         }
         if (released) {

@@ -39,7 +39,11 @@ func registerCapacityFixture(mux *http.ServeMux, capacity *playback.Capacity, tu
 				http.Error(w, "fixture already active", http.StatusConflict)
 				return
 			}
-			restore = capacity.FixtureCapacity(tuner.Threads())
+			if r.URL.Query().Get("profile") == "sharing" {
+				restore = capacity.FixtureSharingCapacity(tuner.Threads())
+			} else {
+				restore = capacity.FixtureCapacity(tuner.Threads())
+			}
 		} else if restore != nil {
 			restore()
 			restore = nil

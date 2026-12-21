@@ -33,6 +33,9 @@ elif mode in ('quality', 'ladder'):
     entries = [(994,'program',0,now-20,now+55)]
 elif mode in ('quality-sd', 'quality-limited'):
     entries = [(992 if mode == 'quality-sd' else 991,'program',0,now-20,now+55)]
+elif mode == 'sharing':
+    # A 1080p source from its start, long enough for one viewer to make room for another.
+    entries = [(991,'program',0,now-10,now+50)]
 elif mode == 'guide':
     # Long entries, so their boxes are wide enough to check against the header columns.
     entries = [(999,'program',0,now-1200,now+2400),(999,'program',0,now+2400,now+3300),(999,'program',0,now+3300,now+7200)]
