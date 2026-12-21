@@ -102,6 +102,7 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertGreaterThan(try position(), first + 0.3)
         XCTAssertEqual(item.presentationSize.width, 320, accuracy: 1)
         XCTAssertEqual(item.presentationSize.height, 180, accuracy: 1)
+        XCTAssertEqual(controller.qualityHeading, "Quality (Auto 240p)")
         XCTAssertEqual(controller.state, .playing)
         if handoff {
             // No user selection. The next entry must arrive via a new lease
@@ -134,6 +135,7 @@ final class MediaPlaybackTests: XCTestCase {
             XCTAssertGreaterThan(advanced, 0.3)
         }
         controller.stop()
+        XCTAssertEqual(controller.qualityHeading, "Quality (Auto)")
         let cleanup = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < cleanup {
             if await api.released { break }

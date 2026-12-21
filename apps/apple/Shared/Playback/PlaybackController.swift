@@ -56,6 +56,37 @@ public final class PlaybackController: ObservableObject {
     private var capabilities = CapabilityCache()
     public var qualityHeights: [Int] { capabilities.snapshot.qualityHeights }
     @Published public private(set) var maxHeight = 0
+    @Published public private(set) var currentQuality: String?
+
+    public var qualityHeading: String {
+        Self.qualityHeading(selection: maxHeight, currentQuality: currentQuality)
+    }
+
+    static func qualityHeading(selection: Int, currentQuality: String?) -> String {
+        guard selection == 0 else { return "Quality (\(selection)p)" }
+        let status = currentQuality.map { "Auto \($0)" } ?? "Auto"
+        return "Quality (\(status))"
+    }
+
+    static func currentQualityLabel(size: CGSize) -> String? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        // Match the other viewers' quality rungs, including a widescreen film
+        // that fills the encoder's 16:9 box horizontally.
+        let fittedHeight = max(size.height, (size.width * 9 / 16).rounded())
+        let rungs: [CGFloat] = [240, 360, 480, 720, 1080, 2160]
+        guard let rung = rungs.min(by: { abs($0 - fittedHeight) < abs($1 - fittedHeight) }) else { return nil }
+        return rung == 2160 ? "4k" : "\(Int(rung))p"
+    }
+
+    private func updateCurrentQuality(_ item: AVPlayerItem) {
+        let label = Self.currentQualityLabel(size: item.presentationSize)
+        if currentQuality != label { currentQuality = label }
+    }
+
+    private func clearCurrentItem() {
+        player.replaceCurrentItem(with: nil)
+        currentQuality = nil
+    }
 
     public func selectQuality(_ height: Int) {
         guard qualityHeights.contains(height), height != maxHeight else { return }
@@ -137,7 +168,7 @@ public final class PlaybackController: ObservableObject {
     public func suspend() {
         clearTracks()
         task?.cancel()
-        player.replaceCurrentItem(with: nil)
+        clearCurrentItem()
         state = .idle
     }
 
@@ -146,7 +177,7 @@ public final class PlaybackController: ObservableObject {
         let previous = task
         clearTracks()
         previous?.cancel()
-        player.replaceCurrentItem(with: nil)
+        clearCurrentItem()
         state = .tuning
         // A new tune must wait for the old lease to be released on accounts
         // with a one-stream limit, including rapid changes from the TV remote.
@@ -180,7 +211,7 @@ public final class PlaybackController: ObservableObject {
                     forceEncode = false
                 } catch {
                     guard !Task.isCancelled else { return }
-                    player.replaceCurrentItem(with: nil)
+                    clearCurrentItem()
                     if ServerConnectionError.isCertificateFailure(error) {
                         stop()
                         state = .failed(ServerConnectionError.invalidCertificate.localizedDescription)
@@ -250,7 +281,7 @@ public final class PlaybackController: ObservableObject {
         if !Task.isCancelled {
             clearTracks()
             state = .tuning
-            player.replaceCurrentItem(with: nil)
+            clearCurrentItem()
         }
         // DELETE is idempotent. A lost response can mean that the server
         // already released the lease. Finish cleanup even on cancellation.
@@ -367,6 +398,7 @@ public final class PlaybackController: ObservableObject {
         }
         try Task.checkCancellation()
         guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
+        updateCurrentQuality(item)
         state = .playing
         var nextRenewal = start + .seconds(10)
         while ContinuousClock.now < end {
@@ -374,6 +406,7 @@ public final class PlaybackController: ObservableObject {
             guard ContinuousClock.now < end else { break }
             guard item.status != .failed else { throw PlaybackProblem.player }
             try progress.observe(item.currentTime().seconds, now: .now)
+            updateCurrentQuality(item)
             if let cues {
                 var seconds = item.currentTime().seconds
                 if stream.plan.mode != .direct {

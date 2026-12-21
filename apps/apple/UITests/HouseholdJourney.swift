@@ -341,7 +341,7 @@ final class HouseholdJourney: XCTestCase {
         #endif
     }
 
-    private func chooseTrack(_ id: String) {
+    private func openPlaybackOptions() {
         #if os(tvOS)
         // The sheet may restore focus to the gear or the first control.
         for _ in 0..<5 {
@@ -351,6 +351,10 @@ final class HouseholdJourney: XCTestCase {
         #endif
         activate("playbackOptions")
         _ = find("quality-0")
+    }
+
+    private func chooseTrack(_ id: String) {
+        openPlaybackOptions()
         let target = app.descendants(matching: .any)[id]
         #if os(tvOS)
         // Decoder support determines the number of quality rows above Audio.
@@ -367,6 +371,25 @@ final class HouseholdJourney: XCTestCase {
         activate(id)
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: target)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+    }
+
+    func testSavedSessionPlaybackQualityHeading() {
+        openFirstChannel()
+        waitForChannel(101)
+        openPlaybackOptions()
+        XCTAssertEqual(find("playbackQualityHeading").label, "Quality (Auto 240p)")
+        #if os(tvOS)
+        waitForFocus("quality-0")
+        XCUIRemote.shared.press(.down)
+        #endif
+        activate("quality-360")
+        let heading = app.descendants(matching: .any)["playbackQualityHeading"]
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: heading)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+        waitForChannel(101)
+        openPlaybackOptions()
+        XCTAssertEqual(find("playbackQualityHeading").label, "Quality (360p)")
+        XCTAssertTrue(find("quality-360").isSelected)
     }
 
     func testSavedSessionTracksFollowAudioAndAllowManualSubtitles() {

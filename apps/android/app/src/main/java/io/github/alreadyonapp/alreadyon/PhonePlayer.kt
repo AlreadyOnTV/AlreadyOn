@@ -353,16 +353,13 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                     Text("${clock(elapsed)} / ${clock(duration)}", color = Color.White, fontSize = 10.sp)
                     Spacer(Modifier.weight(1f))
                     if (!tv) WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z") { interact { model.toggleMute(); menu = false } }
-                    currentQuality?.let {
-                        Text(it, Modifier.padding(end = 8.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                    }
                     Box {
                         WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { menu = !menu; page = null } }
                         PlayerPopup(expanded = menu, onDismiss = { if (page != null) page = null else menu = false }) {
                                 key(page) {
                                 when (page) {
                                     null -> listOf("Quality", "Audio Tracks", "Subtitles").forEach { label ->
-                                        PlayerMenuItem(text = { Text(playerMenuLabel(label, state)) }, onClick = { interact { page = label } }, autofocus = tv && label == "Quality")
+                                        PlayerMenuItem(text = { Text(playerMenuLabel(label, state, currentQuality)) }, onClick = { interact { page = label } }, autofocus = tv && label == "Quality")
                                     }
                                     "Quality" -> {
                                         PlayerMenuItem(text = { Text("‹ Quality") }, onClick = { page = null })

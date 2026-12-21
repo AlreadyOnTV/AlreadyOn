@@ -10,7 +10,7 @@ WebUI saves volume per profile and browser, including zero. Guide loads and prof
 
 The web overlay timer persists across programmes on the same channel. Changing profile or preferred audio language clears manual subtitles.
 
-Web and Android controls show the current decoded quality beside the settings menu, rounded to the nearest 360p, 480p, 720p, 1080p or 4k tier.
+The playback settings menu shows the current quality. In Auto mode, the Quality entry includes the decoded quality tier (for example, `Quality (Auto 720p)`) once video dimensions are available.
 
 In the WebUI, tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
 

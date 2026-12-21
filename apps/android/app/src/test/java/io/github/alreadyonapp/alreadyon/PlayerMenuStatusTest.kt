@@ -5,13 +5,20 @@ import org.junit.Test
 
 // Cover active track labels, missing metadata, and guide timeline rollover.
 class PlayerMenuStatusTest {
-    @Test fun currentQualityUsesTheNearestDisplayedShelf() {
-        assertNull(currentQualityLabel(0, 0))
-        assertEquals("360p", currentQualityLabel(320, 240))
-        assertEquals("480p", currentQualityLabel(640, 480))
-        assertEquals("720p", currentQualityLabel(1280, 532))
-        assertEquals("1080p", currentQualityLabel(1920, 800))
-        assertEquals("4k", currentQualityLabel(3840, 1600))
+    @Test fun autoQualityMenuShowsTheActiveDecodedResolution() {
+        val state = PhoneState(quality = 0)
+        fun label(width: Int, height: Int) =
+            playerMenuLabel("Quality", state, currentQualityLabel(width, height))
+
+        assertEquals("Quality (Auto)", label(0, 0))
+        assertEquals("Quality (Auto)", label(1280, 0))
+        assertEquals("Quality (Auto 240p)", label(320, 240))
+        assertEquals("Quality (Auto 360p)", label(640, 360))
+        assertEquals("Quality (Auto 480p)", label(640, 480))
+        assertEquals("Quality (Auto 720p)", label(1280, 532))
+        assertEquals("Quality (Auto 1080p)", label(1920, 800))
+        assertEquals("Quality (Auto 4k)", label(3840, 1600))
+        assertEquals("Quality (Auto)", label(0, 0))
     }
 
     @Test fun manualQualityFollowsTheOutputAcrossChannels() {
@@ -27,9 +34,9 @@ class PlayerMenuStatusTest {
         assertEquals("Quality (4K)", playerMenuLabel("Quality", hd.copy(playback = uhd)))
 
         val limited = state.copy(playback = uhd.copy(sourceRungHeight = 720, outputRungHeight = 480))
-        assertEquals("Quality (480p)", playerMenuLabel("Quality", limited))
+        assertEquals("Quality (480p)", playerMenuLabel("Quality", limited, "720p"))
         assertEquals(listOf(720, 480, 360), manualQualityChoices(limited, 360, 2160))
-        assertEquals("Quality (auto)", playerMenuLabel("Quality", limited.copy(quality = 0)))
+        assertEquals("Quality (Auto)", playerMenuLabel("Quality", limited.copy(quality = 0)))
     }
 
     @Test fun activeTracksAndMissingMetadata() {
@@ -37,7 +44,7 @@ class PlayerMenuStatusTest {
             audioTracks = listOf(PhoneTrack(2, "English", "eng")),
             subtitleTracks = listOf(PhoneTrack(4, "Spanish", "spa")))
         val state = PhoneState(playback = media, subtitleIndex = 4, subtitleFileId = 9)
-        assertEquals("Quality (auto)", playerMenuLabel("Quality", state))
+        assertEquals("Quality (Auto)", playerMenuLabel("Quality", state))
         assertEquals("Audio Tracks (eng)", playerMenuLabel("Audio Tracks", state))
         assertEquals("Subtitles (on)", playerMenuLabel("Subtitles", state))
         assertEquals("Subtitles (off)", playerMenuLabel("Subtitles", state.copy(subtitleFileId = 8)))
