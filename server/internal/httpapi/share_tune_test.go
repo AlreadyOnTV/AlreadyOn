@@ -14,6 +14,7 @@ import (
 
 	"github.com/alreadyonapp/alreadyon/server/internal/auth"
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
+	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 	"github.com/alreadyonapp/alreadyon/server/internal/playback"
 )
 
@@ -181,6 +182,40 @@ func TestNewViewerWaitsWhileAnotherLowersItsQuality(t *testing.T) {
 	}
 	if admitted := f.tune(t, 1, phone); admitted.Plan.Height != 720 || admitted.ServerCeiling != 0 {
 		t.Fatalf("phone = %dp ceiling %d", admitted.Plan.Height, admitted.ServerCeiling)
+	}
+}
+
+func TestRefusedQualityStepUpIsNotLoggedAsAFailure(t *testing.T) {
+	f := newShareFixture(t, 1)
+	f.manager.SetAdmissionPolicy(func(_ []playback.Job, candidate playback.Job) error {
+		if playback.PlanQualityHeight(candidate.Plan) > 720 {
+			return playback.ErrBusy
+		}
+		return nil
+	})
+	auto := func(height int, extra, caps string) string {
+		return strings.Replace(shareDevice("web", 1920, 1080, extra), `"capabilities":{`,
+			`"capabilities":{`+caps+`"autoMaxHeight":`+strconv.Itoa(height)+`,`, 1)
+	}
+	web := f.tune(t, 0, auto(720, "", ""))
+	// The retained log is a bounded buffer, so select this request's entries by time.
+	before := time.Now()
+	code, _ := f.post(0, "/api/channels/999/tune", auto(1080, `"replacementToken":"`+web.Token+`",`, `"autoReplacement":true,`))
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("step up = %d", code)
+	}
+	declined := false
+	for _, entry := range logging.Default.Entries(nil, 0) {
+		if entry.Time.Before(before) {
+			continue
+		}
+		if strings.Contains(entry.Message, "stream failed") {
+			t.Fatalf("refused step up logged as a failure: %+v", entry)
+		}
+		declined = declined || entry.Level == logging.LevelInfo && strings.Contains(entry.Message, "quality change declined")
+	}
+	if !declined {
+		t.Fatal("refused step up was not logged")
 	}
 }
 

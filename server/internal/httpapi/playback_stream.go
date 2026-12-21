@@ -578,8 +578,13 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		}
 		logAuto(result, 0)
 		p.Sessions.Revoke(token)
-		// Capacity is expected under rapid channel changes and retried by the client.
-		logging.Warn("stream failed: %s: %s: %v", label, filepath.Base(path), err)
+		if replace != nil && errors.Is(err, playback.ErrBusy) {
+			// A refused quality change leaves the viewer's current stream playing.
+			logging.Info("quality change declined: %s: %s: server capacity is full; the current stream continues", label, filepath.Base(path))
+		} else {
+			// Capacity is expected under rapid channel changes and retried by the client.
+			logging.Warn("stream failed: %s: %s: %v", label, filepath.Base(path), err)
+		}
 		if writeCapacityFailure(w, err) {
 			return
 		}
