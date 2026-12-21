@@ -2930,6 +2930,9 @@ paths:
                 replacementToken:
                   type: string
                   description: Existing playback token replaced by a quality-change tune. The token must belong to the caller and be bound to this channel's active rendition.
+                previousProgramToken:
+                  type: string
+                  description: Optional caller-owned playback token still playing this channel when the next entry is prepared. Its ending conversion is credited at admission and its watch time and server ceiling carry over. Invalid tokens are ignored.
                 autoDecision:
                   type: object
                   additionalProperties: false

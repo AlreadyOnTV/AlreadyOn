@@ -1158,6 +1158,7 @@ export function Player({
       stopOnCapacity = false,
       autoReplacement = false,
       replacementToken,
+      previousProgramToken,
       autoDecision,
       adaptiveHeight,
       attempts = entryStartsAt ? 1 : 45,
@@ -1167,6 +1168,8 @@ export function Player({
       stopOnCapacity?: boolean;
       autoReplacement?: boolean;
       replacementToken?: string;
+      // The playing session, credited by the server when preparing the next programme.
+      previousProgramToken?: string;
       autoDecision?: AutoDecision;
       adaptiveHeight?: number;
       attempts?: number;
@@ -1214,6 +1217,7 @@ export function Player({
               capabilities: tunedCapabilities,
               token: grant.token,
               replacementToken,
+              previousProgramToken,
               autoDecision,
               forceEncode: forced(entryStartsAt),
               entryStartsAt,
@@ -1430,7 +1434,10 @@ export function Player({
       // Entries shorter than the delay prepare their successor immediately.
       prefetch = setTimeout(
         () => {
-          next = prepare({ entryStartsAt: s.entryEndsAt }).catch(() => null);
+          next = prepare({
+            entryStartsAt: s.entryEndsAt,
+            previousProgramToken: s.token,
+          }).catch(() => null);
         },
         Math.max(0, remaining - 2000 * liveDelay()),
       );

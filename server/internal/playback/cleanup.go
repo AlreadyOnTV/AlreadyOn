@@ -159,7 +159,8 @@ func (m *Manager) Acquire(ctx context.Context, key, viewer string, job Job) (Man
 }
 
 // AcquireReplacement substitutes an exclusively leased rendition during
-// admission while leaving it running until the client switches over.
+// admission while leaving it running until the client switches over. Quality
+// changes and next-programme handoffs both use it.
 func (m *Manager) AcquireReplacement(ctx context.Context, key, viewer, oldKey, oldViewer string, job Job) (ManagedStream, error) {
 	return m.acquire(ctx, key, viewer, oldKey, oldViewer, job)
 }
@@ -210,7 +211,10 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 			replaced = old
 			renditions--
 			viewers--
-			occupiedCost -= old.cost
+			// A finished conversion already returned its cost.
+			if !old.Done {
+				occupiedCost -= old.cost
+			}
 		}
 	}
 	if renditions >= m.settings.MaxRenditions || viewers >= m.settings.MaxViewers || (cost > 0 && occupiedCost+cost > m.settings.MaxProcesses) {

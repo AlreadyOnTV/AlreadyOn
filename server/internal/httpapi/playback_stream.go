@@ -128,8 +128,11 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		ForceEncode      bool                  `json:"forceEncode"`
 		Token            string                `json:"token"`
 		ReplacementToken string                `json:"replacementToken"`
-		AutoDecision     *autoDecision         `json:"autoDecision"`
-		EntryStartsAt    time.Time             `json:"entryStartsAt"`
+		// PreviousProgramToken names the viewer's current session when it prepares
+		// the next programme, so its ending conversion is credited at admission.
+		PreviousProgramToken string        `json:"previousProgramToken"`
+		AutoDecision         *autoDecision `json:"autoDecision"`
+		EntryStartsAt        time.Time     `json:"entryStartsAt"`
 		// MaxHeight is the viewer's quality ceiling: 0 for automatic, else one of playback.QualityHeights.
 		MaxHeight        int    `json:"maxHeight"`
 		AudioLanguage    string `json:"audioLanguage"`
@@ -177,7 +180,11 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	// A viewer asked to make room for another, or waiting for that room, stays
 	// within the server's ceiling whatever it requests.
 	owner := fmt.Sprintf("%d/%d", auth.PrincipalID(r.Context()), id)
-	serverCeiling := p.shareCeiling(owner, body.ReplacementToken, auth.PrincipalID(r.Context()), id)
+	ceilingToken := body.ReplacementToken
+	if ceilingToken == "" {
+		ceilingToken = body.PreviousProgramToken
+	}
+	serverCeiling := p.shareCeiling(owner, ceilingToken, auth.PrincipalID(r.Context()), id)
 	if ceiling := serverCeiling; ceiling > 0 {
 		if body.MaxHeight > 0 {
 			body.MaxHeight = min(body.MaxHeight, ceiling)
@@ -407,6 +414,15 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "playback replacement is no longer available", "code": "playback_replacement_invalid"})
 		return
 	}
+	// A viewer preparing the next programme hands over its ending conversion:
+	// it keeps its watch time and ceiling, and does not need room twice.
+	var handoff *playback.Session
+	if replace == nil && body.PreviousProgramToken != "" {
+		if previous, validateErr := p.Sessions.Validate(body.PreviousProgramToken, id); validateErr == nil &&
+			previous.KeyID == auth.PrincipalID(r.Context()) && previous.StreamKey != "" {
+			handoff = &previous
+		}
+	}
 	if replace != nil && (client == "tv" || client == "phone") {
 		if playback.PrepareReplacement(&job, p.Clock.Now(), jobClock.Now()) {
 			// A fresh viewer must not join this ahead-of-presentation stream.
@@ -501,7 +517,11 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 			stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, replace.StreamKey, replace.ID, job)
 		}
 	} else if stream, joined = join(playback.PlanQualityHeight(plan), joinLimit); !joined {
-		stream, err = p.Manager.Acquire(r.Context(), key, s.ID, job)
+		if handoff != nil {
+			stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, handoff.StreamKey, handoff.ID, job)
+		} else {
+			stream, err = p.Manager.Acquire(r.Context(), key, s.ID, job)
+		}
 	}
 	// When full, any compatible conversion at or above the client floor beats refusing.
 	if errors.Is(err, playback.ErrBusy) && replace == nil {

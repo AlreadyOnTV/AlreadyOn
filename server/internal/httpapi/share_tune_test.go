@@ -242,3 +242,34 @@ func TestSharedViewersFollowALoweredConversionTogether(t *testing.T) {
 		t.Fatalf("phone = %dp, processes=%d renditions=%d", followed.Plan.Height, processes, renditions)
 	}
 }
+
+func TestNextProgrammeCreditsTheViewersEndingConversion(t *testing.T) {
+	f := newShareFixture(t, 1)
+	// The playing programme ends in five seconds, when the next is prepared.
+	end := time.Date(2026, 9, 29, 12, 0, 5, 0, time.UTC)
+	if _, err := f.p.DB.Exec(`UPDATE schedule_entries SET duration_seconds=15,ends_at_unix=? WHERE channel_id=999`, end.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.p.DB.Exec(`INSERT INTO schedule_entries(channel_id,media_file_id,kind,source_offset_seconds,duration_seconds,starts_at_unix,ends_at_unix) VALUES(999,999,'program',0,600,?,?)`,
+		end.Unix(), end.Add(600*time.Second).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	// Room for one 1080p conversion.
+	f.manager.SetAdmissionPolicy(func(active []playback.Job, candidate playback.Job) error {
+		total := playback.PlanQualityHeight(candidate.Plan)
+		for _, job := range active {
+			total += playback.PlanQualityHeight(job.Plan)
+		}
+		if total > 1080 {
+			return playback.ErrBusy
+		}
+		return nil
+	})
+	web := f.tune(t, 0, shareDevice("web", 1920, 1080, `"maxHeight":1080,`))
+	next := `"maxHeight":1080,"entryStartsAt":"` + end.Format(time.RFC3339) + `",`
+	// Without the credit the server would ask this viewer's own stream to make room.
+	prepared := f.tune(t, 0, shareDevice("web", 1920, 1080, next+`"previousProgramToken":"`+web.Token+`",`))
+	if _, renditions, _ := f.manager.Counts(); prepared.Plan.Height != 1080 || renditions != 2 {
+		t.Fatalf("next programme = %dp with %d renditions, want 1080p overlapping the ending one", prepared.Plan.Height, renditions)
+	}
+}
