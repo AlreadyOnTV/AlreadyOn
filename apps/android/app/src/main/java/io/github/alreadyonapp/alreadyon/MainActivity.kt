@@ -67,6 +67,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.net.URI
 import java.time.Instant
@@ -426,7 +427,11 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
     // Labels and program geometry share a quarter-hour anchor, while Now uses the actual clock.
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val currentProgramFocus = remember { FocusRequester() }
+    val targets = remember(channels.map { it.id }) { channels.associate { it.id to FocusRequester() } }
+    val scope = rememberCoroutineScope()
+    var wrappingRow by remember { mutableStateOf(false) }
+    val firstPlayable = channels.firstOrNull { it.programs.isNotEmpty() }
+    val lastPlayable = channels.lastOrNull { it.programs.isNotEmpty() }
     val focusChannel = channels.firstOrNull { it.id == state.channel?.id }
         ?: channels.firstOrNull { channel -> channel.programs.any {
             Instant.parse(it.startsAt).toEpochMilli() <= now && Instant.parse(it.endsAt).toEpochMilli() > now
@@ -437,7 +442,7 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
             rows.scrollToItem(channels.indexOf(focusChannel))
             scroll.scrollTo(0)
             withFrameNanos { } // Allow a lazily composed airing to attach its focus target.
-            currentProgramFocus.requestFocus()
+            targets[focusChannel.id]?.requestFocus()
         }
     }
     val origin = guideOrigin(now)
@@ -462,12 +467,35 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
             }
         }
         val rowHeight = 72.dp
-        GuideRows(rows, rowHeight, Modifier.weight(1f)) {
+        GuideRows(rows, Modifier.weight(1f)) {
             if (channels.isEmpty()) item { Text("No channels are available for this profile.") }
             items(channels, key = { it.id }) { channel ->
-                Row(Modifier.fillMaxWidth().height(rowHeight).testTag("guide-channel-${channel.id}")) {
+                val liveProgram = channel.liveProgram(now)
+                Row(Modifier.fillMaxWidth().height(rowHeight).testTag("guide-channel-${channel.id}")
+                    .onPreviewKeyEvent { event ->
+                        // Let normal spatial focus handle nearby rows; explicitly wrap
+                        // at the ends, where the opposite row may not be composed yet.
+                        val destination = when {
+                            event.key == Key.DirectionUp && channel.id == firstPlayable?.id -> lastPlayable
+                            event.key == Key.DirectionDown && channel.id == lastPlayable?.id -> firstPlayable
+                            else -> null
+                        } ?: return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown && destination.id != channel.id && !wrappingRow) {
+                            scope.launch {
+                                wrappingRow = true
+                                try {
+                                    rows.scrollToItem(channels.indexOf(destination))
+                                    withFrameNanos { }
+                                    targets[destination.id]?.requestFocus()
+                                } finally { wrappingRow = false }
+                            }
+                        }
+                        true
+                    }) {
                     Surface(onClick = { onTune(channel) }, color = palette.alternate,
-                        shape = MaterialTheme.shapes.small, modifier = Modifier.width(100.dp).fillMaxHeight().tvFocusOutline()) {
+                        shape = MaterialTheme.shapes.small, modifier = Modifier.width(100.dp).fillMaxHeight()
+                            .then(if (liveProgram == null) Modifier.focusRequester(targets.getValue(channel.id)) else Modifier)
+                            .tvFocusOutline()) {
                         Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.Center) {
                             Text(channel.number.toString(), style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp))
                             Text(channel.name, maxLines = 2, style = MaterialTheme.typography.bodySmall)
@@ -486,7 +514,7 @@ internal fun ChannelGuide(state: PhoneState, model: PhoneModel, palette: PhonePa
                                     val range = "${format.format(Instant.ofEpochMilli(begin))} - ${format.format(Instant.ofEpochMilli(end))}"
                                     val showText = !past || textMeasurer.measure(range, style = MaterialTheme.typography.labelSmall).size.width <= with(density) { (block - 11.dp).toPx() }
                                     Surface(modifier = Modifier.offset(x = left).width(block).fillMaxHeight().padding(start = 3.dp)
-                                            .then(if (channel.id == focusChannel?.id && program == focusProgram) Modifier.focusRequester(currentProgramFocus) else Modifier)
+                                            .then(if (program == liveProgram) Modifier.focusRequester(targets.getValue(channel.id)) else Modifier)
                                             .tvFocusOutline()
                                             .then(if (current && channel.id == state.channel?.id) Modifier.testTag("guide-watched-airing").semantics { stateDescription = program.startsAt } else Modifier)
                                             .then(if (current && channel.id == focusChannel?.id) Modifier.border(2.dp, Color.Red, MaterialTheme.shapes.small) else Modifier)
