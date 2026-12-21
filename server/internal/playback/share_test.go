@@ -89,10 +89,14 @@ func TestManagerJoinsOnlyLiveRenditionsOfTheSameAiring(t *testing.T) {
 	defer m.Close()
 	airing := schedule.Entry{ChannelID: 7, MediaFileID: 3, StartsAt: now.Add(-time.Minute), EndsAt: now.Add(time.Hour)}
 	job := Job{Entry: airing, Path: "/media/a.mkv", Plan: sharedPlan(1920, 1080, 12000000)}
-	for _, key := range []string{"tv", "tv" + ReplacementKeySuffix} {
-		if _, err := m.Acquire(t.Context(), key, "viewer-"+key, job); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := m.Acquire(t.Context(), "tv", "viewer-tv", job); err != nil {
+		t.Fatal(err)
+	}
+	// A quality replacement starts a few seconds ahead of the presented moment.
+	ahead := job
+	ahead.Offset = 4 * time.Second
+	if _, err := m.Acquire(t.Context(), "tv"+ReplacementKeySuffix, "viewer-ahead", ahead); err != nil {
+		t.Fatal(err)
 	}
 	other := job
 	other.Entry.ChannelID = 8
@@ -100,9 +104,14 @@ func TestManagerJoinsOnlyLiveRenditionsOfTheSameAiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The same instant in another location is still the same airing.
-	shared := m.Shareable(schedule.Entry{ChannelID: 7, MediaFileID: 3, StartsAt: airing.StartsAt.In(time.FixedZone("x", 3600)), EndsAt: airing.EndsAt}, "/media/a.mkv")
+	sameAiring := schedule.Entry{ChannelID: 7, MediaFileID: 3, StartsAt: airing.StartsAt.In(time.FixedZone("x", 3600)), EndsAt: airing.EndsAt}
+	shared := m.Shareable(sameAiring, "/media/a.mkv", 2*time.Second)
 	if len(shared) != 1 || shared[0].Key != "tv" || shared[0].Viewers != 1 {
 		t.Fatalf("shareable = %+v", shared)
+	}
+	// Once the presented moment reaches it, the replacement can be shared too.
+	if shared := m.Shareable(sameAiring, "/media/a.mkv", 5*time.Second); len(shared) != 2 {
+		t.Fatalf("shareable after the replacement's start = %+v", shared)
 	}
 	if _, err := m.Join("tv", "phone"); err != nil {
 		t.Fatal(err)

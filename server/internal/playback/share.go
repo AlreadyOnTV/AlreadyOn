@@ -1,8 +1,10 @@
 package playback
 
 import (
+	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
 	"github.com/alreadyonapp/alreadyon/server/internal/schedule"
@@ -17,18 +19,20 @@ type SharedRendition struct {
 }
 
 // ReplacementKeySuffix marks renditions started ahead of the presented moment
-// for one viewer's quality change; a fresh viewer must not join them.
+// for one viewer's quality change, so a fresh viewer's Acquire never attaches
+// to one by key. Shareable offers them once the presented moment catches up.
 const ReplacementKeySuffix = ":replacement"
 
-// Shareable lists live conversions of exactly this airing and file. Direct
-// play costs no conversion, so it is never offered for sharing.
-func (m *Manager) Shareable(entry schedule.Entry, path string) []SharedRendition {
+// Shareable lists live conversions of exactly this airing and file that begin
+// at or before offset, the source position a fresh viewer would start from.
+// Direct play costs no conversion, so it is never offered for sharing.
+func (m *Manager) Shareable(entry schedule.Entry, path string, offset time.Duration) []SharedRendition {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var shared []SharedRendition
 	for key, s := range m.streams {
 		if s.closing || s.Err != nil || s.Done || s.replacement != nil || s.Job.Plan.Mode == "direct" ||
-			strings.HasSuffix(key, ReplacementKeySuffix) || s.Job.Path != path || !sameAiring(s.Job.Entry, entry) {
+			s.Job.Offset > offset || s.Job.Path != path || !sameAiring(s.Job.Entry, entry) {
 			continue
 		}
 		shared = append(shared, SharedRendition{Key: key, Plan: s.Job.Plan, Viewers: len(s.leases)})
@@ -85,41 +89,52 @@ func BestShared(shared []SharedRendition, own Plan, source library.ProbeResult, 
 // source, so a 1080p phone can join a 1080p conversion of a 4K source but
 // not a 4K one.
 func CanJoin(running, own Plan, source library.ProbeResult, caps Capabilities) bool {
+	return JoinMismatch(running, own, source, caps) == ""
+}
+
+// JoinMismatch explains why a device cannot join running, or returns "".
+func JoinMismatch(running, own Plan, source library.ProbeResult, caps Capabilities) string {
 	if running.Mode == "direct" || !caps.HLS {
-		return false
+		return "direct play or no HLS"
 	}
-	if running.AudioTrackIndex != own.AudioTrackIndex || running.VolumeOffsetDB != own.VolumeOffsetDB ||
+	if running.AudioTrackIndex != own.AudioTrackIndex {
+		return fmt.Sprintf("audio track %d, device wants %d", running.AudioTrackIndex, own.AudioTrackIndex)
+	}
+	if running.VolumeOffsetDB != own.VolumeOffsetDB ||
 		(running.Normalization == nil) != (own.Normalization == nil) ||
 		(running.Normalization != nil && *running.Normalization != *own.Normalization) {
-		return false
+		return "different loudness processing"
 	}
 	_, audio := Tracks(source)
 	audioRate := running.AudioBitrate
 	if running.AudioCopy {
 		// The device must accept the source audio as-is, exactly as its own plan would.
 		if audio.Index >= 0 && !own.AudioCopy {
-			return false
+			return "device cannot accept the copied source audio"
 		}
 		audioRate = audio.BitRate
 	} else if !supportsHLSAudio(library.StreamInfo{Index: 0, Codec: "aac", Profile: "LC", Channels: running.AudioChannels,
 		SampleRate: 48000, BitRate: running.AudioBitrate}, caps.Audio) {
-		return false
+		return fmt.Sprintf("device cannot decode %d-channel AAC", running.AudioChannels)
 	}
 	if running.VideoCopy {
-		return own.VideoCopy
+		if own.VideoCopy {
+			return ""
+		}
+		return "device cannot accept the copied source video"
 	}
 	available := int64(float64(Budget(caps.Mbps))/1.1) - audioRate*2
 	if running.VideoBitrate <= 0 || running.VideoBitrate > available {
-		return false
+		return fmt.Sprintf("video %d bit/s exceeds the device budget %d bit/s", running.VideoBitrate, available)
 	}
 	for _, c := range caps.Video {
 		if c.Codec == "h264" && c.PixelFormat == "yuv420p" && h264ProfileRank(c.Profile) >= h264ProfileRank(running.Profile) &&
 			h264ProfileRank(running.Profile) > 0 && c.Width >= running.Width && c.Height >= running.Height &&
 			c.FPS+0.01 >= running.FPS && c.Bitrate >= running.VideoBitrate && h264LevelFits(c.Level, running) {
-			return true
+			return ""
 		}
 	}
-	return false
+	return fmt.Sprintf("no H.264 decoder for %s %dx%d@%.3g %d bit/s", running.Profile, running.Width, running.Height, running.FPS, running.VideoBitrate)
 }
 
 // h264ProfileRank orders a capability's profile name or a plan's encoder

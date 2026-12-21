@@ -440,11 +440,25 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	if joinLimit == 0 {
 		joinLimit = maximum
 	}
+	explained := false
 	join := func(minHeight int) (playback.ManagedStream, bool) {
 		if replace != nil || plan.Mode == "direct" {
 			return playback.ManagedStream{}, false
 		}
-		shared, ok := playback.BestShared(p.Manager.Shareable(e, path), plan, source, body.Capabilities, minHeight, joinLimit)
+		shareable := p.Manager.Shareable(e, path, job.Offset)
+		shared, ok := playback.BestShared(shareable, plan, source, body.Capabilities, minHeight, joinLimit)
+		if !ok && !explained {
+			explained = true
+			for _, candidate := range shareable {
+				height := playback.PlanQualityHeight(candidate.Plan)
+				if height < floor || (joinLimit > 0 && height > joinLimit) {
+					continue
+				}
+				if why := playback.JoinMismatch(candidate.Plan, plan, source, body.Capabilities); why != "" {
+					logging.Info("stream not shared: %s: session=%s cannot join the %dp rendition: %s", label, s.ID[:min(8, len(s.ID))], height, why)
+				}
+			}
+		}
 		if !ok || shared.Key == key {
 			return playback.ManagedStream{}, false
 		}
