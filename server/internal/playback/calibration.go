@@ -251,9 +251,14 @@ func (c *Calibration) cases(ctx context.Context, inputs *benchmarkInputs, thread
 	return cases, nil
 }
 
+// representativeComparison bounds alternate-backend and quality trials to one
+// clip per class: 30 fps for HDR and the original 60 fps clip for 1080p H.264.
 func representativeComparison(class SourceClass, fps float64) bool {
-	if class == SourceHEVCPQ || class == SourceHEVCHLG {
+	switch class {
+	case SourceHEVCPQ, SourceHEVCHLG:
 		return fps >= 29 && fps <= 31
+	case SourceH264HD:
+		return fps >= 59
 	}
 	return true
 }
@@ -752,7 +757,7 @@ func (c *Calibration) remember(mode string, cache calibrationCache) {
 
 func appendBenchmarkResults(results []BenchmarkResult, mode string, profiles []ProfileCapacity) []BenchmarkResult {
 	for _, p := range profiles {
-		name := mode + " Test · " + benchmarkPipelineLabel(p.SourceClass, p.Encoder, p.HardwareDecode, p.ToneMapper, p.Height, p.FPS)
+		name := mode + " Test · " + benchmarkPipelineLabel(p.SourceClass, p.SourceFPS, p.Encoder, p.HardwareDecode, p.ToneMapper, p.Height, p.FPS)
 		multiplier := p.SingleSpeed
 		if len(p.Speeds) > 0 {
 			multiplier = minimumSpeed(p.Speeds)
@@ -766,10 +771,11 @@ func appendBenchmarkResults(results []BenchmarkResult, mode string, profiles []P
 }
 
 func benchmarkTestLabel(test calibrationCase) string {
-	return benchmarkPipelineLabel(test.class, test.plan.Encoder, test.plan.Decoder == "hardware", test.plan.ToneMapper, test.plan.Height, test.plan.FPS)
+	video, _ := Tracks(test.source)
+	return benchmarkPipelineLabel(test.class, video.FrameRate, test.plan.Encoder, test.plan.Decoder == "hardware", test.plan.ToneMapper, test.plan.Height, test.plan.FPS)
 }
 
-func benchmarkPipelineLabel(class SourceClass, encoder string, hardwareDecode bool, toneMapper string, height int, fps float64) string {
+func benchmarkPipelineLabel(class SourceClass, sourceFPS float64, encoder string, hardwareDecode bool, toneMapper string, height int, fps float64) string {
 	device, driver := "CPU", "FFmpeg software"
 	switch encoder {
 	case EncoderIntelQSV:
@@ -789,7 +795,11 @@ func benchmarkPipelineLabel(class SourceClass, encoder string, hardwareDecode bo
 	if toneMapper != "" {
 		tone = toneMapper + " tone map"
 	}
-	return fmt.Sprintf("%s/%s - %s, %s, %s, %dp at %.0ffps", device, driver, class, decode, tone, height, fps)
+	source := string(class)
+	if sourceFPS > 0 {
+		source += fmt.Sprintf(" %.0ffps", sourceFPS)
+	}
+	return fmt.Sprintf("%s/%s - %s, %s, %s, %dp at %.0ffps", device, driver, source, decode, tone, height, fps)
 }
 
 func (c *Calibration) recommendFullLocked() bool {
@@ -857,7 +867,9 @@ func (c *Capacity) publishProfiles(profiles []ProfileCapacity) {
 	c.status.Processes = 1
 	c.status.Calibration = "representative"
 	for _, p := range profiles {
-		if !p.Verified {
+		// The summary samples carry no source frame rate, so they keep
+		// describing the 60 fps H.264 clip. Profiles still serve 24/30 fps.
+		if !p.Verified || p.SourceClass == SourceH264HD && p.SourceFPS < 59 {
 			continue
 		}
 		if p.TargetHeight == AutoCapacityHeight && p.Height == AutoCapacityHeight {

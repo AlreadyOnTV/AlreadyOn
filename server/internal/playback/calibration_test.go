@@ -412,3 +412,35 @@ func TestFailedNativeToneMappingDoesNotDisplaceValidatedOpenCL(t *testing.T) {
 		t.Fatalf("partial full pass discarded the working quick path: %+v found=%t", selected, found)
 	}
 }
+
+func TestFilmRateH264ClipRaisesOnlyLowFrameRateCeilings(t *testing.T) {
+	sixty := ProfileCapacity{SourceClass: SourceH264HD, SourceFPS: 60, SourceWidth: 1920, SourceHeight: 1080,
+		TargetHeight: 1080, Height: 1080, FPS: 60, Threads: 2, Verified: true, SingleSpeed: 1.1, CPUCores: 2}
+	sixtyHD := sixty
+	sixtyHD.TargetHeight, sixtyHD.Height, sixtyHD.FPS, sixtyHD.SingleSpeed, sixtyHD.Streams, sixtyHD.CPUCores = 720, 720, 30, 2.6, 4, 1
+	film := sixty
+	film.SourceFPS, film.FPS, film.SingleSpeed, film.Streams, film.CPUCores = 30, 30, 2, 2, 1
+	c := &Capacity{}
+	c.publishProfiles([]ProfileCapacity{sixty, sixtyHD, film})
+	for _, tc := range []struct {
+		fps    float64
+		height int
+	}{{24, 1080}, {30, 1080}, {60, 720}} {
+		source := sourceInfo()
+		source.Streams[0].FrameRate = tc.fps
+		got, found := c.PreferredPipeline(source, "", 1080)
+		if !found || got.Height != tc.height {
+			t.Fatalf("%gfps source ceiling %+v, want %dp", tc.fps, got, tc.height)
+		}
+	}
+	// The status summary has no source frame rate and must not show the 30 fps
+	// clip's 1080p30 result as a sustained 60 fps-source ceiling.
+	for _, sample := range c.Status().Samples {
+		if sample.Height == 1080 && sample.FPS == 30 {
+			t.Fatalf("30 fps clip leaked into the summary: %+v", c.Status().Samples)
+		}
+	}
+	if representativeComparison(SourceH264HD, 30) || !representativeComparison(SourceH264HD, 60) {
+		t.Fatal("alternate backends should compare only the 60 fps H.264 clip")
+	}
+}

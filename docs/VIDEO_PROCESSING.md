@@ -26,6 +26,8 @@ Modern and legacy OpenCL implementations coexist behind the ICD loader. GPU deco
 
 Full Test measures the primary API's OpenCL HDR rungs independently, even when its fixed-function tone mapper is present but fails. Quick results remain usable for matching paths not yet covered by Full Test. A failed fixed-function case does not disable a separately validated OpenCL path.
 
+1080p H.264 is measured with separate 30 fps and 60 fps clips. Sources at 30 fps or below, including 24 fps, use the 30 fps results, so a failed 1080p60 case does not cap them at 720p. 60 fps sources use only 60 fps results. Alternate backends are compared on the 60 fps clip. Existing results remain valid; the next Full Test measures the new cases.
+
 HDR fixtures include static mastering/light metadata. QSV VPP is excluded for sources without that metadata because FFmpeg can otherwise skip tone mapping silently; OpenCL or CPU processing remains available.
 
 Viewing progress or refreshing client network capabilities does not cancel a benchmark. Scheduled tests yield before playback admission. Manual tests block new playback until they stop or complete.

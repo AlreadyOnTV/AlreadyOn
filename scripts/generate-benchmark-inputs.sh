@@ -48,6 +48,8 @@ for fps in 24 30 60; do
 done
 generate hevc-sdr-1080p 1920 1080 30 libx265 main none
 generate h264-sdr-1080p 1920 1080 60 libx264 high none
+# 24/30 fps channels are measured separately from the costlier 60 fps clip.
+generate h264-sdr-1080p-30 1920 1080 30 libx264 high none
 generate h264-sdr-480p 854 480 30 libx264 main none
 (cd "$work_dir" && sha256sum ./*.mkv > SHA256SUMS)
 printf '%s\n' "$recipe" > "$work_dir/recipe.sha256"
