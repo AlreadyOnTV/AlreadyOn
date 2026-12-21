@@ -293,7 +293,7 @@ export function PlayerControls(p: ControlsProps) {
             role="menuitem"
             onClick={() => setMenu("quality")}
           >
-            Quality ({p.quality === 0 ? "auto" : qualityLabel(p.quality)})
+            Quality ({p.quality === 0 && p.currentQuality ? `Auto ${p.currentQuality}` : qualityLabel(p.quality)})
           </button>
           <button {...noFocus} role="menuitem" onClick={() => setMenu("audio")}>
             Audio Tracks{playerLanguage(selectedAudio?.language)}
@@ -405,11 +405,6 @@ export function PlayerControls(p: ControlsProps) {
           onChange={(e) => p.onVolume(Number(e.target.value))}
           onPointerUp={(e) => e.currentTarget.blur()}
         />
-        {p.currentQuality && (
-          <span className="playback-quality" aria-label={`Current quality: ${p.currentQuality}`}>
-            {p.currentQuality}
-          </span>
-        )}
         <button
           {...noFocus}
           ref={settingsButtonRef}

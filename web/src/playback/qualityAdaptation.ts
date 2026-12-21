@@ -44,7 +44,7 @@ export function qualityRungHeight(width: number, height: number): number {
 export function currentQualityLabel(width: number, height: number): string | null {
   if (width <= 0 || height <= 0) return null;
   const fittedHeight = qualityRungHeight(width, height);
-  const rung = QUALITY_RUNGS.slice(1).reduce((closest, candidate) =>
+  const rung = QUALITY_RUNGS.reduce((closest, candidate) =>
     Math.abs(candidate - fittedHeight) < Math.abs(closest - fittedHeight) ? candidate : closest);
   return rung === 2160 ? "4k" : `${rung}p`;
 }

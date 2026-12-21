@@ -44,7 +44,7 @@ A stalled playback clock triggers recovery after 15 seconds. Temporary failures 
 
 The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. Channel changes and airing transitions wait for lease cleanup. The viewer skips entries that expire during preparation. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 
-Back dismisses TV Playback Options. A checkmark identifies the active audio and subtitle tracks. Quality changes preserve manual choices, including Off, for the same file. Switching audio reapplies profile subtitle rules. Changing channels or files restores profile defaults.
+Back dismisses TV Playback Options. The Quality heading shows the active Auto quality once video dimensions are available, or the selected manual ceiling. A checkmark identifies the active audio and subtitle tracks. Quality changes preserve manual choices, including Off, for the same file. Switching audio reapplies profile subtitle rules. Changing channels or files restores profile defaults.
 
 ## Differences from Android
 

@@ -8,8 +8,8 @@ import kotlin.math.abs
 internal fun currentQualityLabel(width: Int, height: Int): String? {
     if (width <= 0 || height <= 0) return null
     val fittedHeight = qualityRungHeight(width, height)
-    val rung = listOf(360, 480, 720, 1080, 2160).minBy { abs(it - fittedHeight) }
-    return if (rung == 2160) "4k" else "${rung}p"
+    val rung = qualityHeights.minBy { abs(it - fittedHeight) }
+    return if (rung == 2160) "4k" else qualityLabel(rung)
 }
 
 // Keep the requested ceiling for the next tune and show the current output in the menu.
@@ -42,10 +42,10 @@ internal fun playerLanguage(code: String?): String {
     return language.takeIf { it.matches(Regex("[a-z]{2,3}")) && it !in listOf("und", "zxx", "mul") } ?: "unknown"
 }
 
-internal fun playerMenuLabel(label: String, state: PhoneState): String {
+internal fun playerMenuLabel(label: String, state: PhoneState, currentQuality: String? = null): String {
     val playback = state.playback
     val status = when (label) {
-        "Quality" -> displayedQuality(state).let { if (it == 0) "auto" else qualityLabel(it) }
+        "Quality" -> displayedQuality(state).let { if (it == 0) listOfNotNull("Auto", currentQuality).joinToString(" ") else qualityLabel(it) }
         "Audio Tracks" -> playerLanguage(playback?.audioTracks?.find { it.index == playback.selectedAudioIndex }?.language)
         "Subtitles" -> if (state.subtitleIndex != null && state.subtitleFileId == playback?.mediaFileId &&
             playback?.subtitleTracks?.any { it.index == state.subtitleIndex } == true) "on" else "off"

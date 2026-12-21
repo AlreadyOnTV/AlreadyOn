@@ -445,7 +445,8 @@ private struct PlayerOptions: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("Playback Options").font(.title).accessibilityAddTraits(.isHeader)
-                    Text("Quality").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(playback.qualityHeading).font(.headline).accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("playbackQualityHeading")
                     quality
                     Text("Audio").font(.headline).accessibilityAddTraits(.isHeader)
                     audio
@@ -465,7 +466,13 @@ private struct PlayerOptions: View {
             .onExitCommand { dismiss() }
             #else
             List {
-                Section("Quality") { quality }
+                Section {
+                    quality
+                } header: {
+                    Text(playback.qualityHeading)
+                        .textCase(nil)
+                        .accessibilityIdentifier("playbackQualityHeading")
+                }
                 Section("Audio") { audio }
                 Section("Subtitles") { subtitles }
             }

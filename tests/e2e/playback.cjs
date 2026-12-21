@@ -1464,23 +1464,6 @@ const noWorkers = async (unreleased = () => 0) => {
       (await height()) === 720,
       `Expected Auto to start at 720p, got ${await height()}p`,
     );
-    await page.waitForFunction(() => document.querySelector(".playback-quality")?.textContent.trim() === "720p");
-    const placement = await page.evaluate(() => {
-      const label = document.querySelector(".playback-quality");
-      const bar = label.closest(".playback-control-bar").getBoundingClientRect();
-      const quality = label.getBoundingClientRect();
-      const settings = label.nextElementSibling;
-      return {
-        previous: label.previousElementSibling.getAttribute("aria-label"),
-        next: settings.getAttribute("aria-label"),
-        inBar: quality.left >= bar.left && quality.right <= bar.right,
-        gap: settings.getBoundingClientRect().left - quality.right,
-      };
-    });
-    assert(
-      placement.previous === "Volume" && placement.next === "Settings" && placement.inBar && placement.gap >= 6,
-      `Current quality should sit between volume and Settings with a visual gap: ${JSON.stringify(placement)}`,
-    );
     const waitForQualityReason = (height, reason) => page.waitForFunction(
       async ({ height, reason }) => {
         const response = await fetch("/api/server/activity", { cache: "no-store" });
@@ -1500,8 +1483,8 @@ const noWorkers = async (unreleased = () => 0) => {
       .locator('.playback-menu [role^="menuitem"]')
       .allTextContents();
     assert(
-      statusRows[0] === "Quality (auto)",
-      "Quality row reports active Auto mode",
+      statusRows[0] === "Quality (Auto 720p)",
+      "Quality row reports Auto mode and the decoded height",
     );
     assert(
       statusRows[1] === "Audio Tracks",
@@ -1612,8 +1595,11 @@ const noWorkers = async (unreleased = () => 0) => {
       null,
       { timeout: 30000 },
     );
-    await page.waitForFunction(() => document.querySelector(".playback-quality")?.textContent.trim() === "480p");
     await waitForQualityReason(480, "User changed");
+    await page.locator(".playback-player").hover();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Quality (480p)", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
     const after = await page.evaluate(() =>
       Number(document.querySelector("video").dataset.scheduleTime),
     );
@@ -1834,6 +1820,14 @@ const noWorkers = async (unreleased = () => 0) => {
     assert((await page.getByRole("menuitemradio").allTextContents()).join() === "Auto,480p,360p",
       "A new 480p source must not retain higher tiers from the preceding video");
     assert(!(await message.isVisible()), "A lower-resolution source is not a server downgrade");
+    await page.getByRole("menuitemradio", { name: "Auto", exact: true }).click();
+    await page.waitForFunction(() => {
+      const video = document.querySelector("video");
+      return video.videoHeight === 480 && !video.paused && video.readyState >= 3;
+    });
+    await page.locator(".playback-player").hover();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Quality (Auto 480p)", exact: true }).waitFor();
     await leave(page);
     await noWorkers(unreleased);
     assert((await context.request.delete(url + "/api/test/capacity")).ok(), "Restore synthetic capacity");

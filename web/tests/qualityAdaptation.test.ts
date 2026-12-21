@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
 
-test('current quality follows the closest display tier of the actual video', () => {
+test('Auto menu quality follows the closest display tier of the actual video', () => {
   assert.equal(currentQualityLabel(0, 0), null);
-  assert.equal(currentQualityLabel(320, 240), '360p');
+  assert.equal(currentQualityLabel(320, 240), '240p');
+  assert.equal(currentQualityLabel(640, 360), '360p');
   assert.equal(currentQualityLabel(640, 480), '480p');
   assert.equal(currentQualityLabel(1280, 532), '720p');
   assert.equal(currentQualityLabel(1920, 800), '1080p');
