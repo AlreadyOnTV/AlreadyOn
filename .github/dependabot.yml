@@ -24,7 +24,8 @@ updates:
       time: '03:00'
       timezone: America/New_York
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers workflows only; composite actions must stay on the same pins.
+    directories: [/, /.github/actions/*]
     target-branch: dev
     groups:
       weekly-updates:
