@@ -2,8 +2,7 @@ package io.github.alreadyonapp.alreadyon
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -12,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -27,24 +25,20 @@ internal const val GUIDE_SLOT_MINUTES = 15
 internal const val GUIDE_HEADER_MINUTES = 30
 internal const val GUIDE_SLOT_MS = GUIDE_SLOT_MINUTES * 60_000L
 
-// Reserve enough scroll range to restore even the last channel at the top.
-// Padding keeps the extra space out of the channel indices and TV focus order.
+// Use the natural list bounds so restoring or wrapping to the last channel
+// keeps the end of a scrollable lineup aligned with the bottom of the viewport.
 @Composable
 internal fun GuideRows(
     rows: LazyListState,
-    rowHeight: Dp,
     modifier: Modifier = Modifier,
     content: LazyListScope.() -> Unit,
 ) {
-    BoxWithConstraints(modifier) {
-        LazyColumn(
-            state = rows,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(bottom = (maxHeight - rowHeight).coerceAtLeast(0.dp)),
-            modifier = Modifier.testTag("guide-rows"),
-            content = content,
-        )
-    }
+    LazyColumn(
+        state = rows,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier.fillMaxSize().testTag("guide-rows"),
+        content = content,
+    )
 }
 
 internal fun guideOrigin(now: Long, zone: ZoneId = ZoneId.systemDefault()): Long {

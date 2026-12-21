@@ -104,7 +104,7 @@ class GuideRestorationTest {
         compose.onNodeWithTag("startup-cover").assertDoesNotExist()
     }
 
-    @Test fun fullscreenChannelChangesRestoreLiveAiringAtTopAcrossMidnight() {
+    @Test fun fullscreenChannelChangesRestoreLiveAiringWithinGuideBoundsAcrossMidnight() {
         val start = Instant.parse("2026-10-24T23:29:59Z").toEpochMilli()
         val programs = (0..20).map { index ->
             GuideProgram("Synthetic $index",
@@ -135,9 +135,12 @@ class GuideRestorationTest {
                     channels.first { it.id == channel }.liveProgram(now)!!.startsAt))
             compose.onNodeWithTag("guide-timeline", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, guideOrigin(now).toString()))
-            val top = compose.onNodeWithTag("guide-rows").getUnclippedBoundsInRoot().top.value
+            val viewport = compose.onNodeWithTag("guide-rows").getUnclippedBoundsInRoot()
             val row = compose.onNodeWithTag("guide-channel-$channel", useUnmergedTree = true).getUnclippedBoundsInRoot()
-            assertEquals("Watched channel is the first visible row", top, row.top.value, 1f)
+            val remainingRows = channels.size - channels.indexOfFirst { it.id == channel }
+            val remainingHeight = remainingRows * (row.bottom.value - row.top.value) + (remainingRows - 1) * 4f
+            assertEquals("Watched channel is restored as high as the natural list bounds allow",
+                maxOf(viewport.top.value, viewport.bottom.value - remainingHeight), row.top.value, 1f)
             if (BuildConfig.IS_TV) compose.onNodeWithTag("guide-channel-$channel").assertIsFocused()
         }
         assertRestored(101)
@@ -169,5 +172,56 @@ class GuideRestorationTest {
             compose.onNodeWithTag("guide-watched-airing", useUnmergedTree = true)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state.channel!!.liveProgram(now)!!.startsAt))
         }
+    }
+
+    @Test fun verticalGuideNavigationKeepsLastRowAtBottomAndWrapsBothWays() {
+        val now = Instant.parse("2026-10-25T00:00:00Z").toEpochMilli()
+        val program = GuideProgram("Synthetic airing", Instant.ofEpochMilli(now - 60_000).toString(),
+            Instant.ofEpochMilli(now + 3_600_000).toString())
+        val channels = (101L..120L).map { GuideChannel(it, it.toInt(), "Synthetic $it", listOf(program)) }
+        val state = PhoneState(channels = channels, channel = channels.first())
+        compose.runOnUiThread {
+            val model = ViewModelProvider(compose.activity)[PhoneModel::class.java]
+            compose.activity.setContent {
+                val input = LocalInputModeManager.current
+                LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+                PhoneTheme {
+                    if (BuildConfig.IS_TV) TvGuide(state, phonePalette, Modifier.fillMaxSize(), now,
+                        onTune = { error("Guide browsing must not tune") })
+                    else ChannelGuide(state, model, phonePalette, Modifier.fillMaxSize(), now,
+                        onTune = { error("Guide browsing must not tune") })
+                }
+            }
+        }
+        fun tag(channel: Long) = "guide-channel-$channel"
+        fun focused(channel: Long) = if (BuildConfig.IS_TV) compose.onNodeWithTag(tag(channel))
+            else compose.onNode(isFocused() and hasAnyAncestor(hasTestTag(tag(channel))), useUnmergedTree = true)
+        fun assertBottomWhenVisible() {
+            val viewport = compose.onNodeWithTag("guide-rows").getUnclippedBoundsInRoot()
+            val last = compose.onAllNodesWithTag(tag(channels.last().id), useUnmergedTree = true)
+            if (last.fetchSemanticsNodes().isNotEmpty() && last[0].isDisplayed()) {
+                val bounds = last[0].getUnclippedBoundsInRoot()
+                assertTrue("Last row bottom ${bounds.bottom} must not leave empty scroll space above ${viewport.bottom}",
+                    bounds.bottom.value >= viewport.bottom.value - 1f)
+            }
+        }
+        fun move(from: Long, to: Long, key: Key) {
+            focused(from).assertIsFocused().performKeyInput { pressKey(key) }
+            compose.waitForIdle()
+            focused(to).assertIsFocused().assertIsDisplayed()
+            assertBottomWhenVisible()
+        }
+        focused(101).assertIsFocused()
+        for (channel in channels.dropLast(1)) move(channel.id, channel.id + 1, Key.DirectionDown)
+        val viewport = compose.onNodeWithTag("guide-rows").getUnclippedBoundsInRoot()
+        assertEquals(viewport.bottom.value,
+            compose.onNodeWithTag(tag(120), useUnmergedTree = true).getUnclippedBoundsInRoot().bottom.value, 1f)
+        move(120, 101, Key.DirectionDown)
+        assertEquals(viewport.top.value,
+            compose.onNodeWithTag(tag(101), useUnmergedTree = true).getUnclippedBoundsInRoot().top.value, 1f)
+        move(101, 120, Key.DirectionUp)
+        assertEquals(viewport.bottom.value,
+            compose.onNodeWithTag(tag(120), useUnmergedTree = true).getUnclippedBoundsInRoot().bottom.value, 1f)
+        move(120, 119, Key.DirectionUp)
     }
 }

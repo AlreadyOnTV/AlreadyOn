@@ -90,7 +90,7 @@ internal fun TvGuide(state: PhoneState, palette: PhonePalette, modifier: Modifie
             }
         }) {
         val rowHeight = 56.dp
-        GuideRows(rows, rowHeight) {
+        GuideRows(rows) {
             if (channels.isEmpty()) item { Text("No channels are available for this profile.") }
             itemsIndexed(channels, key = { _, channel -> channel.id }) { index, channel ->
                 var focused by remember { mutableStateOf(false) }
