@@ -1113,6 +1113,8 @@ const noWorkers = async (unreleased = () => 0) => {
       assert((await admin.request.put(url + "/api/settings/playback", {
         data: { ...settings, autoProcesses: false, maxProcesses: 4, ladder: true },
       })).ok(), "Allow independent conversions");
+      // Small runners measure an Auto ceiling below 720p, which would make joining correct.
+      assert((await admin.request.put(url + "/api/test/capacity?profile=sharing")).ok(), "Install sharing capacity");
       // A lower rendition is never joined: Auto starts its own 720p.
       const first = await watch(480);
       assert(first.height === 480 && workers() === 1, `First viewer: ${JSON.stringify(first)}, ${workers()} workers`);
@@ -1131,6 +1133,7 @@ const noWorkers = async (unreleased = () => 0) => {
       await noWorkers(unreleased);
     } finally {
       for (const viewer of viewers) await viewer.context.close();
+      await admin.request.delete(url + "/api/test/capacity");
       await admin.request.put(url + "/api/settings/playback", { data: settings });
       await admin.close();
     }
