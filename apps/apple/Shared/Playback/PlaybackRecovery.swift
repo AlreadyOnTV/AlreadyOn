@@ -14,12 +14,13 @@ enum PlaybackRecovery {
     }
 
     /// The rung a shared stream should move to, or nil to stay. A stream above
-    /// the server's ceiling steps down to it; one lowered for another viewer
-    /// returns toward `restore` once the ceiling rises or lifts.
-    static func sharedTarget(ceiling: Int, output: Int, restore: Int) -> Int? {
+    /// the server's ceiling steps down to it; one that shared the server returns
+    /// toward `restore` once the ceiling rises or lifts, trying each ceiling value
+    /// once (`raisedFor`) so an unreachable one is not requested on every renewal.
+    static func sharedTarget(ceiling: Int, output: Int, restore: Int, raisedFor: Int? = nil) -> Int? {
         guard output > 0 else { return nil }
         if ceiling > 0, output > ceiling { return ceiling }
-        guard restore > output, ceiling == 0 || ceiling > output else { return nil }
+        guard restore > output, ceiling == 0 || ceiling > output, ceiling != raisedFor else { return nil }
         return ceiling == 0 ? restore : min(restore, ceiling)
     }
 

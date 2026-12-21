@@ -255,12 +255,17 @@ func (m *Manager) redistributeLocked(now time.Time) {
 	}
 	for _, raised := range Redistribute(active, m.shareFitsLocked(fixed, byKey, Job{})) {
 		s := byKey[raised.Key]
+		ceiling := raised.Height
+		if ceiling >= s.Job.RequestedHeight {
+			ceiling = 0
+		}
+		// A viewer that has not yet followed an earlier raise keeps it, unrepeated.
+		if ceiling == s.ServerCeiling {
+			continue
+		}
 		logging.Info("capacity shared: capacity is free again; raising the viewer of %s from %dp to %dp",
 			filepath.Base(s.Job.Path), min(PlanQualityHeight(s.Job.Plan), s.ServerCeiling), raised.Height)
-		s.ServerCeiling = raised.Height
-		if raised.Height >= s.Job.RequestedHeight {
-			s.ServerCeiling = 0
-		}
+		s.ServerCeiling = ceiling
 		m.raiseAfter = now.Add(RaiseCooldown)
 	}
 }

@@ -43,11 +43,16 @@ class ServerFailurePolicyTest {
         assertEquals(720, sharedQualityTarget(720, 1080, 0, false))
         assertEquals(720, sharedQualityTarget(720, 2160, 2160, false))
         assertNull(sharedQualityTarget(720, 720, 0, false))
-        // Auto raises itself through its own adaptation; only lowered manual choices return.
+        // Auto raises itself through its own adaptation; only shared manual choices return.
         assertNull(sharedQualityTarget(0, 720, 0, false))
         assertEquals(2160, sharedQualityTarget(0, 720, 2160, true))
         assertEquals(1080, sharedQualityTarget(1080, 720, 2160, true))
         assertNull(sharedQualityTarget(720, 720, 2160, true))
         assertNull(sharedQualityTarget(0, 720, 1080, false))
+        // Each raised ceiling is tried once; a new ceiling or its removal is tried again.
+        assertNull(sharedQualityTarget(720, 360, 2160, true, raisedFor = 720))
+        assertEquals(1080, sharedQualityTarget(1080, 360, 2160, true, raisedFor = 720))
+        assertEquals(2160, sharedQualityTarget(0, 360, 2160, true, raisedFor = 720))
+        assertNull(sharedQualityTarget(0, 1080, 2160, true, raisedFor = 0))
     }
 }

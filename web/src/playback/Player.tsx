@@ -44,6 +44,8 @@ type Prepared = {
   audio: string;
   // The server limited this stream's quality to share capacity; raise it when the limit lifts.
   shared?: boolean;
+  // The ceiling a raise was last attempted for, so an unreachable one is not retried each poll.
+  raisedFor?: number;
 };
 type RequestError = Error & {
   status?: number;
@@ -1277,6 +1279,7 @@ export function Player({
           qualityChange: active.qualityChange,
           audio: active.audio,
           shared: active.shared,
+          raisedFor: active.raisedFor,
         };
         setSession(value);
         if (!userPaused) seek();
@@ -1436,10 +1439,13 @@ export function Player({
         qualityRungHeight(active.value.plan.width ?? 0, active.value.plan.height ?? 0);
       if (ceiling > 0) active.shared = true;
       if (ceiling > 0 && height > ceiling) {
+        active.raisedFor = undefined;
         const label = ceiling === 2160 ? "4K" : `${ceiling}p`;
         setQualityNotice(`Sharing the server with another viewer. Lowering quality to ${label}…`);
         void requality(active.quality === 0 ? ceiling : undefined, undefined, false, true);
-      } else if (active.shared && active.quality > 0 && height < active.quality && (ceiling === 0 || ceiling > height)) {
+      } else if (active.shared && active.quality > 0 && height < active.quality && (ceiling === 0 || ceiling > height) &&
+          active.raisedFor !== ceiling) {
+        active.raisedFor = ceiling;
         void requality(undefined, undefined, false, true);
       }
     }
@@ -1549,6 +1555,10 @@ export function Player({
                 ? (decision.reason === "healthy" ? "increased" : "undetermined")
                 : (decision.reason === "healthy" ? "undetermined" : decision.reason);
             }
+          }
+          if (shared) {
+            fresh.shared = true;
+            fresh.raisedFor = previous.raisedFor;
           }
           freeze();
           attach(fresh, true, resumePosition);

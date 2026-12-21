@@ -68,6 +68,10 @@ final class PlaybackDelayTests: XCTestCase {
         XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 0, output: 720, restore: 2160), 2160)
         XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 1080, output: 720, restore: 2160), 1080)
         XCTAssertNil(PlaybackRecovery.sharedTarget(ceiling: 720, output: 720, restore: 2160))
+        // Each raised ceiling is tried once; a new ceiling or its removal is tried again.
+        XCTAssertNil(PlaybackRecovery.sharedTarget(ceiling: 720, output: 360, restore: 2160, raisedFor: 720))
+        XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 1080, output: 360, restore: 2160, raisedFor: 720), 1080)
+        XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 0, output: 360, restore: 2160, raisedFor: 720), 2160)
     }
 
     func testTemporaryFailuresAndRejectedMedia() {

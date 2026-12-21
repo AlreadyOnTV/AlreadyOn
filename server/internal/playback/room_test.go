@@ -182,3 +182,34 @@ func TestLoweredViewerIsRaisedWhenCapacityFreesUp(t *testing.T) {
 		t.Fatalf("ceiling after the phone left = %d", tv.ServerCeiling)
 	}
 }
+
+func TestUnfollowedRaiseIsNotRepeated(t *testing.T) {
+	m, clock := newRoomManager(t, 1200)
+	if _, err := m.Acquire(t.Context(), "web", "web-1", roomJob("web/1", 480, 480)); err != nil {
+		t.Fatal(err)
+	}
+	// A manual 4K viewer joined a 360p rendition while the server was full.
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", roomJob("tv/1", 360, 2160)); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.streams["tv"].ServerCeiling = 360
+	m.mu.Unlock()
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	if tv, _ := m.Inspect("tv", "tv-1"); tv.ServerCeiling != 720 {
+		t.Fatalf("raised ceiling = %d", tv.ServerCeiling)
+	}
+	m.mu.Lock()
+	raised := m.raiseAfter
+	m.mu.Unlock()
+	// The viewer has not re-tuned yet; the same raise is neither repeated nor re-armed.
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	m.mu.Lock()
+	again := m.raiseAfter
+	m.mu.Unlock()
+	if tv, _ := m.Inspect("tv", "tv-1"); tv.ServerCeiling != 720 || !again.Equal(raised) {
+		t.Fatalf("ceiling %d, raise re-armed %v -> %v", tv.ServerCeiling, raised, again)
+	}
+}

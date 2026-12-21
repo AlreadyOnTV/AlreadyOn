@@ -31,11 +31,14 @@ internal fun capacityRetryDelayMs(code: String, makingRoom: Boolean, makingRoomS
 }
 
 /** The rung a shared stream should move to, or null to stay. A stream above the
- * server's ceiling steps down to it; a manual stream that was lowered for another
- * viewer returns toward its choice once the ceiling rises or lifts. */
-internal fun sharedQualityTarget(ceiling: Int, output: Int, manual: Int, lowered: Boolean): Int? = when {
+ * server's ceiling steps down to it. A manual stream that has shared the server
+ * (lowered, or joined/admitted under a ceiling) returns toward its choice once the
+ * ceiling rises or lifts, trying each ceiling value once ([raisedFor]) so a server
+ * that cannot reach it is not asked again on every status poll. */
+internal fun sharedQualityTarget(ceiling: Int, output: Int, manual: Int, shared: Boolean, raisedFor: Int? = null): Int? = when {
     output <= 0 -> null
     ceiling > 0 && output > ceiling -> ceiling
-    lowered && manual > output && (ceiling == 0 || ceiling > output) -> if (ceiling == 0) manual else minOf(manual, ceiling)
+    shared && manual > output && (ceiling == 0 || ceiling > output) && ceiling != raisedFor ->
+        if (ceiling == 0) manual else minOf(manual, ceiling)
     else -> null
 }

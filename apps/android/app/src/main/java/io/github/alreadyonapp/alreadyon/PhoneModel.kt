@@ -741,7 +741,9 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                     var token = initialToken
                     var media = initialMedia
                     serverCeiling = media.serverCeiling
-                    var sharedLowered = false
+                    // A stream admitted, joined or lowered under a server ceiling may rise again.
+                    var shared = media.serverCeiling > 0
+                    var raisedFor: Int? = null
                     try {
                         if (compareManualQuality && manualFrom != null && manualFrom.entryStartsAt == media.entryStartsAt &&
                             manualFrom.mediaFileId == media.mediaFileId &&
@@ -881,10 +883,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                     serverCeiling = status(api, channel.id, token).optInt("serverCeiling")
                                     lastStatusAt = elapsed
                                     val manual = state.value.quality
-                                    val target = sharedQualityTarget(serverCeiling, media.outputRungHeight, manual, sharedLowered)
+                                    if (serverCeiling > 0) shared = true
+                                    val target = sharedQualityTarget(serverCeiling, media.outputRungHeight, manual, shared, raisedFor)
                                     if (target != null && !state.value.paused) {
                                         val lowering = target < media.outputRungHeight
-                                        if (!lowering) sharedLowered = false
+                                        if (!lowering) raisedFor = serverCeiling
                                         if (lowering) update { it.copy(qualityNotice = "Sharing the server with another viewer. Lowering quality to ${qualityLabel(target)}…") }
                                         // The server clamps a manual choice to its ceiling; Auto asks for the ceiling itself.
                                         val next = try { prepare(if (manual == 0) target else autoHeight, 8_000, replacement = true, replacementToken = token) }
@@ -928,7 +931,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                                 }
                                             }
                                         }
-                                        if (lowering && adopted) sharedLowered = manual > 0
+                                        if (lowering && adopted) raisedFor = null
                                         if (lowering && !adopted) update { it.copy(qualityNotice = null) }
                                         if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
                                             Log.d(PLAYBACK_LOG_TAG, "Shared capacity target=$target ceiling=$serverCeiling " +

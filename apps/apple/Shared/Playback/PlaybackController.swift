@@ -44,8 +44,10 @@ public final class PlaybackController: ObservableObject {
         case shared
         case handoff(Lease)
     }
-    /// The rung to return to after the server lowered this stream for another viewer.
+    /// The rung to return to after this stream shared the server with another viewer.
     private var sharedRestore = 0
+    /// The ceiling a return was last attempted for.
+    private var sharedRaisedFor: Int?
     private var selection: Selection?
     private var task: Task<Void, Never>?
     private var tracks = TrackSelection()
@@ -227,6 +229,7 @@ public final class PlaybackController: ObservableObject {
         clearCurrentItem()
         state = .tuning
         sharedRestore = 0
+        sharedRaisedFor = nil
         // A new tune must wait for the old lease to be released on accounts
         // with a one-stream limit, including rapid changes from the TV remote.
         task = Task {
@@ -525,11 +528,19 @@ public final class PlaybackController: ObservableObject {
                 try Task.checkCancellation()
                 end = min(end, ContinuousClock.now + .seconds(try renewed.remainingPresentation()))
                 nextRenewal = ContinuousClock.now + .seconds(10)
+                let ceiling = renewed.serverCeiling ?? 0
+                // A manual stream admitted or joined under a ceiling may return to its choice.
+                if ceiling > 0, maxHeight > 0 { sharedRestore = max(sharedRestore, maxHeight) }
                 if let output = Self.qualityRung(size: item.presentationSize),
-                   let target = PlaybackRecovery.sharedTarget(ceiling: renewed.serverCeiling ?? 0, output: output,
-                                                              restore: sharedRestore) {
-                    // Lowering remembers what to return to; a return is attempted once.
-                    sharedRestore = target < output ? max(sharedRestore, maxHeight > 0 ? maxHeight : output) : 0
+                   let target = PlaybackRecovery.sharedTarget(ceiling: ceiling, output: output,
+                                                              restore: sharedRestore, raisedFor: sharedRaisedFor) {
+                    // Lowering remembers what to return to; each raised ceiling is tried once.
+                    if target < output {
+                        sharedRestore = max(sharedRestore, maxHeight > 0 ? maxHeight : output)
+                        sharedRaisedFor = nil
+                    } else {
+                        sharedRaisedFor = ceiling
+                    }
                     throw Boundary.shared
                 }
             }
