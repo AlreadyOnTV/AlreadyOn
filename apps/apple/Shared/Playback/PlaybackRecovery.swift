@@ -6,6 +6,22 @@ enum PlaybackRecovery {
     // Covers a just-released conversion finishing teardown during channel
     // changes. A longer refusal means the server is full, so playback stops.
     static let capacityRetryWindow: Duration = .seconds(10)
+    // While the server lowers another viewer to make room, wait longer.
+    static let makingRoomRetryWindow: Duration = .seconds(40)
+
+    static func isMakingRoom(_ error: Error) -> Bool {
+        isCapacityRefusal(error) && (error as? ServerError)?.makingRoom == true
+    }
+
+    /// The rung a shared stream should move to, or nil to stay. A stream above
+    /// the server's ceiling steps down to it; one lowered for another viewer
+    /// returns toward `restore` once the ceiling rises or lifts.
+    static func sharedTarget(ceiling: Int, output: Int, restore: Int) -> Int? {
+        guard output > 0 else { return nil }
+        if ceiling > 0, output > ceiling { return ceiling }
+        guard restore > output, ceiling == 0 || ceiling > output else { return nil }
+        return ceiling == 0 ? restore : min(restore, ceiling)
+    }
 
     static func isCapacityRefusal(_ error: Error) -> Bool {
         (error as? ServerError).map { $0.status == 503 && $0.code == "stream_capacity" } ?? false
@@ -16,7 +32,7 @@ enum PlaybackRecovery {
                       capacityWindow: Duration = PlaybackRecovery.capacityRetryWindow) -> Duration? {
         if isCapacityRefusal(error), let response = error as? ServerError {
             guard capacityElapsed < capacityWindow else { return nil }
-            return .seconds(max(1, min(response.retryAfter ?? 1, 5)))
+            return .seconds(max(response.makingRoom ? 2 : 1, min(response.retryAfter ?? 1, 5)))
         }
         guard failures < 5 else { return nil }
         if let response = error as? ServerError {

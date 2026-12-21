@@ -46,6 +46,30 @@ final class PlaybackDelayTests: XCTestCase {
         XCTAssertNil(PlaybackRecovery.delay(for: error, failures: 0, capacityElapsed: .seconds(10)))
     }
 
+    func testMakingRoomWaitsLongerThanAFullServer() throws {
+        let url = try XCTUnwrap(URL(string: "https://fixture.alreadyon.test/api/channels/101/tune"))
+        let reply = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 503, httpVersion: nil,
+                                                  headerFields: ["Retry-After": "2"]))
+        let error = ServerClient.failure(reply, path: url.path,
+                                         data: Data(#"{"code":"stream_capacity","makingRoom":true}"#.utf8))
+        XCTAssertTrue(PlaybackRecovery.isMakingRoom(error))
+        XCTAssertEqual(PlaybackRecovery.delay(for: error, failures: 0, capacityElapsed: .seconds(30),
+                                              capacityWindow: PlaybackRecovery.makingRoomRetryWindow), .seconds(2))
+        XCTAssertNil(PlaybackRecovery.delay(for: error, failures: 0, capacityElapsed: .seconds(40),
+                                            capacityWindow: PlaybackRecovery.makingRoomRetryWindow))
+        let full = ServerClient.failure(reply, path: url.path, data: Data(#"{"code":"stream_capacity"}"#.utf8))
+        XCTAssertFalse(PlaybackRecovery.isMakingRoom(full))
+    }
+
+    func testSharedStreamsFollowTheServerCeiling() {
+        XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 720, output: 1080, restore: 0), 720)
+        XCTAssertNil(PlaybackRecovery.sharedTarget(ceiling: 720, output: 720, restore: 0))
+        XCTAssertNil(PlaybackRecovery.sharedTarget(ceiling: 0, output: 720, restore: 0))
+        XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 0, output: 720, restore: 2160), 2160)
+        XCTAssertEqual(PlaybackRecovery.sharedTarget(ceiling: 1080, output: 720, restore: 2160), 1080)
+        XCTAssertNil(PlaybackRecovery.sharedTarget(ceiling: 720, output: 720, restore: 2160))
+    }
+
     func testTemporaryFailuresAndRejectedMedia() {
         XCTAssertEqual(PlaybackRecovery.delay(for: URLError(.timedOut), failures: 0), .seconds(5))
         XCTAssertEqual(PlaybackRecovery.delay(for: PlaybackProblem.player, failures: 0), .seconds(5))

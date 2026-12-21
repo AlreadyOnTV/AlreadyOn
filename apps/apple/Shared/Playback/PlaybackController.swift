@@ -36,9 +36,16 @@ public final class PlaybackController: ObservableObject {
         let profile: Profile
         let client: ServerClient
     }
-    private enum Boundary: Error { case expiredBeforePlayback }
     private struct Grant: Decodable { let token: String }
     private struct Lease: Encodable { let channelId: Int64; let token: String }
+    private enum Boundary: Error {
+        case expiredBeforePlayback
+        /// The server's sharing ceiling changed; retune, replacing this lease.
+        case shared
+        case handoff(Lease)
+    }
+    /// The rung to return to after the server lowered this stream for another viewer.
+    private var sharedRestore = 0
     private var selection: Selection?
     private var task: Task<Void, Never>?
     private var tracks = TrackSelection()
@@ -103,7 +110,8 @@ public final class PlaybackController: ObservableObject {
     }
 
     private func learnQuality(_ item: AVPlayerItem, stream: TunedStream, origin: URL, requested: Int) {
-        guard !Task.isCancelled, player.currentItem === item, item.status == .readyToPlay,
+        // A rung lowered for another viewer says nothing about this device.
+        guard (stream.serverCeiling ?? 0) == 0, !Task.isCancelled, player.currentItem === item, item.status == .readyToPlay,
               player.timeControlStatus == .playing, qualityOrigin == origin,
               let rung = Self.qualityCeiling(size: item.presentationSize) else { return }
         let source = stream.sourceVideoSize.flatMap { Self.qualityCeiling(size: $0) }
@@ -218,12 +226,15 @@ public final class PlaybackController: ObservableObject {
         previous?.cancel()
         clearCurrentItem()
         state = .tuning
+        sharedRestore = 0
         // A new tune must wait for the old lease to be released on accounts
         // with a one-stream limit, including rapid changes from the TV remote.
         task = Task {
             await previous?.value
             var failures = 0
             var capacitySince: ContinuousClock.Instant?
+            var makingRoomSeen = false
+            var replacement: Lease?
             var forceEncode = false
             var expired = 0
             while !Task.isCancelled {
@@ -236,11 +247,18 @@ public final class PlaybackController: ObservableObject {
                 let saved = qualityPreferences.record(for: selection.client.origin).selection
                 maxHeight = report.manualHeight(selection: saved)
                 do {
-                    try await playEntry(selection, forceEncode: forceEncode, report: report)
+                    let replacing = replacement
+                    replacement = nil
+                    try await playEntry(selection, forceEncode: forceEncode, report: report, replacing: replacing)
                     failures = 0
                     capacitySince = nil
+                    makingRoomSeen = false
                     expired = 0
                     forceEncode = false
+                } catch Boundary.handoff(let lease) {
+                    // Keep the current picture while the replacement tunes.
+                    replacement = lease
+                    failures = 0
                 } catch Boundary.expiredBeforePlayback {
                     guard !Task.isCancelled else { return }
                     // The server selects the next presented entry, including
@@ -268,9 +286,11 @@ public final class PlaybackController: ObservableObject {
                     }
                     let capacity = PlaybackRecovery.isCapacityRefusal(error)
                     if capacity { capacitySince = capacitySince ?? ContinuousClock.now } else { capacitySince = nil }
+                    makingRoomSeen = capacity && (makingRoomSeen || PlaybackRecovery.isMakingRoom(error))
                     let capacityElapsed = capacitySince.map { $0.duration(to: ContinuousClock.now) } ?? .zero
+                    let window = makingRoomSeen ? max(capacityRetryWindow, PlaybackRecovery.makingRoomRetryWindow) : capacityRetryWindow
                     guard let delay = PlaybackRecovery.delay(for: error, failures: failures, capacityElapsed: capacityElapsed,
-                                                             capacityWindow: capacityRetryWindow) else {
+                                                             capacityWindow: window) else {
                         state = .failed(response?.localizedDescription ?? (error as? PlaybackProblem)?.localizedDescription
                                         ?? PlaybackProblem.player.localizedDescription)
                         return
@@ -292,17 +312,26 @@ public final class PlaybackController: ObservableObject {
                     try? await Task.sleep(for: delay)
                 }
             }
+            if let replacement { await release(selection.client, replacement) }
         }
     }
 
-    private func playEntry(_ s: Selection, forceEncode: Bool, report: ViewerCapabilities) async throws {
+    private func playEntry(_ s: Selection, forceEncode: Bool, report: ViewerCapabilities, replacing: Lease? = nil) async throws {
         let id = s.channel.id, client = s.client
-        state = .tuning
+        var previous = replacing?.channelId == id ? replacing : nil
+        if let replacing, previous == nil { await release(client, replacing) }
+        if previous == nil { state = .tuning }
         // Cancellation must not discard an issued authorization before cleanup.
-        let grant = try await Task {
-            try await client.request(Grant.self, path: "/api/playback/sessions",
-                                     method: "POST", body: ["channelId": id])
-        }.value
+        let grant: Grant
+        do {
+            grant = try await Task {
+                try await client.request(Grant.self, path: "/api/playback/sessions",
+                                         method: "POST", body: ["channelId": id])
+            }.value
+        } catch {
+            if let previous { await release(client, previous) }
+            throw error
+        }
         let lease = Lease(channelId: id, token: grant.token)
         let result: Result<Void, Error>
         do {
@@ -312,7 +341,8 @@ public final class PlaybackController: ObservableObject {
             let body = TuneRequest(token: grant.token, profileId: s.profile.id,
                                    audioLanguage: s.profile.preferredAudioLanguage, maxHeight: maxHeight,
                                    audioTrackIndex: tracks.audio?.index, audioMediaFileId: tracks.audio?.file,
-                                   forceEncode: forceEncode, capabilities: report, learnedHeight: learnedHeight)
+                                   forceEncode: forceEncode, capabilities: report, learnedHeight: learnedHeight,
+                                   replacementToken: previous?.token)
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
                                                   method: "POST", body: body)
             let deadline = ContinuousClock.now + .seconds(60)
@@ -328,16 +358,34 @@ public final class PlaybackController: ObservableObject {
                 stream = try await status(client, lease)
                 end = min(end, ContinuousClock.now + .seconds(try stream.remainingPresentation()))
             }
+            // The replacement holds the capacity now; the old picture plays from its buffer.
+            if let old = previous {
+                previous = nil
+                await release(client, old)
+            }
             try await present(stream, client, lease, end: end, requested: requested)
             result = .success(())
         } catch { result = .failure(error) }
+        if let old = previous {
+            previous = nil
+            await release(client, old)
+        }
+        if case .failure(let error) = result, let boundary = error as? Boundary, case .shared = boundary, !Task.isCancelled {
+            // The next tune replaces this lease; keep it and the picture until then.
+            throw Boundary.handoff(lease)
+        }
         if !Task.isCancelled {
             clearTracks()
             state = .tuning
             clearCurrentItem()
         }
-        // DELETE is idempotent. A lost response can mean that the server
-        // already released the lease. Finish cleanup even on cancellation.
+        await release(client, lease)
+        try result.get()
+    }
+
+    // DELETE is idempotent. A lost response can mean that the server
+    // already released the lease. Finish cleanup even on cancellation.
+    private func release(_ client: ServerClient, _ lease: Lease) async {
         await Task {
             for attempt in 0...1 {
                 do {
@@ -350,7 +398,6 @@ public final class PlaybackController: ObservableObject {
                 } catch { return }
             }
         }.value
-        try result.get()
     }
 
     private func status(_ client: ServerClient, _ lease: Lease) async throws -> TunedStream {
@@ -478,6 +525,13 @@ public final class PlaybackController: ObservableObject {
                 try Task.checkCancellation()
                 end = min(end, ContinuousClock.now + .seconds(try renewed.remainingPresentation()))
                 nextRenewal = ContinuousClock.now + .seconds(10)
+                if let output = Self.qualityRung(size: item.presentationSize),
+                   let target = PlaybackRecovery.sharedTarget(ceiling: renewed.serverCeiling ?? 0, output: output,
+                                                              restore: sharedRestore) {
+                    // Lowering remembers what to return to; a return is attempted once.
+                    sharedRestore = target < output ? max(sharedRestore, maxHeight > 0 ? maxHeight : output) : 0
+                    throw Boundary.shared
+                }
             }
         }
     }

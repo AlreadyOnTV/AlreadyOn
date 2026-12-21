@@ -8,6 +8,8 @@ public struct ServerError: LocalizedError, Sendable {
     public let retryAfter: TimeInterval?
     public let isSessionExpired: Bool
     public let message: String
+    /// A capacity refusal while the server lowers another viewer to make room.
+    public var makingRoom = false
 
     public var errorDescription: String? { message }
 }
@@ -322,7 +324,8 @@ public final class ServerClient: Sendable {
 
     static func failure(_ response: HTTPURLResponse, path: String, data: Data) -> ServerError {
         let status = response.statusCode
-        let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.code
+        let body = try? JSONDecoder().decode(ErrorBody.self, from: data)
+        let code = body?.code
         // The Go API sends delay seconds. Reject malformed and non-finite
         // values before converting a peer-provided delay into a Duration.
         let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap { value -> TimeInterval? in
@@ -361,7 +364,8 @@ public final class ServerClient: Sendable {
         case (503, _): message = "The server is temporarily unavailable."
         default: message = "Server request failed (\(status))."
         }
-        return ServerError(status: status, code: code, retryAfter: retryAfter, isSessionExpired: expires, message: message)
+        return ServerError(status: status, code: code, retryAfter: retryAfter, isSessionExpired: expires, message: message,
+                           makingRoom: status == 503 && code == "stream_capacity" && body?.makingRoom == true)
     }
 
     private static var userAgent: String {
@@ -378,4 +382,4 @@ public final class ServerClient: Sendable {
 private struct TVLogin: Encodable { let username: String; let pin: String }
 private struct PIN: Encodable { let pin: String }
 private struct PINResult: Decodable { let valid: Bool }
-private struct ErrorBody: Decodable { let code: String? }
+private struct ErrorBody: Decodable { let code: String?; let makingRoom: Bool? }
