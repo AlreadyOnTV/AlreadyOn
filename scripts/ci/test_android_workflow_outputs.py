@@ -81,6 +81,32 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn(':app:testDebugUnitTest', needed)
         self.assertLessEqual(needed, gradle_tasks(warmer['android']['steps']))
 
+    def test_gradle_builds_restore_the_trusted_dependency_cache(self):
+        # Publication jobs must reuse the same warmed dependencies as PRs,
+        # including signing rebuilds and optional standalone validation paths.
+        github = ROOT / '.github'
+        warmer_path = github / 'workflows/validation_cache.yml'
+        warmer = yaml.safe_load(warmer_path.read_text())['jobs']['android']['steps']
+        pinned_setup = next(step['uses'] for step in warmer
+                            if step.get('uses', '').startswith('gradle/actions/setup-gradle@'))
+        paths = [*github.glob('workflows/*.yml'), *github.glob('actions/*/action.yml')]
+        for path in paths:
+            config = yaml.safe_load(path.read_text())
+            groups = config.get('jobs', {}).values() if 'jobs' in config else [config.get('runs', {})]
+            for group in groups:
+                steps = group.get('steps', [])
+                builds = [(index, step) for index, step in enumerate(steps)
+                          if re.search(r'\S*gradlew\s', step.get('run', ''))]
+                if not builds:
+                    continue
+                with self.subTest(workflow=path.name, build=builds[0][1].get('name')):
+                    setup = next((step for step in steps[:builds[0][0]] if step.get('uses') == pinned_setup), None)
+                    self.assertIsNotNone(setup, 'Restore Gradle dependencies before invoking the wrapper')
+                    if path != warmer_path:
+                        self.assertEqual(setup['with']['cache-read-only'], 'true')
+                    for _, build in builds:
+                        self.assertIn(setup.get('if'), (None, build.get('if')))
+
     def test_source_action_mounts_go_caches_only_when_requested(self):
         action = yaml.safe_load((ROOT / '.github/actions/test-source/action.yml').read_text())
         step = next(step for step in action['runs']['steps'] if step.get('name') == 'Go tests and Chromium playback tests')
