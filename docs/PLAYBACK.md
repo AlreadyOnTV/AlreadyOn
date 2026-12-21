@@ -22,7 +22,7 @@ Device settings control brightness and typography. Legacy `fontLevel` and `brigh
 
 Tune leases and idempotent token revocation are scoped to the principal and channel. Dashboard programme times include commercials when available. See [OpenAPI](../api/openapi.yaml).
 
-Android and WebUI check server health up to five times, five seconds apart. Recovery rejoins the channel. If checks fail, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain distinct messages.
+Android and WebUI check server health up to five times, five seconds apart. Recovery rejoins the channel. If checks fail, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain distinct messages. If the server refuses a new stream for capacity for ten seconds, Android, Google TV and WebUI show **Server is at capacity** and stop retrying until the viewer chooses a channel again or selects **Retry** in WebUI. The short retry covers a previous conversion still shutting down during a channel change.
 
 Schedules use UTC. Playback runs eight seconds behind the server clock. Clients can prepare airings eight seconds early, honor retry hints and cancel obsolete tunes. See [scheduling](SCHEDULING.md).
 

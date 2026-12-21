@@ -60,6 +60,10 @@ const HLS_ALIGNMENT_HEADROOM = 6;
 const START_BUFFER_NEXT = 5;
 const START_BUFFER_DIRECT = 1;
 const MAX_START_WAIT_MS = 12000;
+// Covers a just-released conversion finishing teardown during channel changes.
+// A longer refusal means the server is full, so the player stops retrying.
+const CAPACITY_RETRY_MS = 10000;
+const SERVER_AT_CAPACITY = "Server is at capacity";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function release(session: Authorization) {
   await apiFetch("/api/playback/sessions", {
@@ -125,6 +129,7 @@ export function Player({
   // Successful health checks allow one fresh tune until playback starts.
   const recoveredChannel = useRef<number | null>(null);
   const [codecError, setCodecError] = useState(false);
+  const [atCapacity, setAtCapacity] = useState(false);
   const [nativeCodecError, setNativeCodecError] = useState(false);
   const [missingCodecs, setMissingCodecs] = useState<string[]>([]);
   const [showCodecHelp, setShowCodecHelp] = useState(false);
@@ -780,16 +785,20 @@ export function Player({
           reason.code === "native_server_decoder_missing",
       );
       setNativeCodecError(reason.code === "native_server_decoder_missing");
+      setAtCapacity(reason.code === "stream_capacity");
       setMissingCodecs(reason.missingCodecs ?? []);
       setStatus(
         reason.code === "client_codec_unsupported"
           ? BROWSER_CODEC_MESSAGE
-          : reason.message,
+          : reason.code === "stream_capacity"
+            ? SERVER_AT_CAPACITY
+            : reason.message,
       );
       unload();
       // A bad entry does not freeze the channel forever. Try its next scheduled
       // boundary once; otherwise wait for an explicit retry (no unbounded loop).
-      if (retryAt > now)
+      // A full server stays idle until the viewer tunes again.
+      if (retryAt > now && reason.code !== "stream_capacity")
         recovery = setTimeout(
           () => setGeneration((n) => n + 1),
           Math.min(retryAt - now + liveDelay() * 1000, 2147483647),
@@ -1221,15 +1230,17 @@ export function Player({
         } catch (e) {
           await drop(grant.token);
           if (stopped) return null;
+          const capacity = (e as RequestError).code === "stream_capacity";
           if (
-            (stopOnCapacity &&
-              (e as RequestError).code === "stream_capacity") ||
+            (capacity &&
+              (stopOnCapacity ||
+                performance.now() - requestedAt >= CAPACITY_RETRY_MS)) ||
             entryStartsAt ||
             ![409, 503].includes((e as RequestError).status ?? 0) ||
             attempt === attempts - 1
           )
             throw e;
-          await sleep((e as RequestError).code === "stream_capacity" ? 1_000 : 300);
+          await sleep(capacity ? 1_000 : 300);
         }
       }
       return null;
@@ -1516,11 +1527,9 @@ export function Player({
         if (released) {
           if (!stopped)
             fail(
-              new Error(
-                (e as RequestError).code === "stream_capacity"
-                  ? "No conversion slot is available. Try playback again."
-                  : "Could not change the playback settings. Try playback again.",
-              ),
+              (e as RequestError).code === "stream_capacity"
+                ? (e as RequestError)
+                : new Error("Could not change the playback settings. Try playback again."),
             );
           return;
         }
@@ -1591,6 +1600,7 @@ export function Player({
       setError(false);
       setCodecError(false);
       setNativeCodecError(false);
+      setAtCapacity(false);
       setMissingCodecs([]);
       setShowCodecHelp(false);
       setMode("");
@@ -1787,6 +1797,9 @@ export function Player({
               <button type="button" onClick={() => retryConnection.current?.()}>Retry</button>
               <button type="button" onClick={onClose}>Close</button>
             </>
+          )}
+          {channelId !== null && error && atCapacity && (
+            <button type="button" onClick={() => setGeneration((n) => n + 1)}>Retry</button>
           )}
           {channelId !== null && error && codecError && (
             <button type="button" onClick={() => setShowCodecHelp(true)}>

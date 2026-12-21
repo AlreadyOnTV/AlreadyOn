@@ -33,7 +33,7 @@ import java.util.UUID
 
 // Use one tag for both the log-level guard and playback timing messages.
 internal const val PLAYBACK_LOG_TAG = "AlreadyOnPlayback"
-internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE }
+internal enum class PlaybackConnection { CONNECTED, RECONNECTING, OFFLINE, AT_CAPACITY }
 
 /** Authorized media metadata is ephemeral and never saved in Android instance state. */
 internal data class PhonePlayback(val url: String, val title: String, val startMs: Long, val revision: Long, val hlsTargetMs: Long? = null, val capturedAt: Long = SystemClock.elapsedRealtime(), val requestedAt: Long = capturedAt,
@@ -731,7 +731,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                 }
                 var compareManualQuality = manualFrom != null
                 while (true) {
-                    val capacityDeadline = SystemClock.elapsedRealtime() + 45_000
+                    // Absorb a just-released conversion's teardown during channel changes only.
+                    val capacityDeadline = SystemClock.elapsedRealtime() + 10_000
                     val initial = whileCapacityBusy(capacityDeadline) { prepare(autoHeight, 90_000) }
                     val (initialToken, initialMedia, remainingMs) = initial ?: continue
                     var token = initialToken
@@ -886,7 +887,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 handleFailure(e)
-                if (!recoveryTune && state.value.channel?.id == channel.id && playbackConnectionLost(e)) {
+                if (e is ServerFailure && e.code == "stream_capacity") {
+                    // A full server stays idle until the viewer chooses a channel again.
+                    update { it.copy(playback = null, pendingPlayback = null, playbackReady = false,
+                        playbackConnection = PlaybackConnection.AT_CAPACITY, error = null) }
+                } else if (!recoveryTune && state.value.channel?.id == channel.id && playbackConnectionLost(e)) {
                     reconnectPlayback()
                 } else update { it.copy(playback = null, error = safeError(e)) }
             } finally {
@@ -937,7 +942,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             reconnectPlayback()
             return
         }
-        if (state.value.playbackConnection == PlaybackConnection.OFFLINE) return
+        if (state.value.playbackConnection == PlaybackConnection.OFFLINE ||
+            state.value.playbackConnection == PlaybackConnection.AT_CAPACITY) return
         if (viewing?.isActive != true && state.value.profile != null && state.value.settings == null) enterGuide()
     }
 

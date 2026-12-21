@@ -508,7 +508,7 @@ const noWorkers = async (unreleased = () => 0) => {
       await page
         .getByRole("alert")
         .filter({
-          hasText: "No conversion slot is available. Try playback again.",
+          hasText: "Server is at capacity",
         })
         .waitFor({ timeout: 20000 });
       const attempts = tunes,
@@ -1043,6 +1043,43 @@ const noWorkers = async (unreleased = () => 0) => {
       await context.close();
     }
     console.log("PASS: automatic live recovery, five offline probes, fullscreen exit and manual retry");
+  }
+
+  // A sustained capacity refusal shows a clear message and leaves the device idle.
+  async function serverAtCapacity() {
+    seed();
+    const { context, page } = await instrumented();
+    try {
+      await login(page);
+      let tunes = 0;
+      let full = true;
+      await page.route("**/api/channels/*/tune", (route) => {
+        tunes++;
+        return full
+          ? route.fulfill({
+              status: 503,
+              contentType: "application/json",
+              headers: { "Retry-After": "1" },
+              body: JSON.stringify({ error: "stream capacity reached; retry shortly", code: "stream_capacity" }),
+            })
+          : route.continue();
+      });
+      await page.locator(".guide-slot-box").first().click();
+      await page.getByRole("alert").filter({ hasText: "Server is at capacity" })
+        .waitFor({ timeout: 20000 });
+      const attempts = tunes;
+      assert(attempts > 1 && attempts <= 12, `Expected a short capacity retry, got ${attempts} tunes`);
+      await delay(3000);
+      assert(tunes === attempts, "A full server must not be retried after the message appears");
+      full = false;
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await playing(page);
+      await leave(page);
+      await noWorkers(unreleased);
+    } finally {
+      await context.close();
+    }
+    console.log("PASS: sustained capacity refusal stops retrying until the viewer tunes again");
   }
 
   // Player controls: real episode length, a pause that sticks while new segments
@@ -4403,6 +4440,7 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("cache")) await cacheAndSwitching();
     if (!only || only.includes("recovery")) await recovery();
     if (!only || only.includes("server-reconnect")) await serverReconnect();
+    if (!only || only.includes("server-capacity")) await serverAtCapacity();
     if (!only || only.includes("transitions")) await transitions();
     if (!only || only.includes("short")) await shortEntries();
     if (!only || only.includes("controls")) await controls();
