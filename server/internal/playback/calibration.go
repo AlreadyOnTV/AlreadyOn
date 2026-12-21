@@ -164,7 +164,7 @@ func (c *Calibration) cases(ctx context.Context, inputs *benchmarkInputs, thread
 		}
 		for index, encoder := range encoders {
 			primary := index == 0
-			if full && !primary && !representativeComparison(class, v.FrameRate) {
+			if full && !primary && !representativeComparison(class, v.FrameRate, v.Height) {
 				continue
 			}
 			outputHeight := benchmarkOutputHeight(height, v.Height, encoder, full)
@@ -252,9 +252,13 @@ func (c *Calibration) cases(ctx context.Context, inputs *benchmarkInputs, thread
 }
 
 // representativeComparison bounds alternate-backend and quality trials to one
-// clip per class: 30 fps for HDR and the original 60 fps clip for 1080p H.264.
-func representativeComparison(class SourceClass, fps float64) bool {
+// clip per class: 30 fps for HDR, the original 60 fps clip for 1080p H.264
+// and the 1080p clip for SDR HEVC.
+func representativeComparison(class SourceClass, fps float64, height int) bool {
 	switch class {
+	case SourceHEVCSDR:
+		// The 4K clip extends coverage; the 1080p clip compares backends.
+		return height <= 1080
 	case SourceHEVCPQ, SourceHEVCHLG:
 		return fps >= 29 && fps <= 31
 	case SourceH264HD:
@@ -357,7 +361,7 @@ func (c *Calibration) evaluate(ctx context.Context, test calibrationCase, old []
 		logging.Warn("calibration %s: %v", test.class, err)
 		return p
 	}
-	if test.full && test.plan.Height == AutoCapacityHeight && representativeComparison(test.class, video.FrameRate) &&
+	if test.full && test.plan.Height == AutoCapacityHeight && representativeComparison(test.class, video.FrameRate, video.Height) &&
 		test.plan.Decoder == "hardware" && len(old) == 0 && c.Tuner.cpuCount() >= 4 {
 		alternate := test
 		alternate.threads = 4
@@ -410,7 +414,7 @@ func (c *Calibration) evaluate(ctx context.Context, test calibrationCase, old []
 			speeds = confirmation
 		}
 	}
-	if test.full && p.TargetHeight > AutoCapacityHeight && minimumSpeed(speeds) >= CapacityRealTime && representativeComparison(test.class, video.FrameRate) {
+	if test.full && p.TargetHeight > AutoCapacityHeight && minimumSpeed(speeds) >= CapacityRealTime && representativeComparison(test.class, video.FrameRate, video.Height) {
 		p.ReferenceSSIM = c.referenceQuality(ctx, test)
 	}
 	p.SingleSpeed = minimumSpeed(speeds)
@@ -469,19 +473,20 @@ func (c *Calibration) evaluate(ctx context.Context, test calibrationCase, old []
 	return p
 }
 func sameProfile(a, b ProfileCapacity) bool {
-	return a.SourceClass == b.SourceClass && a.SourceFPS == b.SourceFPS && a.Encoder == b.Encoder && a.HardwareDecode == b.HardwareDecode && a.ToneMapper == b.ToneMapper && a.Height == b.Height && a.FPS == b.FPS && a.Threads == b.Threads
+	return a.SourceClass == b.SourceClass && a.SourceFPS == b.SourceFPS && a.SourceHeight == b.SourceHeight && a.Encoder == b.Encoder && a.HardwareDecode == b.HardwareDecode && a.ToneMapper == b.ToneMapper && a.Height == b.Height && a.FPS == b.FPS && a.Threads == b.Threads
 }
 
 type calibrationCaseKey struct {
 	class               SourceClass
 	sourceFPS           float64
+	sourceHeight        int // separates the 1080p and 4K SDR HEVC clips
 	height              int
 	encoder, toneMapper string
 	hardwareDecode      bool
 }
 
 func (p ProfileCapacity) caseKey() calibrationCaseKey {
-	return calibrationCaseKey{p.SourceClass, p.SourceFPS, p.TargetHeight, p.Encoder, p.ToneMapper, p.HardwareDecode}
+	return calibrationCaseKey{p.SourceClass, p.SourceFPS, p.SourceHeight, p.TargetHeight, p.Encoder, p.ToneMapper, p.HardwareDecode}
 }
 
 func (p ProfileCapacity) completionTime() time.Time {
@@ -528,7 +533,7 @@ func dueFullCalibrationCases(cases []calibrationCase, profiles []ProfileCapacity
 	due := cases[:0]
 	key := func(test calibrationCase) calibrationCaseKey {
 		video, _ := Tracks(test.source)
-		return calibrationCaseKey{test.class, video.FrameRate, test.plan.Height, test.plan.Encoder, test.plan.ToneMapper, test.plan.Decoder == "hardware"}
+		return calibrationCaseKey{test.class, video.FrameRate, video.Height, test.plan.Height, test.plan.Encoder, test.plan.ToneMapper, test.plan.Decoder == "hardware"}
 	}
 	for _, test := range cases {
 		if now.Sub(byKey[key(test)]) >= calibrationRefreshInterval {
@@ -656,7 +661,7 @@ func (c *Calibration) run(ctx context.Context, full, startup bool) {
 		if effectiveOK && !full {
 			video, _ := Tracks(test.source)
 			for _, prior := range effective.Profiles {
-				if prior.TargetHeight == test.plan.Height && prior.SourceClass == test.class && prior.SourceFPS == video.FrameRate && prior.HardwareDecode == (test.plan.Decoder == "hardware") && prior.Encoder == test.plan.Encoder && prior.ToneMapper == test.plan.ToneMapper {
+				if prior.TargetHeight == test.plan.Height && prior.SourceClass == test.class && prior.SourceFPS == video.FrameRate && prior.SourceHeight == video.Height && prior.HardwareDecode == (test.plan.Decoder == "hardware") && prior.Encoder == test.plan.Encoder && prior.ToneMapper == test.plan.ToneMapper {
 					test.threads = prior.Threads
 					if prior.Verified && prior.Streams > 0 {
 						test.plan.Height = prior.Height
@@ -840,7 +845,7 @@ func (c *Calibration) recommendFullLocked() bool {
 }
 
 func samePipeline(a, b ProfileCapacity) bool {
-	return a.SourceClass == b.SourceClass && a.SourceFPS == b.SourceFPS &&
+	return a.SourceClass == b.SourceClass && a.SourceFPS == b.SourceFPS && a.SourceHeight == b.SourceHeight &&
 		a.Encoder == b.Encoder && a.HardwareDecode == b.HardwareDecode &&
 		a.ToneMapper == b.ToneMapper && a.Threads == b.Threads
 }
@@ -867,9 +872,10 @@ func (c *Capacity) publishProfiles(profiles []ProfileCapacity) {
 	c.status.Processes = 1
 	c.status.Calibration = "representative"
 	for _, p := range profiles {
-		// The summary samples carry no source frame rate, so they keep
-		// describing the 60 fps H.264 clip. Profiles still serve 24/30 fps.
-		if !p.Verified || p.SourceClass == SourceH264HD && p.SourceFPS < 59 {
+		// The summary samples carry no source frame rate or size, so they keep
+		// describing the 60 fps H.264 and 1080p HEVC SDR clips. Profiles still
+		// serve 24/30 fps H.264 and 4K SDR HEVC sources.
+		if !p.Verified || p.SourceClass == SourceH264HD && p.SourceFPS < 59 || p.SourceClass == SourceHEVCSDR && p.SourceHeight > 1080 {
 			continue
 		}
 		if p.TargetHeight == AutoCapacityHeight && p.Height == AutoCapacityHeight {
@@ -928,6 +934,20 @@ func profileMatches(p ProfileCapacity, job Job) bool {
 	video, _ := Tracks(job.Source)
 	return p.Verified && p.SourceClass == classifySource(video) && p.Encoder == job.Plan.Encoder && p.HardwareDecode == (job.Plan.Decoder == "hardware") && p.ToneMapper == job.Plan.ToneMapper && video.Width <= p.SourceWidth && video.Height <= p.SourceHeight && video.FrameRate <= p.SourceFPS+.01 && job.Plan.Height <= p.Height && job.Plan.FPS <= p.FPS+.01 && job.Threads == p.Threads
 }
+
+// closerProfile prefers the lowest measured output, then the closest source
+// frame rate and size, so a larger or faster clip never stands in for a
+// smaller source that has its own measurement.
+func closerProfile(a, b ProfileCapacity) bool {
+	if a.Height != b.Height {
+		return a.Height < b.Height
+	}
+	if a.SourceFPS != b.SourceFPS {
+		return a.SourceFPS < b.SourceFPS
+	}
+	return a.SourceWidth*a.SourceHeight < b.SourceWidth*b.SourceHeight
+}
+
 func (c *Capacity) calibratedAdmission(active []Job, job Job) (bool, error) {
 	if c == nil {
 		return false, nil
@@ -953,7 +973,7 @@ func (c *Capacity) calibratedAdmission(active []Job, job Job) (bool, error) {
 		total += cost
 		var selected *ProfileCapacity
 		for _, p := range profiles {
-			if profileMatches(p, current) && (selected == nil || (p.Height < selected.Height || p.Height == selected.Height && p.SourceFPS < selected.SourceFPS)) {
+			if profileMatches(p, current) && (selected == nil || closerProfile(p, *selected)) {
 				copy := p
 				selected = &copy
 			}
@@ -987,12 +1007,19 @@ func (c *Capacity) ProfileThreads(source library.ProbeResult, encoder string, de
 	video, _ := Tracks(source)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, p := range c.profiles {
+	var selected *ProfileCapacity
+	for i, p := range c.profiles {
 		if p.Verified && p.Streams > 0 && p.SourceClass == classifySource(video) && p.Encoder == encoder && p.HardwareDecode == decode && video.Width <= p.SourceWidth && video.Height <= p.SourceHeight && video.FrameRate <= p.SourceFPS+.01 {
-			return p.Threads
+			// Use the closest clip's threads so admission matches its results.
+			if selected == nil || p.SourceFPS < selected.SourceFPS || p.SourceFPS == selected.SourceFPS && p.SourceWidth*p.SourceHeight < selected.SourceWidth*selected.SourceHeight {
+				selected = &c.profiles[i]
+			}
 		}
 	}
-	return fallback
+	if selected == nil {
+		return fallback
+	}
+	return selected.Threads
 }
 func (c *Capacity) ValidatedThreads(job Job) bool {
 	if c == nil {

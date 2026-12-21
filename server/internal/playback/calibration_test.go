@@ -4,6 +4,7 @@ package playback
 import (
 	"context"
 	"errors"
+	"github.com/alreadyonapp/alreadyon/server/internal/library"
 	"slices"
 	"testing"
 	"time"
@@ -298,8 +299,8 @@ func TestFullCalibrationLimitsAlternateBackendCoverage(t *testing.T) {
 	if got := fullCalibrationHeights(false, 1, primary); len(got) != 0 {
 		t.Fatalf("secondary API alternate coverage unexpectedly expanded: %v", got)
 	}
-	if representativeComparison(SourceHEVCPQ, 60) || representativeComparison(SourceHEVCHLG, 24) ||
-		!representativeComparison(SourceHEVCPQ, 30) || !representativeComparison(SourceHEVCSDR, 30) {
+	if representativeComparison(SourceHEVCPQ, 60, 2160) || representativeComparison(SourceHEVCHLG, 24, 2160) ||
+		!representativeComparison(SourceHEVCPQ, 30, 2160) || !representativeComparison(SourceHEVCSDR, 30, 1080) || representativeComparison(SourceHEVCSDR, 30, 2160) {
 		t.Fatal("alternate backends should compare SDR and 30 fps HDR")
 	}
 }
@@ -316,7 +317,7 @@ func TestFullCalibrationResumesOnlyMissingAndExpiredCases(t *testing.T) {
 		return result
 	}
 	profile := func(height int, age time.Duration) ProfileCapacity {
-		return ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: height, SourceFPS: video.FrameRate,
+		return ProfileCapacity{SourceClass: SourceH264HD, TargetHeight: height, SourceFPS: video.FrameRate, SourceHeight: video.Height,
 			Verified: true, LastCompleted: now.Add(-age)}
 	}
 	history := []ProfileCapacity{profile(360, time.Hour), profile(480, 24*time.Hour), profile(720, 48*time.Hour)}
@@ -435,12 +436,63 @@ func TestFilmRateH264ClipRaisesOnlyLowFrameRateCeilings(t *testing.T) {
 	}
 	// The status summary has no source frame rate and must not show the 30 fps
 	// clip's 1080p30 result as a sustained 60 fps-source ceiling.
+	if len(c.Status().Samples) == 0 {
+		t.Fatal("no summary samples")
+	}
 	for _, sample := range c.Status().Samples {
 		if sample.Height == 1080 && sample.FPS == 30 {
 			t.Fatalf("30 fps clip leaked into the summary: %+v", c.Status().Samples)
 		}
 	}
-	if representativeComparison(SourceH264HD, 30) || !representativeComparison(SourceH264HD, 60) {
+	if representativeComparison(SourceH264HD, 30, 1080) || !representativeComparison(SourceH264HD, 60, 1080) {
 		t.Fatal("alternate backends should compare only the 60 fps H.264 clip")
+	}
+}
+
+func TestFourKSDRHEVCUsesItsOwnClipAndHDKeepsTheCloserOne(t *testing.T) {
+	hd := ProfileCapacity{SourceClass: SourceHEVCSDR, SourceFPS: 30, SourceWidth: 1920, SourceHeight: 1080,
+		TargetHeight: 720, Height: 720, FPS: 30, Threads: 2, Verified: true, Streams: 4, SingleSpeed: 4, CPUCores: 1}
+	uhd := hd
+	uhd.SourceWidth, uhd.SourceHeight, uhd.Threads, uhd.Streams, uhd.SingleSpeed, uhd.CPUCores = 3840, 2160, 3, 2, 2, 2
+	// Both clips share a class and frame rate, so their saved results must
+	// not replace each other.
+	if saved, _ := recordCalibrationResult([]ProfileCapacity{hd}, uhd, time.Now()); len(saved) != 2 {
+		t.Fatalf("4K result replaced the 1080p result: %+v", saved)
+	}
+	c := &Capacity{calibrated: true, profiles: []ProfileCapacity{uhd, hd}, memory: func() uint64 { return 64 << 30 }}
+	c.publishProfiles(c.profiles)
+	source := func(width, height int) library.ProbeResult {
+		s := sourceInfo()
+		s.Streams[0].Codec, s.Streams[0].PixelFormat, s.Streams[0].FrameRate = "hevc", "yuv420p10le", 23.976
+		s.Streams[0].Width, s.Streams[0].Height = width, height
+		return s
+	}
+	job := func(s library.ProbeResult) Job {
+		threads := c.ProfileThreads(s, "", false, 1)
+		return Job{Source: s, Plan: Plan{Mode: "transcode", Height: 720, FPS: 24}, Threads: threads}
+	}
+	// Without its own clip a 4K SDR conversion is unmatched and fills the server.
+	uhdJob := job(source(3840, 2144))
+	if uhdJob.Threads != 3 {
+		t.Fatalf("4K SDR threads %d, want the 4K clip's 3", uhdJob.Threads)
+	}
+	if _, err := c.calibratedAdmission([]Job{uhdJob}, uhdJob); err != nil {
+		t.Fatalf("two 4K SDR conversions refused: %v", err)
+	}
+	// 1080p sources keep the cheaper 1080p clip, which allows four.
+	hdJob := job(source(1920, 1080))
+	if hdJob.Threads != 2 {
+		t.Fatalf("1080p threads %d, want the 1080p clip's 2", hdJob.Threads)
+	}
+	if _, err := c.calibratedAdmission([]Job{hdJob, hdJob, hdJob}, hdJob); err != nil {
+		t.Fatalf("four 1080p SDR HEVC conversions refused: %v", err)
+	}
+	if len(c.Status().Samples) == 0 {
+		t.Fatal("no summary samples")
+	}
+	for _, sample := range c.Status().Samples {
+		if sample.Speed != hd.SingleSpeed {
+			t.Fatalf("4K clip leaked into the summary: %+v", c.Status().Samples)
+		}
 	}
 }

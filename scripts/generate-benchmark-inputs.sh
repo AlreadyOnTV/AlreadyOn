@@ -47,6 +47,8 @@ for fps in 24 30 60; do
     generate "hevc-main10-4k-hlg-$fps" 3840 2160 "$fps" libx265 main10 arib-std-b67
 done
 generate hevc-sdr-1080p 1920 1080 30 libx265 main none
+# 4K SDR HEVC is commonly 10-bit and has no HDR transfer.
+generate hevc-sdr-2160p 3840 2160 30 libx265 main10 none
 generate h264-sdr-1080p 1920 1080 60 libx264 high none
 # 24/30 fps channels are measured separately from the costlier 60 fps clip.
 generate h264-sdr-1080p-30 1920 1080 30 libx264 high none

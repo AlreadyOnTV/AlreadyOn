@@ -28,6 +28,8 @@ Full Test measures the primary API's OpenCL HDR rungs independently, even when i
 
 1080p H.264 is measured with separate 30 fps and 60 fps clips. Sources at 30 fps or below, including 24 fps, use the 30 fps results, so a failed 1080p60 case does not cap them at 720p. 60 fps sources use only 60 fps results. Alternate backends are compared on the 60 fps clip. Existing results remain valid; the next Full Test measures the new cases.
 
+Non-HDR HEVC is measured with a 1080p clip and a 4K 10-bit clip, both at 30 fps. A result applies only to sources no larger than its clip. Without the 4K clip, a 4K non-HDR source matched no result and used the whole server. When both clips match, admission uses the smaller clip's results. Alternate backends are compared on the 1080p clip only.
+
 HDR fixtures include static mastering/light metadata. QSV VPP is excluded for sources without that metadata because FFmpeg can otherwise skip tone mapping silently; OpenCL or CPU processing remains available.
 
 Viewing progress or refreshing client network capabilities does not cancel a benchmark. Scheduled tests yield before playback admission. Manual tests block new playback until they stop or complete.

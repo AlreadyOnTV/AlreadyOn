@@ -18,6 +18,7 @@ func TestPreparedInputsRejectCorruptionAndSymlinks(t *testing.T) {
 			names[inputName(source.class, fps)] = true
 		}
 	}
+	names[hevcSDR4KInput] = true
 	raw := []byte("synthetic fixture bytes")
 	manifest := strings.Builder{}
 	for name := range names {
@@ -77,6 +78,9 @@ func TestBenchmarkGeneratorProducesEveryRequiredInput(t *testing.T) {
 				t.Errorf("generator does not produce required input %s", name)
 			}
 		}
+	}
+	if !generated[hevcSDR4KInput] {
+		t.Errorf("generator does not produce required input %s", hevcSDR4KInput)
 	}
 	if !generated["h264-sdr-1080p-30.mkv"] {
 		t.Fatal("24/30 fps H.264 sources need their own 1080p30 benchmark clip")
