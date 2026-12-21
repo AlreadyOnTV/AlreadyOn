@@ -28,4 +28,26 @@ class ServerFailurePolicyTest {
         assertTrue(playbackFailureMessage(401, "/api/playback/sessions", "", null)!!.contains("playback session"))
         assertNull(playbackFailureMessage(401, "/api/profiles", "", "Bearer"))
     }
+
+    @Test fun makingRoomExtendsTheCapacityWait() {
+        assertEquals(1_000L, capacityRetryDelayMs("stream_capacity", false, false, 0))
+        assertNull(capacityRetryDelayMs("stream_capacity", false, false, 10_000))
+        assertEquals(2_000L, capacityRetryDelayMs("stream_capacity", true, false, 10_000))
+        // A plain refusal after the server started making room keeps the longer window.
+        assertEquals(1_000L, capacityRetryDelayMs("stream_capacity", false, true, 30_000))
+        assertNull(capacityRetryDelayMs("stream_capacity", true, true, 40_000))
+        assertNull(capacityRetryDelayMs("stream_limit", true, true, 0))
+    }
+
+    @Test fun sharedStreamsFollowTheServerCeiling() {
+        assertEquals(720, sharedQualityTarget(720, 1080, 0, false))
+        assertEquals(720, sharedQualityTarget(720, 2160, 2160, false))
+        assertNull(sharedQualityTarget(720, 720, 0, false))
+        // Auto raises itself through its own adaptation; only lowered manual choices return.
+        assertNull(sharedQualityTarget(0, 720, 0, false))
+        assertEquals(2160, sharedQualityTarget(0, 720, 2160, true))
+        assertEquals(1080, sharedQualityTarget(1080, 720, 2160, true))
+        assertNull(sharedQualityTarget(720, 720, 2160, true))
+        assertNull(sharedQualityTarget(0, 720, 1080, false))
+    }
 }

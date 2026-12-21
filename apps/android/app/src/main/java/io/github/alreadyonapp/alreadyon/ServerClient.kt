@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 /** API failure exposes only a safe summary, never a credential-bearing request URL. */
-internal class ServerFailure(val status: Int, message: String, val sessionExpired: Boolean = false, val code: String = "") : IOException(message)
+internal class ServerFailure(val status: Int, message: String, val sessionExpired: Boolean = false, val code: String = "",
+    val makingRoom: Boolean = false) : IOException(message)
 
 /** Exact-origin cookies persist encrypted until server expiry or rejection; local server detachment retains them. */
 private class SessionCookies(private val origin: HttpUrl, private val store: SessionStore) : CookieJar {
@@ -121,7 +122,8 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
                     }
                     val expired = expiresAccountSession(it.code, path, it.header("WWW-Authenticate"))
                     if (expired) clearSession()
-                    throw ServerFailure(it.code, message, sessionExpired = expired, code = code)
+                    val makingRoom = code == "stream_capacity" && runCatching { JSONObject(text).optBoolean("makingRoom") }.getOrDefault(false)
+                    throw ServerFailure(it.code, message, sessionExpired = expired, code = code, makingRoom = makingRoom)
                 }
                 text
             }

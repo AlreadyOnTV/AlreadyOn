@@ -16,3 +16,26 @@ internal fun playbackFailureMessage(status: Int, path: String, code: String, cha
         "This playback session has ended. Choose the channel again."
     else -> null
 }
+
+internal const val CAPACITY_RETRY_MS = 10_000L
+internal const val MAKING_ROOM_RETRY_MS = 40_000L
+
+/** Delay before retrying a capacity refusal, or null to stop. A brief window
+ * absorbs a released conversion's teardown; once the server reports that it is
+ * making room by lowering another viewer, wait up to 40 seconds from the start. */
+internal fun capacityRetryDelayMs(code: String, makingRoom: Boolean, makingRoomSeen: Boolean, elapsedMs: Long): Long? = when {
+    code != "stream_capacity" -> null
+    elapsedMs >= if (makingRoom || makingRoomSeen) MAKING_ROOM_RETRY_MS else CAPACITY_RETRY_MS -> null
+    makingRoom -> 2_000
+    else -> 1_000
+}
+
+/** The rung a shared stream should move to, or null to stay. A stream above the
+ * server's ceiling steps down to it; a manual stream that was lowered for another
+ * viewer returns toward its choice once the ceiling rises or lifts. */
+internal fun sharedQualityTarget(ceiling: Int, output: Int, manual: Int, lowered: Boolean): Int? = when {
+    output <= 0 -> null
+    ceiling > 0 && output > ceiling -> ceiling
+    lowered && manual > output && (ceiling == 0 || ceiling > output) -> if (ceiling == 0) manual else minOf(manual, ceiling)
+    else -> null
+}

@@ -40,7 +40,7 @@ internal data class PhonePlayback(val url: String, val title: String, val startM
     val seriesTitle: String = "", val episodeLabel: String = "", val mediaFileId: Long = -1, val sourceHeight: Int = 720, val hdrOutput: Boolean = false,
     val selectedAudioIndex: Int? = null, val audioTracks: List<PhoneTrack> = emptyList(), val subtitleTracks: List<PhoneTrack> = emptyList(),
     val outputRungHeight: Int = 0, val sourceRungHeight: Int = sourceHeight, val streamOffsetSeconds: Double = 0.0, val hlsOriginMs: Long? = null, val trustedCa: String? = null, val entryStartsAt: String? = null, val reportsQualityChange: Boolean = false, val serverLimited: Boolean = false,
-    val qualityRequest: Int = 0, val qualityGeneration: Long = -1, val hasQualityLadder: Boolean = false)
+    val qualityRequest: Int = 0, val qualityGeneration: Long = -1, val hasQualityLadder: Boolean = false, val serverCeiling: Int = 0)
 internal data class PhoneState(
     val username: String = "", val role: String = "viewer", val mustChangePassword: Boolean = false,
     val passwordLocked: Boolean = true, val settings: String? = null, val notice: String? = null,
@@ -124,7 +124,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             adaptiveRequest = null
             return
         }
-        val maximum = minOf(media.sourceRungHeight, maximumQuality())
+        // Auto never climbs above the share the server set while another viewer needs capacity.
+        val maximum = minOf(media.sourceRungHeight, maximumQuality(), serverCeiling.takeIf { it > 0 } ?: Int.MAX_VALUE)
         val height = autoQuality.observe(bufferedMs, buffering, media.outputRungHeight,
             maximum, autoMinimumHeight, droppedFrames, frameRate)
         if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
@@ -617,6 +618,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     private var activityWatch = 0L
     private var lastQualityChange: String? = null
     private var pendingManualQuality: Long? = null
+    @Volatile private var serverCeiling = 0
 
     fun watch(channel: GuideChannel, restart: Boolean = false, recovering: Boolean = false, manualFrom: PhonePlayback? = null) {
         // Opening an already playing channel must not tear down its lease and buffer again.
@@ -628,6 +630,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         reconnecting = null
         recoveryTune = recovering
         autoHeight = learnedStartup()
+        serverCeiling = 0
         update { it.copy(quality = normalizeQualityPreference(it.quality, 0, autoMinimumHeight, maximumQuality())) }
         adaptiveRequest = null
         manualQualityRequest = null
@@ -722,6 +725,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                             serverLimited = tune.getJSONObject("plan").optBoolean("serverLimited"),
                             qualityRequest = requestedHeight, qualityGeneration = generation,
                             hasQualityLadder = tune.getJSONObject("plan").optInt("lowHeight") > 0,
+                            serverCeiling = tune.optInt("serverCeiling"),
                             trustedCa = state.value.trustedCa, hlsOriginMs = tune.optString("hlsOrigin").takeIf { it.isNotBlank() }?.let { Instant.parse(it).toEpochMilli() })
                         ready = true
                         return Triple(token, media, remainingMs)
@@ -732,11 +736,12 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                 var compareManualQuality = manualFrom != null
                 while (true) {
                     // Absorb a just-released conversion's teardown during channel changes only.
-                    val capacityDeadline = SystemClock.elapsedRealtime() + 10_000
-                    val initial = whileCapacityBusy(capacityDeadline) { prepare(autoHeight, 90_000) }
+                    val initial = whileCapacityBusy { prepare(autoHeight, 90_000) }
                     val (initialToken, initialMedia, remainingMs) = initial ?: continue
                     var token = initialToken
                     var media = initialMedia
+                    serverCeiling = media.serverCeiling
+                    var sharedLowered = false
                     try {
                         if (compareManualQuality && manualFrom != null && manualFrom.entryStartsAt == media.entryStartsAt &&
                             manualFrom.mediaFileId == media.mediaFileId &&
@@ -873,8 +878,63 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                     if (decision.reason == "healthy" && !adopted) autoQuality.upgradeFailed()
                                 }
                                 if (elapsed - lastStatusAt >= (if (state.value.quality == 0 && media.outputRungHeight > 0) 5000 else 10000)) {
-                                    status(api, channel.id, token)
+                                    serverCeiling = status(api, channel.id, token).optInt("serverCeiling")
                                     lastStatusAt = elapsed
+                                    val manual = state.value.quality
+                                    val target = sharedQualityTarget(serverCeiling, media.outputRungHeight, manual, sharedLowered)
+                                    if (target != null && !state.value.paused) {
+                                        val lowering = target < media.outputRungHeight
+                                        if (!lowering) sharedLowered = false
+                                        if (lowering) update { it.copy(qualityNotice = "Sharing the server with another viewer. Lowering quality to ${qualityLabel(target)}…") }
+                                        // The server clamps a manual choice to its ceiling; Auto asks for the ceiling itself.
+                                        val next = try { prepare(if (manual == 0) target else autoHeight, 8_000, replacement = true, replacementToken = token) }
+                                        catch (error: CancellationException) { throw error }
+                                        catch (_: Exception) { null }
+                                        var adopted = false
+                                        if (next != null) {
+                                            val (nextToken, nextMedia, _) = next
+                                            var promoted = false
+                                            try {
+                                                if (nextMedia.entryStartsAt == media.entryStartsAt && nextMedia.mediaFileId == media.mediaFileId &&
+                                                    (target - media.outputRungHeight) * (nextMedia.outputRungHeight - media.outputRungHeight) > 0 &&
+                                                    state.value.quality == manual && nextMedia.qualityGeneration == qualityGeneration) {
+                                                    preparedRevision = null
+                                                    update { it.copy(pendingPlayback = nextMedia) }
+                                                    val prepared = withTimeoutOrNull(6000) {
+                                                        while (preparedRevision != nextMedia.revision) delay(50)
+                                                        true
+                                                    } == true
+                                                    if (prepared && state.value.quality == manual && nextMedia.qualityGeneration == qualityGeneration) {
+                                                        val oldToken = token
+                                                        token = nextToken
+                                                        media = nextMedia
+                                                        serverCeiling = nextMedia.serverCeiling
+                                                        if (manual == 0) autoHeight = nextMedia.outputRungHeight
+                                                        lastQualityChange = "shared_capacity"
+                                                        autoQuality.reset(newWatch = true)
+                                                        adaptiveRequest = null
+                                                        update { it.copy(playback = nextMedia, pendingPlayback = null, playbackReady = true) }
+                                                        decodedRevision = nextMedia.revision
+                                                        decodedOutputHeight = preparedOutputHeight
+                                                        promoted = true
+                                                        adopted = true
+                                                        release(oldToken)
+                                                    }
+                                                }
+                                            } finally {
+                                                if (!promoted) {
+                                                    update { if (it.pendingPlayback?.revision == nextMedia.revision) it.copy(pendingPlayback = null) else it }
+                                                    release(nextToken)
+                                                }
+                                            }
+                                        }
+                                        if (lowering && adopted) sharedLowered = manual > 0
+                                        if (lowering && !adopted) update { it.copy(qualityNotice = null) }
+                                        if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
+                                            Log.d(PLAYBACK_LOG_TAG, "Shared capacity target=$target ceiling=$serverCeiling " +
+                                                "candidate=${next?.second?.outputRungHeight} adopted=$adopted")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -903,13 +963,19 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private suspend fun <T> whileCapacityBusy(deadline: Long, prepare: suspend () -> T): T {
+    // Absorbs a just-released conversion's teardown, and waits while the server
+    // lowers another viewer's stream to make room for this one.
+    private suspend fun <T> whileCapacityBusy(prepare: suspend () -> T): T {
+        val started = SystemClock.elapsedRealtime()
+        var makingRoomSeen = false
         while (true) {
             try {
                 return prepare()
             } catch (failure: ServerFailure) {
-                if (failure.code != "stream_capacity" || SystemClock.elapsedRealtime() >= deadline) throw failure
-                delay(1_000)
+                val wait = capacityRetryDelayMs(failure.code, failure.makingRoom, makingRoomSeen,
+                    SystemClock.elapsedRealtime() - started) ?: throw failure
+                makingRoomSeen = makingRoomSeen || failure.makingRoom
+                delay(wait)
             }
         }
     }
