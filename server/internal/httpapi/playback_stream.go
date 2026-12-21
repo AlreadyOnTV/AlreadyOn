@@ -354,6 +354,10 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	}
 	job.AutoQuality = adaptive
 	job.Owner, job.RequestedHeight, job.ClientKind = owner, requestedHeight, client
+	// A plan below what was asked for is the most this program can reach.
+	if planned := playback.PlanQualityHeight(plan); planned > 0 && planned < desiredHeight {
+		job.AttainableHeight = planned
+	}
 	job.Burst = playback.ReadBurst(p.Clock.Now(), jobClock.Now())
 	job.Device = device
 	if p.Tuner != nil {
@@ -453,6 +457,21 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 		key = shared.Key
 		p.Manager.CancelRoom(owner)
 		return joined, true
+	}
+	// An Auto step up that plans no higher than the playing rendition would
+	// only start a duplicate conversion. Refuse it and remember the limit.
+	if replace != nil && adaptive {
+		if current, inspectErr := p.Manager.Inspect(replace.StreamKey, replace.ID); inspectErr == nil && current.Job.Path == path {
+			from := playback.PlanQualityHeight(current.Job.Plan)
+			if planned := playback.PlanQualityHeight(plan); from > 0 && body.Capabilities.AutoMaxHeight > from && planned <= from {
+				p.Manager.LimitAttainable(replace.StreamKey, replace.ID, from)
+				logAuto("unavailable", 0)
+				p.Sessions.Revoke(token)
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+					"error": "no higher quality is available for this program", "code": "quality_unavailable", "maxHeight": from})
+				return
+			}
+		}
 	}
 	var stream playback.ManagedStream
 	joined := false

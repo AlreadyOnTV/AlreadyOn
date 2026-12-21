@@ -156,7 +156,7 @@ func (m *Manager) MakeRoom(candidate Job) (int, error) {
 			height = min(height, s.ServerCeiling)
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since, Client: s.Job.ClientKind})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
 	}
 	fits := m.shareFitsLocked(fixed, byKey, candidate)
 	result := Admit(active, PlannedStream{Height: PlanQualityHeight(candidate.Plan), Ceiling: candidate.RequestedHeight, Since: now}, fits)
@@ -226,6 +226,14 @@ func (m *Manager) restoreRoomLocked(room *roomReservation, unresponsive bool) {
 // capacity is free again (see Redistribute). A raised stream's ceiling is
 // cleared when it reaches its viewer's requested quality. Nothing is raised
 // while a viewer waits for room or during RaiseCooldown after a change.
+// raiseCeiling is the highest rung a capacity raise may give this job.
+func (j Job) raiseCeiling() int {
+	if j.AttainableHeight > 0 && (j.RequestedHeight == 0 || j.AttainableHeight < j.RequestedHeight) {
+		return j.AttainableHeight
+	}
+	return j.RequestedHeight
+}
+
 func (m *Manager) redistributeLocked(now time.Time) {
 	if len(m.rooms) > 0 || now.Before(m.raiseAfter) {
 		return
@@ -242,13 +250,13 @@ func (m *Manager) redistributeLocked(now time.Time) {
 			height = min(height, s.ServerCeiling)
 		}
 		// Only a lowered viewer that can follow a new ceiling is raised.
-		if s.ServerCeiling == 0 || s.Job.RequestedHeight <= height || len(s.leases) != 1 || s.closing ||
+		if s.ServerCeiling == 0 || s.Job.raiseCeiling() <= height || len(s.leases) != 1 || s.closing ||
 			s.replacement != nil || s.replaces != nil || s.ignoresCeiling {
 			fixed = append(fixed, ceilingJob(s.Job, s.ServerCeiling))
 			continue
 		}
 		byKey[s.key] = s
-		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.RequestedHeight, Since: s.since, Client: s.Job.ClientKind})
+		active = append(active, PlannedStream{Key: s.key, Height: height, Ceiling: s.Job.raiseCeiling(), Since: s.since, Client: s.Job.ClientKind})
 	}
 	if len(active) == 0 {
 		return
@@ -256,7 +264,7 @@ func (m *Manager) redistributeLocked(now time.Time) {
 	for _, raised := range Redistribute(active, m.shareFitsLocked(fixed, byKey, Job{})) {
 		s := byKey[raised.Key]
 		ceiling := raised.Height
-		if ceiling >= s.Job.RequestedHeight {
+		if ceiling >= s.Job.raiseCeiling() {
 			ceiling = 0
 		}
 		// A viewer that has not yet followed an earlier raise keeps it, unrepeated.

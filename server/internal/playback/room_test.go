@@ -213,3 +213,34 @@ func TestUnfollowedRaiseIsNotRepeated(t *testing.T) {
 		t.Fatalf("ceiling %d, raise re-armed %v -> %v", tv.ServerCeiling, raised, again)
 	}
 }
+
+func TestRaiseStopsAtTheAttainableHeight(t *testing.T) {
+	m, clock := newRoomManager(t, 1500)
+	// A manual 4K viewer of a source the server can only deliver at 1080p,
+	// lowered to 720p for another viewer that has since left.
+	tv := roomJob("tv/1", 720, 2160)
+	tv.AttainableHeight = 1080
+	if _, err := m.Acquire(t.Context(), "tv", "tv-1", tv); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.streams["tv"].ServerCeiling = 720
+	m.mu.Unlock()
+	clock.advance(RaiseCooldown + time.Second)
+	m.Sweep()
+	if got, _ := m.Inspect("tv", "tv-1"); got.ServerCeiling != 0 {
+		t.Fatalf("ceiling = %d, want lifted at the 1080p the program reaches", got.ServerCeiling)
+	}
+	// A quality replacement of the same program keeps the learned limit.
+	next := roomJob("tv/1", 1080, 2160)
+	if _, err := m.AcquireReplacement(t.Context(), "tv-1080", "tv-2", "tv", "tv-1", next); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Inspect("tv-1080", "tv-2"); got.Job.AttainableHeight != 1080 {
+		t.Fatalf("replacement attainable = %d", got.Job.AttainableHeight)
+	}
+	m.LimitAttainable("tv-1080", "tv-2", 720)
+	if got, _ := m.Inspect("tv-1080", "tv-2"); got.Job.AttainableHeight != 720 {
+		t.Fatalf("limited attainable = %d", got.Job.AttainableHeight)
+	}
+}

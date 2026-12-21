@@ -183,3 +183,29 @@ func TestNewViewerWaitsWhileAnotherLowersItsQuality(t *testing.T) {
 		t.Fatalf("phone = %dp ceiling %d", admitted.Plan.Height, admitted.ServerCeiling)
 	}
 }
+
+func TestAutoStepUpThatPlansNoHigherIsRefused(t *testing.T) {
+	f := newShareFixture(t, 1)
+	auto := func(height int, replacing string) string {
+		extra, caps := "", ""
+		if replacing != "" {
+			extra, caps = `"replacementToken":"`+replacing+`",`, `"autoReplacement":true,`
+		}
+		return strings.Replace(shareDevice("tv", 3840, 2160, extra), `"capabilities":{`,
+			`"capabilities":{`+caps+`"autoMaxHeight":`+strconv.Itoa(height)+`,`, 1)
+	}
+	tv := f.tune(t, 0, auto(1080, ""))
+	session, err := f.p.Sessions.Validate(tv.Token, 999)
+	if err != nil || tv.Plan.Height != 1080 {
+		t.Fatalf("tv = %+v, %v", tv.Plan, err)
+	}
+	// The source is 1080p, so a 4K step up would only duplicate the conversion.
+	code, raw := f.post(0, "/api/channels/999/tune", auto(2160, tv.Token))
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"code":"quality_unavailable"`) {
+		t.Fatalf("step up = %d %s", code, raw)
+	}
+	stream, err := f.manager.Inspect(session.StreamKey, session.ID)
+	if processes, renditions, _ := f.manager.Counts(); err != nil || processes != 1 || renditions != 1 || stream.Job.AttainableHeight != 1080 {
+		t.Fatalf("processes=%d renditions=%d attainable=%d err=%v", processes, renditions, stream.Job.AttainableHeight, err)
+	}
+}

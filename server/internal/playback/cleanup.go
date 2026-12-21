@@ -250,6 +250,9 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		s.replaces = replaced
 		s.since = replaced.since
 		s.ServerCeiling = replaced.ServerCeiling
+		if s.Job.AttainableHeight == 0 && s.Job.Path == replaced.Job.Path {
+			s.Job.AttainableHeight = replaced.Job.AttainableHeight
+		}
 	}
 	if room != nil {
 		delete(m.rooms, job.Owner)
@@ -465,6 +468,16 @@ func (m *Manager) TranscodeSlots() (active, limit int) {
 }
 
 // Inspect observes an existing viewer without renewing its lease.
+// LimitAttainable records that the viewer's stream cannot plan above height
+// for its program, so capacity raises stop there.
+func (m *Manager) LimitAttainable(key, viewer string, height int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.streams[key]; s != nil && !s.closing && m.clock.Now().Before(s.leases[viewer].expires) {
+		s.Job.AttainableHeight = height
+	}
+}
+
 func (m *Manager) Inspect(key, viewer string) (ManagedStream, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

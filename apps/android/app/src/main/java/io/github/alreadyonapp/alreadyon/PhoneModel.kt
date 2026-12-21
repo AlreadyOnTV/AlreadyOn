@@ -117,6 +117,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     }
 
 
+    // The highest rung the server delivers for a program, learned from a refused step up.
+    private var autoProgramLimit: Pair<String, Int>? = null
+    private fun programKey(media: PhonePlayback) = "${media.mediaFileId}@${media.entryStartsAt}"
+
     fun sampleAutoQuality(revision: Long, bufferedMs: Long, buffering: Boolean, droppedFrames: Int, frameRate: Float) {
         val current = state.value
         val media = current.playback ?: return
@@ -126,8 +130,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             adaptiveRequest = null
             return
         }
-        // Auto never climbs above the share the server set while another viewer needs capacity.
-        val maximum = minOf(media.sourceRungHeight, maximumQuality(), serverCeiling.takeIf { it > 0 } ?: Int.MAX_VALUE)
+        // Auto never climbs above the share the server set while another viewer needs
+        // capacity, nor retries a step up the server could not deliver for this program.
+        val programLimit = autoProgramLimit?.takeIf { it.first == programKey(media) }?.second ?: Int.MAX_VALUE
+        val maximum = minOf(media.sourceRungHeight, maximumQuality(), serverCeiling.takeIf { it > 0 } ?: Int.MAX_VALUE, programLimit)
         val height = autoQuality.observe(bufferedMs, buffering, media.outputRungHeight,
             maximum, autoMinimumHeight, droppedFrames, frameRate)
         if (Log.isLoggable(PLAYBACK_LOG_TAG, Log.DEBUG)) {
@@ -830,9 +836,18 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
                                 adaptiveRequest = null
                                 if (adaptive != null && state.value.quality == 0 && !state.value.paused) {
                                     val (nextHeight, decision) = adaptive
+                                    var unavailable = false
                                     val next = try { prepare(nextHeight, 8_000, replacement = true, replacementToken = token, decision = decision) }
                                     catch (error: CancellationException) { throw error }
-                                    catch (_: Exception) { null } // Keep the working rendition if the candidate cannot start.
+                                    catch (error: Exception) { // Keep the working rendition if the candidate cannot start.
+                                        unavailable = error is ServerFailure && error.code == "quality_unavailable"
+                                        null
+                                    }
+                                    val sameProgram = next?.second?.takeIf { it.entryStartsAt == media.entryStartsAt && it.mediaFileId == media.mediaFileId }
+                                    if (decision.reason == "healthy") {
+                                        refusedUpgradeLimit(nextHeight, media.outputRungHeight, unavailable, sameProgram?.outputRungHeight)
+                                            ?.let { autoProgramLimit = programKey(media) to it }
+                                    }
                                     var adopted = false
                                     if (next != null) {
                                         val (nextToken, nextMedia, _) = next

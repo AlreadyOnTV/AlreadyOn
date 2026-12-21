@@ -38,6 +38,10 @@ type Job struct {
 	// RequestedHeight is the highest rung the viewer asked for: its manual
 	// selection or Auto's device limit. 0 when unknown.
 	RequestedHeight int
+	// AttainableHeight is the highest rung this program reaches for the
+	// viewer under the server, source, device or bandwidth limits (0 when
+	// unknown, so up to RequestedHeight). Capacity raises stop there.
+	AttainableHeight int
 	// ClientKind is the requesting app ("tv", "web" or "phone"; "" when
 	// unknown). It orders capacity raises.
 	ClientKind string

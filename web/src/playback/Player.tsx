@@ -5,7 +5,7 @@ import Hls from "hls.js";
 import { APP_VERSION } from "../version";
 import { apiFetch } from "../api/access";
 import { clientCapabilities } from "./capabilities";
-import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
+import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, refusedUpgradeLimit, type AutoDecision } from "./qualityAdaptation";
 import { clampAutoHeight, learnedQualityHeight, readQualityPreference, updateQualityPreference } from "./qualityPreference";
 import { BROWSER_CODEC_MESSAGE, CodecHelp } from "./CodecHelp";
 import { responsivePlaylistLoader } from "./playlistLoader";
@@ -523,6 +523,9 @@ export function Player({
     let bufferTimer: ReturnType<typeof setTimeout> | undefined;
     let moving = false;
     let swapping = false;
+    // The highest rung the server delivers for a program, learned from a refused step up.
+    let autoLimit: { program: string; height: number } | null = null;
+    const programKey = (value: PlaybackSession) => `${value.mediaFileId}@${value.entryStartsAt}`;
     let pendingManualQuality = false;
     // Only the viewer's own pause counts: a paused player stays paused when new
     // data arrives or the next program starts.
@@ -886,7 +889,8 @@ export function Player({
           outputHeight: output ? qualityRungHeight(output.width, output.height) : (active?.value.sourceHeight ?? 360),
           maxHeight: Math.min(source ? qualityRungHeight(source.width, source.height) :
             (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current,
-            active?.value.serverCeiling || Infinity),
+            active?.value.serverCeiling || Infinity,
+            active && autoLimit?.program === programKey(active.value) ? autoLimit.height : Infinity),
           stalled: video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
           positionSeconds: video.currentTime,
           droppedVideoFrames: frameQuality?.droppedVideoFrames,
@@ -1518,9 +1522,11 @@ export function Player({
           const newOutput = fresh.value.details?.outputVideo;
           const oldHeight = oldOutput ? qualityRungHeight(oldOutput.width, oldOutput.height) : oldAutoHeight;
           const newHeight = newOutput ? qualityRungHeight(newOutput.width, newOutput.height) : adaptiveHeight;
-          if (fresh.value.mediaFileId !== old.value.mediaFileId ||
-              fresh.value.entryStartsAt !== old.value.entryStartsAt ||
-              (adaptiveHeight - oldHeight) * (newHeight - oldHeight) <= 0) {
+          const sameProgram = programKey(fresh.value) === programKey(old.value);
+          const limit = decision?.reason === "healthy" && sameProgram
+            ? refusedUpgradeLimit(adaptiveHeight, oldHeight, false, newHeight) : null;
+          if (limit !== null) autoLimit = { program: programKey(old.value), height: limit };
+          if (!sameProgram || (adaptiveHeight - oldHeight) * (newHeight - oldHeight) <= 0) {
             await drop(fresh.value.token);
             return;
           }
@@ -1571,6 +1577,13 @@ export function Player({
           if (old) void drop(old.value.token);
         }
       } catch (e) {
+        if (adaptiveHeight !== undefined && decision?.reason === "healthy" &&
+            (e as RequestError).code === "quality_unavailable") {
+          const output = previous.value.details?.outputVideo;
+          const height = output ? qualityRungHeight(output.width, output.height) : oldAutoHeight;
+          const limit = refusedUpgradeLimit(adaptiveHeight, height, true);
+          if (limit !== null) autoLimit = { program: programKey(previous.value), height: limit };
+        }
         if (adaptiveHeight !== undefined || shared) {
           return;
         }

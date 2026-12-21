@@ -42,3 +42,9 @@ internal fun sharedQualityTarget(ceiling: Int, output: Int, manual: Int, shared:
         if (ceiling == 0) manual else minOf(manual, ceiling)
     else -> null
 }
+
+/** The rung Auto should stay at for the rest of a program after a step up from
+ * [output] toward [requested] was refused as unavailable, or returned a
+ * same-program [candidate] rung no higher than [output]; null when nothing was learned. */
+internal fun refusedUpgradeLimit(requested: Int, output: Int, unavailable: Boolean, candidate: Int?): Int? =
+    if (output > 0 && requested > output && (unavailable || candidate != null && candidate in 1..output)) output else null

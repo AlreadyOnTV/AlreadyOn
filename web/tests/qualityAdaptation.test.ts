@@ -1,7 +1,7 @@
 // Adaptation-state tests use controlled timestamps instead of browser timing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight } from '../src/playback/qualityAdaptation.ts';
+import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, refusedUpgradeLimit } from '../src/playback/qualityAdaptation.ts';
 
 test('Auto menu quality follows the closest display tier of the actual video', () => {
   assert.equal(currentQualityLabel(0, 0), null);
@@ -135,4 +135,14 @@ test('a steady shallow buffer holds quality without prompting an upgrade or down
       nowMs: i * 5_000, outputHeight: 720, maxHeight: 1080, bufferedSeconds: 1.9,
     }, true), null);
   }
+});
+
+test('a refused or flat step up limits Auto for the rest of the program', () => {
+  assert.equal(refusedUpgradeLimit(2160, 1080, true), 1080);
+  // An older server starts the duplicate conversion instead of refusing.
+  assert.equal(refusedUpgradeLimit(2160, 1080, false, 1080), 1080);
+  assert.equal(refusedUpgradeLimit(2160, 1080, false, 2160), null);
+  // Capacity or network failures teach nothing about the program.
+  assert.equal(refusedUpgradeLimit(2160, 1080, false), null);
+  assert.equal(refusedUpgradeLimit(720, 1080, true), null);
 });

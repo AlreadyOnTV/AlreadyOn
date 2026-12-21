@@ -55,4 +55,15 @@ class ServerFailurePolicyTest {
         assertEquals(2160, sharedQualityTarget(0, 360, 2160, true, raisedFor = 720))
         assertNull(sharedQualityTarget(0, 1080, 2160, true, raisedFor = 0))
     }
+
+    @Test
+    fun refusedStepUpLimitsAutoForTheProgram() {
+        assertEquals(1080, refusedUpgradeLimit(2160, 1080, unavailable = true, candidate = null))
+        // An older server starts the duplicate conversion instead of refusing.
+        assertEquals(1080, refusedUpgradeLimit(2160, 1080, unavailable = false, candidate = 1080))
+        assertNull(refusedUpgradeLimit(2160, 1080, unavailable = false, candidate = 2160))
+        // Capacity or network failures teach nothing about the program.
+        assertNull(refusedUpgradeLimit(2160, 1080, unavailable = false, candidate = null))
+        assertNull(refusedUpgradeLimit(720, 1080, unavailable = true, candidate = null))
+    }
 }
