@@ -1082,6 +1082,61 @@ const noWorkers = async (unreleased = () => 0) => {
     console.log("PASS: sustained capacity refusal stops retrying until the viewer tunes again");
   }
 
+  // Viewers of one channel share a conversion their devices can decode; a
+  // viewer whose quality ceiling rules it out starts its own.
+  async function sharedConversion() {
+    seed("quality");
+    const admin = await browser.newContext();
+    const setup = await admin.newPage();
+    await login(setup);
+    await leave(setup);
+    const settings = await (await admin.request.get(url + "/api/settings/playback")).json();
+    const workers = () =>
+      cp.spawnSync("pgrep", ["-a", "-P", process.env.PLAYBACK_TEST_SERVER_PID], { encoding: "utf8" })
+        .stdout.split("\n").filter((line) => /ffmpeg/.test(line)).length;
+    const viewers = [];
+    const watch = async (maxHeight) => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      await forceEncode(page, maxHeight);
+      trackGrants(page);
+      const tuned = page.waitForResponse((r) => /\/tune$/.test(r.url()) && r.status() === 201);
+      await login(page);
+      await page.locator(".guide-slot-box").first().click();
+      const plan = (await (await tuned).json()).plan;
+      await playing(page);
+      viewers.push({ context, page });
+      return plan;
+    };
+    try {
+      assert((await admin.request.put(url + "/api/settings/playback", {
+        data: { ...settings, autoProcesses: false, maxProcesses: 4, ladder: true },
+      })).ok(), "Allow independent conversions");
+      // A lower rendition is never joined: Auto starts its own 720p.
+      const first = await watch(480);
+      assert(first.height === 480 && workers() === 1, `First viewer: ${JSON.stringify(first)}, ${workers()} workers`);
+      const second = await watch();
+      assert(second.height === 720 && !second.lowHeight && workers() === 2,
+        `Auto must not join a lower rendition (${JSON.stringify(second)}, ${workers()} workers)`);
+      // A manual 720p plan alone would add a ladder rung; it joins Auto's 720p instead.
+      const third = await watch(720);
+      assert(third.height === 720 && !third.lowHeight && workers() === 2,
+        `A compatible viewer must join the running conversion (${JSON.stringify(third)}, ${workers()} workers)`);
+      await leavePlaying(viewers[1].page);
+      await delay(1500);
+      assert(await viewers[2].page.evaluate(() => !document.querySelector("video").paused),
+        "The joined viewer must keep playing after the conversion's first viewer leaves");
+      for (const viewer of [viewers[0], viewers[2]]) await leavePlaying(viewer.page);
+      await noWorkers(unreleased);
+    } finally {
+      for (const viewer of viewers) await viewer.context.close();
+      await admin.request.put(url + "/api/settings/playback", { data: settings });
+      await admin.close();
+    }
+    console.log("PASS: same-channel viewers join a compatible conversion; a lower rendition is never joined");
+  }
+
   // Player controls: real episode length, a pause that sticks while new segments
   // arrive, arrow keys that still drive the guide, and subtitle language choice.
   async function controls() {
@@ -1790,7 +1845,7 @@ const noWorkers = async (unreleased = () => 0) => {
       )) === 720,
       "A second device did not start on its own automatic quality",
     );
-    await leave(otherPage);
+    await leavePlaying(otherPage);
     await other.close();
 
     await menu();
@@ -1814,7 +1869,7 @@ const noWorkers = async (unreleased = () => 0) => {
     assert(channelRequest.maxHeight === 0 && channelRequest.capabilities.autoMaxHeight === 480,
       "A channel change must carry the learned Auto startup rung");
     await playing(page);
-    await leave(page);
+    await leavePlaying(page);
     const freshAutoTune = page.waitForRequest(request => /\/tune$/.test(request.url()) && request.method() === "POST");
     await login(page);
     await startAgain();
@@ -4441,6 +4496,7 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("recovery")) await recovery();
     if (!only || only.includes("server-reconnect")) await serverReconnect();
     if (!only || only.includes("server-capacity")) await serverAtCapacity();
+    if (!only || only.includes("shared-conversion")) await sharedConversion();
     if (!only || only.includes("transitions")) await transitions();
     if (!only || only.includes("short")) await shortEntries();
     if (!only || only.includes("controls")) await controls();

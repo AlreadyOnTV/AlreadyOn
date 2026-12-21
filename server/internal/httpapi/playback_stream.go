@@ -385,7 +385,7 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 	if replace != nil && (client == "tv" || client == "phone") {
 		if playback.PrepareReplacement(&job, p.Clock.Now(), jobClock.Now()) {
 			// A fresh viewer must not join this ahead-of-presentation stream.
-			key += ":replacement"
+			key += playback.ReplacementKeySuffix
 		}
 	}
 	logAuto := func(result string, output int) {
@@ -408,11 +408,43 @@ func (p *PlaybackHTTP) tune(w http.ResponseWriter, r *http.Request) {
 			id, kind, previous, s.ID[:min(8, len(s.ID))], fromHeight, requestedAutoHeight, body.Capabilities.AutoMaxHeight,
 			playback.PlanQualityHeight(plan), output, result, body.AutoDecision.logFields())
 	}
+	// A fresh viewer reuses a running conversion of this airing that it can
+	// decode instead of starting another. Auto is bounded by the device's
+	// decode ceiling rather than its cautious start rung: a running stream
+	// already has segments, so it starts as quickly as a small new one.
+	joinLimit := body.MaxHeight
+	if joinLimit == 0 {
+		joinLimit = maximum
+	}
+	join := func(minHeight int) (playback.ManagedStream, bool) {
+		if replace != nil || plan.Mode == "direct" {
+			return playback.ManagedStream{}, false
+		}
+		shared, ok := playback.BestShared(p.Manager.Shareable(e, path), plan, source, body.Capabilities, minHeight, joinLimit)
+		if !ok || shared.Key == key {
+			return playback.ManagedStream{}, false
+		}
+		joined, joinErr := p.Manager.Join(shared.Key, s.ID)
+		if joinErr != nil {
+			return playback.ManagedStream{}, false
+		}
+		logging.Info("stream shared: %s: session=%s joined %dp rendition with %d viewer(s); own plan was %dp",
+			label, s.ID[:min(8, len(s.ID))], playback.PlanQualityHeight(shared.Plan), shared.Viewers, playback.PlanQualityHeight(plan))
+		key = shared.Key
+		return joined, true
+	}
 	var stream playback.ManagedStream
+	joined := false
 	if replace != nil {
 		stream, err = p.Manager.AcquireReplacement(r.Context(), key, s.ID, replace.StreamKey, replace.ID, job)
-	} else {
+	} else if stream, joined = join(playback.PlanQualityHeight(plan)); !joined {
 		stream, err = p.Manager.Acquire(r.Context(), key, s.ID, job)
+	}
+	// When full, any compatible conversion at or above the client floor beats refusing.
+	if errors.Is(err, playback.ErrBusy) {
+		if stream, joined = join(floor); joined {
+			err = nil
+		}
 	}
 	// Keep the same grant while trying cheaper measured rungs on an initial tune.
 	initialAuto := adaptive && !body.Capabilities.AutoReplacement && !plan.VideoCopy
