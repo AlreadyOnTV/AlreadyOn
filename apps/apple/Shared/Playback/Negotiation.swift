@@ -103,10 +103,13 @@ struct TuneRequest: Encodable {
     let audioMediaFileId: Int64?
     let forceEncode: Bool
     let capabilities: ViewerCapabilities
+    /// The lease being replaced, so the server keeps its capacity and quality ceiling.
+    let replacementToken: String?
 
     init(token: String, profileId: Int64, audioLanguage: String, maxHeight: Int, audioTrackIndex: Int?,
          audioMediaFileId: Int64?, forceEncode: Bool, capabilities: ViewerCapabilities,
-         learnedHeight: Int? = nil) {
+         learnedHeight: Int? = nil, replacementToken: String? = nil) {
+        self.replacementToken = replacementToken
         self.token = token
         self.profileId = profileId
         self.audioLanguage = audioLanguage
@@ -161,6 +164,8 @@ struct TunedStream: Decodable {
         let sourceVideo: Video?
     }
     let sourceHeight: Int?
+    /// The server's temporary quality limit while capacity is shared.
+    let serverCeiling: Int?
     let details: Details?
     let audioTracks: [PlaybackAudio]?
     let subtitles: [PlaybackSubtitle]?

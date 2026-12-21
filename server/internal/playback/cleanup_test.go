@@ -466,3 +466,36 @@ func TestViewerReplacementLeavesOtherRenditionsAlone(t *testing.T) {
 		t.Fatalf("other viewer's replacement changed the first rendition: %+v %v", stream, err)
 	}
 }
+
+func TestReplacingAFinishedConversionCreditsNothing(t *testing.T) {
+	settings := DefaultSettings()
+	settings.MaxProcesses = 1
+	m, err := NewManager(t.TempDir(), &testClock{now: time.Now()}, workerFunc(func(ctx context.Context, job Job) error {
+		if job.Plan.Height == 360 {
+			return nil // a programme already converted to its end
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if _, err := m.Acquire(t.Context(), "finished", "viewer-1", Job{Plan: Plan{Mode: "transcode", Height: 360}}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if processes, _, _ := m.Counts(); processes == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("finished conversion still counted")
+		}
+	}
+	if _, err := m.Acquire(t.Context(), "other", "viewer-2", Job{Plan: Plan{Mode: "transcode", Height: 480}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AcquireReplacement(t.Context(), "next", "viewer-3", "finished", "viewer-1", Job{Plan: Plan{Mode: "transcode", Height: 480}}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a finished conversion freed a process slot twice: %v", err)
+	}
+}

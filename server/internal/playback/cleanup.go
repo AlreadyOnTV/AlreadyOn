@@ -28,10 +28,17 @@ type ManagedStream struct {
 	Runtime RuntimeStats
 	Done    bool
 	Err     error
+	// ServerCeiling is the highest rung the server asks this stream's viewer
+	// to use so another viewer fits; 0 means no server limit.
+	ServerCeiling int
 }
 
 type streamLease struct {
 	expires time.Time
+	// limit is the highest rung a viewer that joined someone else's
+	// conversion can follow (its manual choice or decoder ceiling); 0 for the
+	// viewer whose own job started the conversion.
+	limit int
 }
 
 type managed struct {
@@ -43,19 +50,44 @@ type managed struct {
 	closing     bool
 	replaces    *managed
 	replacement *managed
+	// since is when this stream's viewer started watching; a quality
+	// replacement keeps its predecessor's time.
+	since time.Time
+	// ignoresCeiling marks a viewer that did not follow a server ceiling
+	// before a room reservation expired (an older client).
+	ignoresCeiling bool
+	// moving marks a shared conversion the server asked to change quality.
+	// Its viewers move together: the first replacement takes its capacity and
+	// the others join that replacement (see AcquireReplacement).
+	moving bool
+}
+
+// raiseCeiling is the highest rung a capacity raise may give s: its job's
+// limit, lowered to what every joined viewer can follow.
+func (s *managed) raiseCeiling() int {
+	ceiling := s.Job.raiseCeiling()
+	for _, lease := range s.leases {
+		if lease.limit > 0 && (ceiling == 0 || lease.limit < ceiling) {
+			ceiling = lease.limit
+		}
+	}
+	return ceiling
 }
 
 // Manager owns private output, workers and viewer leases. Its clock and worker
 // are injectable; Sweep can be called deterministically without timer sleeps.
 type Manager struct {
-	mu         sync.Mutex
-	root       string
-	unlock     func() error
-	clock      schedule.Clock
-	worker     Worker
-	admission  AdmissionPolicy
-	settings   Settings
-	streams    map[string]*managed
+	mu        sync.Mutex
+	root      string
+	unlock    func() error
+	clock     schedule.Clock
+	worker    Worker
+	admission AdmissionPolicy
+	settings  Settings
+	streams   map[string]*managed
+	rooms     map[string]*roomReservation
+	// raiseAfter delays automatic raises until quality limits settle.
+	raiseAfter time.Time
 	active     int
 	activeCost int
 	closed     bool
@@ -100,7 +132,7 @@ func NewManager(root string, clock schedule.Clock, worker Worker, settings Setti
 		_ = unlock()
 		return nil, err
 	}
-	return &Manager{root: abs, unlock: unlock, clock: clock, worker: worker, settings: settings, streams: map[string]*managed{}}, nil
+	return &Manager{root: abs, unlock: unlock, clock: clock, worker: worker, settings: settings, streams: map[string]*managed{}, rooms: map[string]*roomReservation{}}, nil
 }
 
 func (m *Manager) Configure(s Settings) error {
@@ -127,7 +159,8 @@ func (m *Manager) Acquire(ctx context.Context, key, viewer string, job Job) (Man
 }
 
 // AcquireReplacement substitutes an exclusively leased rendition during
-// admission while leaving it running until the client switches over.
+// admission while leaving it running until the client switches over. Quality
+// changes and next-programme handoffs both use it.
 func (m *Manager) AcquireReplacement(ctx context.Context, key, viewer, oldKey, oldViewer string, job Job) (ManagedStream, error) {
 	return m.acquire(ctx, key, viewer, oldKey, oldViewer, job)
 }
@@ -152,22 +185,36 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		if _, exists := s.leases[viewer]; !exists && s.replacement != nil {
 			return ManagedStream{}, ErrBusy
 		}
-		if _, exists := s.leases[viewer]; !exists && m.viewerCount() >= m.settings.MaxViewers {
+		existing, exists := s.leases[viewer]
+		if !exists && m.viewerCount() >= m.settings.MaxViewers {
 			return ManagedStream{}, ErrBusy
 		}
+		lease.limit = existing.limit
 		s.leases[viewer] = lease
 		return s.ManagedStream, nil
 	}
 	cost := jobResourceCost(job)
 	renditions, viewers, occupiedCost := len(m.streams), m.viewerCount(), m.activeCost
+	// A viewer waiting for others to lower their quality keeps its place;
+	// other admissions count its reserved conversion as running.
+	room := m.liveRoom(job.Owner)
+	reserved := m.reservedJobs(job.Owner)
+	for _, r := range reserved {
+		renditions++
+		viewers++
+		occupiedCost += jobResourceCost(r)
+	}
 	var replaced *managed
-	if old := m.streams[oldKey]; old != nil && oldKey != key && !old.closing && old.Err == nil && old.replacement == nil && len(old.leases) == 1 {
+	if old := m.streams[oldKey]; old != nil && oldKey != key && !old.closing && old.Err == nil && old.replacement == nil && (len(old.leases) == 1 || old.moving) {
 		lease, owned := old.leases[oldViewer]
 		if owned && m.clock.Now().Before(lease.expires) {
 			replaced = old
 			renditions--
 			viewers--
-			occupiedCost -= old.cost
+			// A finished conversion already returned its cost.
+			if !old.Done {
+				occupiedCost -= old.cost
+			}
 		}
 	}
 	if renditions >= m.settings.MaxRenditions || viewers >= m.settings.MaxViewers || (cost > 0 && occupiedCost+cost > m.settings.MaxProcesses) {
@@ -191,9 +238,16 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		var active []Job
 		for _, stream := range m.streams {
 			if stream != replaced && stream.cost > 0 && !stream.Done {
-				active = append(active, stream.Job)
+				// The waiting viewer is admitted only once lowered conversions
+				// really stop; everyone else plans against their new ceilings.
+				if room != nil {
+					active = append(active, stream.Job)
+				} else {
+					active = append(active, ceilingJob(stream.Job, stream.ServerCeiling))
+				}
 			}
 		}
+		active = append(active, reserved...)
 		if err := m.admission(active, job); err != nil {
 			if job.AutoQuality && oldViewer != "" {
 				logging.Info("auto quality admission: session=%s reason=capacity_model active_workers=%d replacement_credit=%t",
@@ -214,11 +268,25 @@ func (m *Manager) acquire(ctx context.Context, key, viewer, oldKey, oldViewer st
 		ManagedStream: ManagedStream{Job: job},
 		key:           key, cost: cost, cancel: cancel,
 		leases: map[string]streamLease{viewer: lease},
+		since:  m.clock.Now(),
 	}
 	m.streams[key] = s
 	if replaced != nil {
 		replaced.replacement = s
 		s.replaces = replaced
+		s.since = replaced.since
+		s.ServerCeiling = replaced.ServerCeiling
+		if s.Job.AttainableHeight == 0 && s.Job.Path == replaced.Job.Path {
+			s.Job.AttainableHeight = replaced.Job.AttainableHeight
+		}
+	}
+	if room != nil {
+		delete(m.rooms, job.Owner)
+		m.raiseAfter = m.clock.Now().Add(RaiseCooldown)
+		if room.height < job.RequestedHeight {
+			s.ServerCeiling = room.height
+		}
+		logging.Info("capacity shared: admitted the waiting %dp conversion after lowering %d other stream(s)", room.height, len(room.lowered))
 	}
 	if job.Plan.Mode == "direct" {
 		s.Done = true
@@ -319,6 +387,8 @@ func (m *Manager) Sweep() {
 			m.stop(s)
 		}
 	}
+	m.expireRoomsLocked(now)
+	m.redistributeLocked(now)
 }
 
 // Serve sweeps at most five seconds after expiry; the runner's bounded kill
@@ -424,6 +494,16 @@ func (m *Manager) TranscodeSlots() (active, limit int) {
 }
 
 // Inspect observes an existing viewer without renewing its lease.
+// LimitAttainable records that the viewer's stream cannot plan above height
+// for its program, so capacity raises stop there.
+func (m *Manager) LimitAttainable(key, viewer string, height int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.streams[key]; s != nil && !s.closing && m.clock.Now().Before(s.leases[viewer].expires) {
+		s.Job.AttainableHeight = height
+	}
+}
+
 func (m *Manager) Inspect(key, viewer string) (ManagedStream, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

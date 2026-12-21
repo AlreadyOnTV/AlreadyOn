@@ -22,7 +22,7 @@ Device settings control brightness and typography. Legacy `fontLevel` and `brigh
 
 Tune leases and idempotent token revocation are scoped to the principal and channel. Dashboard programme times include commercials when available. See [OpenAPI](../api/openapi.yaml).
 
-Android and WebUI check server health up to five times, five seconds apart. Recovery rejoins the channel. If checks fail, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain distinct messages.
+Android and WebUI check server health up to five times, five seconds apart. Recovery rejoins the channel. If checks fail, fullscreen closes and an offline message appears. **Retry** repeats the checks. **Close** exits Android or returns to the web guide. Stream errors retain distinct messages. If the server refuses a new stream for capacity for ten seconds, Android, Google TV, iPhone, Apple TV and WebUI show **Server is at capacity** and stop retrying until the viewer chooses a channel again or selects **Retry** (WebUI and Apple). The short retry covers a previous conversion still shutting down during a channel change.
 
 Schedules use UTC. Playback runs eight seconds behind the server clock. Clients can prepare airings eight seconds early, honor retry hints and cancel obsolete tunes. See [scheduling](SCHEDULING.md).
 
@@ -34,19 +34,23 @@ Schedules use UTC. Playback runs eight seconds behind the server clock. Clients 
 | Browser | 360p | 720p |
 | Android TV | 360p | 720p |
 
-The Android and web players sample every five seconds. The [Apple viewer](APPLE_CLIENTS.md) currently reports a starting ceiling without adaptive upgrades. Upgrades need six consecutive samples with at least two seconds buffered and no stall or significant frame loss. After a downshift or failed upgrade, twelve healthy samples are required. Two consecutive stall samples or three with significant frame loss can trigger a downshift.
+Android and web players sample every five seconds; the [Apple viewer](APPLE_CLIENTS.md) reports a starting ceiling without adaptive upgrades. Upgrades need six healthy samples (two seconds buffered, no stall or significant frame loss), or twelve after a downshift or failed upgrade. Two stall samples or three with frame loss can trigger a downshift.
 
-Auto can reach 4K within source, client, bandwidth and capacity limits. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
+Auto can reach 4K within source, client, bandwidth and capacity limits. An Auto step up the server cannot plan above the playing rung (such as 4K HDR tone-mapped at 1080p) is refused; the player stops asking until the next programme, and capacity raises stop there too. 4K conversion requires hardware encoding and compatible 4K H.264 decoding. Compatible HDR can direct-play at source quality on tune.
+
+Viewers of the same programme share a conversion their device can decode (H.264 profile, level, size, frame rate, bitrate and audio channels; phones take stereo only) within its connection budget, with the same audio track and loudness. A new viewer joins the best compatible conversion at least as good as its own plan, up to its manual or decoder ceiling; when full, any compatible one at or above its minimum. A 1080p phone shares a 1080p conversion but not a 4K one. Joined viewers continue when the first leaves; a quality change can be shared once it reaches the presented moment. Logs record `stream shared` and, for incompatible devices, `stream not shared`.
+
+When full, the server lowers the highest conversions one rung at a time (newest first, new viewer included), never below 480p. Shared conversions move as one; raises stop at the lowest viewer limit. Viewers follow `serverCeiling` from playback status; older apps that ignore it are not asked again. The new viewer retries on `makingRoom`, showing "Freeing up server capacity…", and its place is held 30 seconds. Freed capacity raises lowered viewers equally, or one rung each by TV, browser, phone, then oldest first. If 480p for everyone would not fit, the viewer sees "Server is at capacity". Browsers preparing the next programme are credited for the ending conversion. Logs record `capacity shared`.
 
 Android quality replacements can start preparing ahead of the current position; the player switches only after the active picture catches up. SDR replacements use a hidden surface until then.
 
-Each device remembers its quality selection and last successfully played quality for that server across channels, app restarts and browser reloads. Auto starts at the remembered tier, within current decoder, network and server limits, and continues adjusting while watching. The table above applies to a device with no learned setting. A lower-resolution source alone does not erase a higher learned tier. Manual selections persist until changed; successful manual playback can inform the next Auto tune. Browser site-data removal or app-data removal resets these preferences.
+Each device remembers its quality selection and last played quality per server across channels, restarts and reloads. Auto starts at the remembered tier within current limits; the table applies to devices with no learned setting. A lower-resolution source does not erase a higher tier. Manual selections persist until changed and can inform the next Auto tune. Clearing site or app data resets these preferences.
 
 At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
 
-When a manual selection exceeds the server's measured conversion capability, the player explains the downgrade in the same overlay used for Tuning, then continues at the supported output. The requested ceiling remains available for the next programme. Manual changes keep the working picture while preparing the replacement; Auto adaptation stays disabled outside Auto.
+When a manual selection exceeds measured conversion capability, the player explains the downgrade in the Tuning overlay and continues at the supported output; the requested ceiling stays available for the next programme. Manual changes keep the working picture while preparing the replacement.
 
-Server logs show tune outcomes, ceiling changes, buffer and frame samples. A viewer departure is logged when the player ends its activity; an expired activity is logged separately. Background rendition releases do not indicate that a viewer left. See [transcoding calibration](VIDEO_PROCESSING.md).
+Server logs show tune outcomes, ceiling changes, buffer and frame samples, and viewer departures (expired activity separately; background rendition releases are not departures). See [transcoding calibration](VIDEO_PROCESSING.md).
 
 ## Processing and validation
 
@@ -54,6 +58,6 @@ FFmpeg uses bounded workers and can pause competing background work for expensiv
 
 At airing boundaries, unmeasured conversions can fall back to one rendition within CPU, memory and slot budgets. Unsustainable pipelines are blocked. HDR requires a matching pipeline.
 
-Keep media mounts read-only and restrict writers. FFmpeg reopens validated paths, leaving a risk of pathname races.
+Keep media mounts read-only; FFmpeg reopens validated paths, risking pathname races.
 
 Use synthetic fixtures for tuning, seeking, transitions, lease cleanup and concurrency. Cover direct play, remux, transcode and GPU. See [runtime tests](../tests/integration/README.md) and [TLS](TLS.md).

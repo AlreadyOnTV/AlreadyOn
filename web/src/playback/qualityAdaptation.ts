@@ -36,6 +36,13 @@ export function qualityDowngradeMessage(requested: number, sourceHeight: number,
 
 // The encoder fits the source inside a 16:9 quality box. A wide film can
 // fill the box horizontally while its actual height remains below the rung.
+// The rung Auto stays at for the rest of a program after a step up from output
+// toward requested was refused as unavailable, or produced a same-program
+// candidate no higher than output; null when nothing was learned.
+export function refusedUpgradeLimit(requested: number, output: number, unavailable: boolean, candidate?: number): number | null {
+  return output > 0 && requested > output && (unavailable || (candidate !== undefined && candidate > 0 && candidate <= output)) ? output : null;
+}
+
 export function qualityRungHeight(width: number, height: number): number {
   const fittedHeight = Math.max(height, Math.round(width * 9 / 16));
   return QUALITY_RUNGS.find(rung => Math.abs(rung - fittedHeight) <= 2) ?? fittedHeight;

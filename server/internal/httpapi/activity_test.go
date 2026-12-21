@@ -171,6 +171,7 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	}
 	for _, test := range []struct{ code, label string }{
 		{"server_ceiling", "Cause undetermined"},
+		{"shared_capacity", "Shared with another viewer"},
 		{"low_buffer", "Low playback buffer"},
 		{"draining_buffer", "Playback buffer draining"},
 		{"dropped_frames", "Sustained dropped frames"},

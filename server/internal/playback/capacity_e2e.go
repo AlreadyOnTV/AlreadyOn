@@ -21,3 +21,16 @@ func (c *Capacity) FixtureCapacity(threads int) func() {
 		c.status, c.hdr, c.profiles, c.calibrated = status, hdr, profiles, calibrated
 	}
 }
+
+// FixtureSharingCapacity is a deterministic result for capacity sharing: one
+// 1080p conversion fills the server, while two 720p conversions fit together.
+func (c *Capacity) FixtureSharingCapacity(threads int) func() {
+	restore := c.FixtureCapacity(threads)
+	full := ProfileCapacity{SourceClass: SourceH264HD, SourceWidth: 1920, SourceHeight: 1080, SourceFPS: 60, Height: 1080, FPS: 30, Threads: threads, Streams: 1, SingleSpeed: 2, Speeds: []float64{2}, Verified: true}
+	half := full
+	half.Height, half.Streams, half.Speeds = 720, 2, []float64{4, 4}
+	baseline := half
+	baseline.TargetHeight, baseline.Height, baseline.Streams, baseline.Speeds = AutoCapacityHeight, AutoCapacityHeight, 4, []float64{4, 4, 4, 4}
+	c.publishProfiles([]ProfileCapacity{baseline, half, full})
+	return restore
+}

@@ -26,7 +26,7 @@ internal class PhonePipControls(private val activity: Activity, private val mode
             when (intent.action) {
                 playbackAction -> {
                     if (state.playback != null) model.togglePause()
-                    else if (state.error != null) model.retryPlayback()
+                    else if (state.error != null || state.playbackConnection == PlaybackConnection.AT_CAPACITY) model.retryPlayback()
                 }
                 audioAction -> model.toggleMute()
             }

@@ -40,7 +40,7 @@ On Apple TV, choose Hide Controls for unobstructed video. Select restores contro
 
 MP4 (H.264/AAC stereo) and HLS capability checks cache for 24 hours. Retry if none succeed. Auto reuses this device's learned quality per server (initially 480p on iPhone or 720p on Apple TV). Manual selections persist. Ceilings range from 240p/360p to the decoder limit (1080p maximum).
 
-A stalled playback clock triggers recovery after 15 seconds. Temporary failures allow five retries with fresh leases and server delays. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
+A stalled playback clock triggers recovery after 15 seconds. Temporary failures allow five retries with fresh leases and server delays. Capacity refusals keep **Tuning…** for up to ten seconds, then show **Server is at capacity** and stop until **Retry**. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
 
 The viewer renews a channel lease for the selected profile. It sends account cookies only on management requests. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and gives AVPlayer a random per-lease path without server tokens. Channel changes and airing transitions wait for lease cleanup. The viewer skips entries that expire during preparation. Live position follows the server schedule, presentation delay and source cuts. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 

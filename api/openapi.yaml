@@ -2930,6 +2930,9 @@ paths:
                 replacementToken:
                   type: string
                   description: Existing playback token replaced by a quality-change tune. The token must belong to the caller and be bound to this channel's active rendition.
+                previousProgramToken:
+                  type: string
+                  description: Optional caller-owned playback token still playing this channel when the next entry is prepared. Its ending conversion is credited at admission and its watch time and server ceiling carry over. Invalid tokens are ignored.
                 autoDecision:
                   type: object
                   additionalProperties: false
@@ -2937,7 +2940,7 @@ paths:
                   properties:
                     reason:
                       type: string
-                      enum: [healthy, server_ceiling, low_buffer, draining_buffer, dropped_frames, buffering]
+                      enum: [healthy, server_ceiling, shared_capacity, low_buffer, draining_buffer, dropped_frames, buffering]
                     bufferMs: { type: integer }
                     bufferDropMs: { type: integer }
                     droppedFrames: { type: integer }
@@ -2987,9 +2990,14 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: Missing/corrupt source or no compatible output within bandwidth. Error body also supplies retryAt (entry end) and serverTime for recovery at the next boundary. Confirmed absent files use source_missing; unreadable, corrupt or out-of-library sources use source_unavailable. Planning failures include code playback_incompatible, or client_codec_unsupported when reported baseline browser capabilities are absent. Missing FFmpeg decoders use native_server_decoder_missing outside the official image, or server_decoder_missing in the packaged runtime, with missingCodecs naming the unavailable source decoders. Only native failures offer local server package installation guidance; client codec installation cannot fix either server error. Codes are optional for other 422 failures.
+          description: Missing/corrupt source or no compatible output within bandwidth. Error body also supplies retryAt (entry end) and serverTime for recovery at the next boundary. Confirmed absent files use source_missing; unreadable, corrupt or out-of-library sources use source_unavailable. Planning failures include code playback_incompatible, or client_codec_unsupported when reported baseline browser capabilities are absent. Missing FFmpeg decoders use native_server_decoder_missing outside the official image, or server_decoder_missing in the packaged runtime, with missingCodecs naming the unavailable source decoders. Only native failures offer local server package installation guidance; client codec installation cannot fix either server error. An Auto replacement (`autoReplacement`) whose plan is no higher than the playing rendition is refused with code quality_unavailable and maxHeight (the playing rung) instead of starting a duplicate conversion; keep the current stream and do not request a higher rung for this programme again. Codes are optional for other 422 failures.
         "503":
-          description: Capacity exhausted or playback unavailable; retry. Stream admission limits include code stream_capacity and Retry-After 1; unrelated failures omit that code.
+          description: >-
+            Capacity exhausted or playback unavailable; retry. Stream admission limits include code
+            stream_capacity and Retry-After 1; unrelated failures omit that code. When other viewers were
+            asked to lower their quality so this tune fits, makingRoom is true and Retry-After is 2; the
+            place is held for 30 seconds and retries from the same device and channel are admitted at the
+            reserved quality once room is free.
           content:
             application/json:
               schema:
@@ -2997,6 +3005,9 @@ paths:
                 properties:
                   error: { type: string }
                   code: { type: string, enum: [stream_capacity] }
+                  makingRoom:
+                    type: boolean
+                    description: Other viewers are lowering their quality to make room; keep retrying.
 
   /api/playback/status:
     post:
@@ -3511,8 +3522,11 @@ paths:
                   description: Client application build version, not the server version. Optional for older clients; omit when unknown. Control characters are rejected.
                 qualityChange:
                   type: string
-                  enum: [user, increased, server_ceiling, low_buffer, draining_buffer, dropped_frames, buffering, undetermined]
-                  description: Last confirmed rendition change in this player session. Omit until a change is adopted and on servers without reportsQualityChange.
+                  enum: [user, increased, server_ceiling, shared_capacity, low_buffer, draining_buffer, dropped_frames, buffering, undetermined]
+                  description: >-
+                    Last confirmed rendition change in this player session. Omit until a change is adopted and on servers
+                    without reportsQualityChange. shared_capacity means the viewer followed a serverCeiling; send it only to
+                    servers that returned serverCeiling.
                 paused: { type: boolean }
       responses:
         "204": { description: Activity accepted }
@@ -3957,6 +3971,14 @@ components:
             reportsQualityChange:
               type: boolean
               description: Whether this server accepts qualityChange in playback activity reports.
+            serverCeiling:
+              type: integer
+              enum: [480, 720, 1080, 2160]
+              description: >-
+                Present while the server asks this viewer to use at most this quality rung so another
+                viewer fits. Clients follow it with a quality replacement; tunes that replace this stream
+                are limited to it. The server raises or removes it when capacity frees up. Absent means
+                no server limit.
             sourceHeight:
               type: integer
             details:

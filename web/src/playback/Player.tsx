@@ -5,7 +5,7 @@ import Hls from "hls.js";
 import { APP_VERSION } from "../version";
 import { apiFetch } from "../api/access";
 import { clientCapabilities } from "./capabilities";
-import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, type AutoDecision } from "./qualityAdaptation";
+import { AutoQualityAdapter, currentQualityLabel, manualQualityChoices, qualityDowngradeMessage, qualityRungHeight, refusedUpgradeLimit, type AutoDecision } from "./qualityAdaptation";
 import { clampAutoHeight, learnedQualityHeight, readQualityPreference, updateQualityPreference } from "./qualityPreference";
 import { BROWSER_CODEC_MESSAGE, CodecHelp } from "./CodecHelp";
 import { responsivePlaylistLoader } from "./playlistLoader";
@@ -32,7 +32,7 @@ import type { AudioTrack, PlaybackSession, SubtitleTrack } from "./types";
 import "./Player.css";
 
 type Authorization = Pick<PlaybackSession, "token" | "channelId">;
-type QualityChange = "user" | "increased" | "undetermined" | Exclude<AutoDecision["reason"], "healthy">;
+type QualityChange = "user" | "increased" | "undetermined" | "shared_capacity" | Exclude<AutoDecision["reason"], "healthy">;
 // quality is the ceiling this stream was requested with (0 = automatic).
 type Prepared = {
   qualityChange?: QualityChange;
@@ -42,6 +42,10 @@ type Prepared = {
   quality: number;
   autoMaxHeight: number;
   audio: string;
+  // The server limited this stream's quality to share capacity; raise it when the limit lifts.
+  shared?: boolean;
+  // The ceiling a raise was last attempted for, so an unreachable one is not retried each poll.
+  raisedFor?: number;
 };
 type RequestError = Error & {
   status?: number;
@@ -49,6 +53,7 @@ type RequestError = Error & {
   missingCodecs?: string[];
   retryAt?: string;
   serverTime?: string;
+  makingRoom?: boolean;
 };
 // Server-provided presentation delay; this fallback matches older servers.
 const LIVE_DELAY = 8;
@@ -60,6 +65,14 @@ const HLS_ALIGNMENT_HEADROOM = 6;
 const START_BUFFER_NEXT = 5;
 const START_BUFFER_DIRECT = 1;
 const MAX_START_WAIT_MS = 12000;
+// Covers a just-released conversion finishing teardown during channel changes.
+// A longer refusal means the server is full, so the player stops retrying.
+const CAPACITY_RETRY_MS = 10000;
+// While other viewers lower their quality the server holds this tune's place
+// for 30 seconds; keep retrying a little longer than that.
+const MAKING_ROOM_RETRY_MS = 40000;
+const SERVER_AT_CAPACITY = "Server is at capacity";
+const FREEING_CAPACITY = "Freeing up server capacity…";
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function release(session: Authorization) {
   await apiFetch("/api/playback/sessions", {
@@ -125,6 +138,7 @@ export function Player({
   // Successful health checks allow one fresh tune until playback starts.
   const recoveredChannel = useRef<number | null>(null);
   const [codecError, setCodecError] = useState(false);
+  const [atCapacity, setAtCapacity] = useState(false);
   const [nativeCodecError, setNativeCodecError] = useState(false);
   const [missingCodecs, setMissingCodecs] = useState<string[]>([]);
   const [showCodecHelp, setShowCodecHelp] = useState(false);
@@ -509,6 +523,9 @@ export function Player({
     let bufferTimer: ReturnType<typeof setTimeout> | undefined;
     let moving = false;
     let swapping = false;
+    // The highest rung the server delivers for a program, learned from a refused step up.
+    let autoLimit: { program: string; height: number } | null = null;
+    const programKey = (value: PlaybackSession) => `${value.mediaFileId}@${value.entryStartsAt}`;
     let pendingManualQuality = false;
     // Only the viewer's own pause counts: a paused player stays paused when new
     // data arrives or the next program starts.
@@ -616,6 +633,7 @@ export function Player({
               : [],
             retryAt: data.retryAt,
             serverTime: data.serverTime,
+            makingRoom: data.makingRoom === true,
           },
         );
       }
@@ -780,16 +798,20 @@ export function Player({
           reason.code === "native_server_decoder_missing",
       );
       setNativeCodecError(reason.code === "native_server_decoder_missing");
+      setAtCapacity(reason.code === "stream_capacity");
       setMissingCodecs(reason.missingCodecs ?? []);
       setStatus(
         reason.code === "client_codec_unsupported"
           ? BROWSER_CODEC_MESSAGE
-          : reason.message,
+          : reason.code === "stream_capacity"
+            ? SERVER_AT_CAPACITY
+            : reason.message,
       );
       unload();
       // A bad entry does not freeze the channel forever. Try its next scheduled
       // boundary once; otherwise wait for an explicit retry (no unbounded loop).
-      if (retryAt > now)
+      // A full server stays idle until the viewer tunes again.
+      if (retryAt > now && reason.code !== "stream_capacity")
         recovery = setTimeout(
           () => setGeneration((n) => n + 1),
           Math.min(retryAt - now + liveDelay() * 1000, 2147483647),
@@ -866,7 +888,9 @@ export function Player({
           bufferedSeconds: active ? bufferedAt(video.currentTime) : 0,
           outputHeight: output ? qualityRungHeight(output.width, output.height) : (active?.value.sourceHeight ?? 360),
           maxHeight: Math.min(source ? qualityRungHeight(source.width, source.height) :
-            (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current),
+            (active?.value.sourceHeight ?? clientQualityMaxRef.current), clientQualityMaxRef.current,
+            active?.value.serverCeiling || Infinity,
+            active && autoLimit?.program === programKey(active.value) ? autoLimit.height : Infinity),
           stalled: video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
           positionSeconds: video.currentTime,
           droppedVideoFrames: frameQuality?.droppedVideoFrames,
@@ -1134,17 +1158,23 @@ export function Player({
       stopOnCapacity = false,
       autoReplacement = false,
       replacementToken,
+      previousProgramToken,
       autoDecision,
       adaptiveHeight,
       attempts = entryStartsAt ? 1 : 45,
+      announce = false,
     }: {
       entryStartsAt?: string;
       stopOnCapacity?: boolean;
       autoReplacement?: boolean;
       replacementToken?: string;
+      // The playing session, credited by the server when preparing the next programme.
+      previousProgramToken?: string;
       autoDecision?: AutoDecision;
       adaptiveHeight?: number;
       attempts?: number;
+      // Show the wait in the status while the picture is not playing.
+      announce?: boolean;
     } = {}): Promise<Prepared | null> {
       const requestedAt = performance.now();
       const capabilities = await clientCapabilities();
@@ -1153,6 +1183,7 @@ export function Player({
         Math.min(height, Math.floor(width * 9 / 16))));
       clientQualityMaxRef.current = maximum;
       setClientQualityMax(maximum);
+      let makingRoomSeen = false;
       for (let attempt = 0; attempt < attempts; attempt++) {
         if (stopped) return null;
         const maxHeight = qualityRef.current;
@@ -1186,6 +1217,7 @@ export function Player({
               capabilities: tunedCapabilities,
               token: grant.token,
               replacementToken,
+              previousProgramToken,
               autoDecision,
               forceEncode: forced(entryStartsAt),
               entryStartsAt,
@@ -1221,15 +1253,23 @@ export function Player({
         } catch (e) {
           await drop(grant.token);
           if (stopped) return null;
+          const capacity = (e as RequestError).code === "stream_capacity";
+          const makingRoom = capacity && (e as RequestError).makingRoom === true;
+          makingRoomSeen ||= makingRoom;
           if (
-            (stopOnCapacity &&
-              (e as RequestError).code === "stream_capacity") ||
+            (capacity &&
+              ((stopOnCapacity && !makingRoom) ||
+                performance.now() - requestedAt >=
+                  (makingRoomSeen ? MAKING_ROOM_RETRY_MS : CAPACITY_RETRY_MS))) ||
             entryStartsAt ||
             ![409, 503].includes((e as RequestError).status ?? 0) ||
-            attempt === attempts - 1
+            (attempt >= attempts - 1 && !makingRoom)
           )
             throw e;
-          await sleep((e as RequestError).code === "stream_capacity" ? 1_000 : 300);
+          // Waiting for room is bounded by time, not by the attempt count.
+          if (makingRoom) attempt--;
+          if (makingRoom && announce) setStatus(FREEING_CAPACITY);
+          await sleep(makingRoom ? 2_000 : capacity ? 1_000 : 300);
         }
       }
       return null;
@@ -1251,9 +1291,12 @@ export function Player({
           autoMaxHeight: active.autoMaxHeight,
           qualityChange: active.qualityChange,
           audio: active.audio,
+          shared: active.shared,
+          raisedFor: active.raisedFor,
         };
         setSession(value);
         if (!userPaused) seek();
+        followServerCeiling(current);
         heartbeat = setTimeout(() => void update(), active.quality === 0 && !value.plan.videoCopy ? 5000 : 10000);
       } catch (e) {
         if (stopped || current !== active) return;
@@ -1391,7 +1434,10 @@ export function Player({
       // Entries shorter than the delay prepare their successor immediately.
       prefetch = setTimeout(
         () => {
-          next = prepare({ entryStartsAt: s.entryEndsAt }).catch(() => null);
+          next = prepare({
+            entryStartsAt: s.entryEndsAt,
+            previousProgramToken: s.token,
+          }).catch(() => null);
         },
         Math.max(0, remaining - 2000 * liveDelay()),
       );
@@ -1400,7 +1446,26 @@ export function Player({
     // Switches the airing entry to the newly chosen quality. The new stream is
     // prepared while the old one keeps playing; only then is the picture
     // swapped, holding the last frame for the moment the new stream needs.
-    async function requality(adaptiveHeight?: number, decision?: AutoDecision, manual = false) {
+    // Follows the server's sharing ceiling: lowers the stream to it, or raises a
+    // shared stream once the ceiling lifts. Auto raises itself as usual.
+    function followServerCeiling(active: Prepared) {
+      const ceiling = active.value.serverCeiling ?? 0;
+      const output = active.value.details?.outputVideo;
+      const height = output ? qualityRungHeight(output.width, output.height) :
+        qualityRungHeight(active.value.plan.width ?? 0, active.value.plan.height ?? 0);
+      if (ceiling > 0) active.shared = true;
+      if (ceiling > 0 && height > ceiling) {
+        active.raisedFor = undefined;
+        const label = ceiling === 2160 ? "4K" : `${ceiling}p`;
+        setQualityNotice(`Sharing the server with another viewer. Lowering quality to ${label}…`);
+        void requality(active.quality === 0 ? ceiling : undefined, undefined, false, true);
+      } else if (active.shared && active.quality > 0 && height < active.quality && (ceiling === 0 || ceiling > height) &&
+          active.raisedFor !== ceiling) {
+        active.raisedFor = ceiling;
+        void requality(undefined, undefined, false, true);
+      }
+    }
+    async function requality(adaptiveHeight?: number, decision?: AutoDecision, manual = false, shared = false) {
       if (stopped) return;
       if (manual) pendingManualQuality = true;
       if (moving || swapping || !current) return;
@@ -1417,13 +1482,15 @@ export function Player({
           fresh = await prepare({
             stopOnCapacity: true,
             autoReplacement: adaptiveHeight !== undefined,
-            replacementToken: adaptiveHeight !== undefined ? current.value.token : undefined,
+            // A shared-capacity change replaces this stream so the server keeps its place and ceiling.
+            replacementToken: adaptiveHeight !== undefined || shared ? current.value.token : undefined,
             autoDecision: decision,
             adaptiveHeight,
           });
         } catch (e) {
           if (
             adaptiveHeight !== undefined ||
+            shared ||
             (e as RequestError).code !== "stream_capacity" ||
             stopped ||
             moving
@@ -1462,9 +1529,11 @@ export function Player({
           const newOutput = fresh.value.details?.outputVideo;
           const oldHeight = oldOutput ? qualityRungHeight(oldOutput.width, oldOutput.height) : oldAutoHeight;
           const newHeight = newOutput ? qualityRungHeight(newOutput.width, newOutput.height) : adaptiveHeight;
-          if (fresh.value.mediaFileId !== old.value.mediaFileId ||
-              fresh.value.entryStartsAt !== old.value.entryStartsAt ||
-              (adaptiveHeight - oldHeight) * (newHeight - oldHeight) <= 0) {
+          const sameProgram = programKey(fresh.value) === programKey(old.value);
+          const limit = decision?.reason === "healthy" && sameProgram
+            ? refusedUpgradeLimit(adaptiveHeight, oldHeight, false, newHeight) : null;
+          if (limit !== null) autoLimit = { program: programKey(old.value), height: limit };
+          if (!sameProgram || (adaptiveHeight - oldHeight) * (newHeight - oldHeight) <= 0) {
             await drop(fresh.value.token);
             return;
           }
@@ -1496,6 +1565,7 @@ export function Player({
               previous.value.mediaFileId === fresh.value.mediaFileId &&
               (before.width !== after.width || before.height !== after.height)) {
             if (manual) fresh.qualityChange = "user";
+            else if (shared) fresh.qualityChange = "shared_capacity";
             else if (decision) {
               const raised = qualityRungHeight(after.width, after.height) >
                 qualityRungHeight(before.width, before.height);
@@ -1504,23 +1574,32 @@ export function Player({
                 : (decision.reason === "healthy" ? "undetermined" : decision.reason);
             }
           }
+          if (shared) {
+            fresh.shared = true;
+            fresh.raisedFor = previous.raisedFor;
+          }
           freeze();
           attach(fresh, true, resumePosition);
           adopted = true;
           if (old) void drop(old.value.token);
         }
       } catch (e) {
-        if (adaptiveHeight !== undefined) {
+        if (adaptiveHeight !== undefined && decision?.reason === "healthy" &&
+            (e as RequestError).code === "quality_unavailable") {
+          const output = previous.value.details?.outputVideo;
+          const height = output ? qualityRungHeight(output.width, output.height) : oldAutoHeight;
+          const limit = refusedUpgradeLimit(adaptiveHeight, height, true);
+          if (limit !== null) autoLimit = { program: programKey(previous.value), height: limit };
+        }
+        if (adaptiveHeight !== undefined || shared) {
           return;
         }
         if (released) {
           if (!stopped)
             fail(
-              new Error(
-                (e as RequestError).code === "stream_capacity"
-                  ? "No conversion slot is available. Try playback again."
-                  : "Could not change the playback settings. Try playback again.",
-              ),
+              (e as RequestError).code === "stream_capacity"
+                ? (e as RequestError)
+                : new Error("Could not change the playback settings. Try playback again."),
             );
           return;
         }
@@ -1572,7 +1651,7 @@ export function Player({
           await drop(prepared.value.token);
           prepared = null;
         }
-        prepared ??= await prepare();
+        prepared ??= await prepare({ announce: true });
         if (prepared && !stopped) {
           attach(prepared, true);
           if (
@@ -1591,6 +1670,7 @@ export function Player({
       setError(false);
       setCodecError(false);
       setNativeCodecError(false);
+      setAtCapacity(false);
       setMissingCodecs([]);
       setShowCodecHelp(false);
       setMode("");
@@ -1600,7 +1680,7 @@ export function Player({
       try {
         await releasePending.current;
         await sleep(150);
-        const prepared = await prepare();
+        const prepared = await prepare({ announce: true });
         if (prepared && !stopped) {
           attach(prepared);
           if (
@@ -1787,6 +1867,9 @@ export function Player({
               <button type="button" onClick={() => retryConnection.current?.()}>Retry</button>
               <button type="button" onClick={onClose}>Close</button>
             </>
+          )}
+          {channelId !== null && error && atCapacity && (
+            <button type="button" onClick={() => setGeneration((n) => n + 1)}>Retry</button>
           )}
           {channelId !== null && error && codecError && (
             <button type="button" onClick={() => setShowCodecHelp(true)}>

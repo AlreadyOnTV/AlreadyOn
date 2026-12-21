@@ -37,3 +37,5 @@ Owners and viewers can read `/api/server/details`, `/api/server/activity` and `/
 See [Subtitles](../docs/SUBTITLES.md) for profile-mode compatibility.
 
 `GET /api/guide` adds optional `previousPrograms` containing ended airings from the preceding 30 minutes; `programs` retains current/upcoming semantics. Owner-only `/api/auth/session-inactivity` configures inactivity invalidation for all session types (default enabled, 14 days). Session device labels are OS/native-device names; `deviceType` remains compatible.
+
+Tune and playback status responses add optional `serverCeiling` while the server asks a viewer to use at most that quality rung so another viewer fits; a replacement tune for that stream is limited to it. A tune that waits for such room returns `503` `stream_capacity` with `makingRoom: true` and `Retry-After: 2`; retries from the same device and channel keep the reservation for 30 seconds. Older clients ignore both fields: their ceilings are withdrawn when the reservation expires and they are not asked again.
