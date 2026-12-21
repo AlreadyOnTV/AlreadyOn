@@ -1201,7 +1201,16 @@ const noWorkers = async (unreleased = () => 0) => {
       assert(workers() === 2, `Expected the two 720p conversions only, got ${workers()} workers`);
       assert(!(await second.getByRole("alert").filter({ hasText: "Server is at capacity" }).isVisible()),
         "A viewer that was given room must not see the capacity message");
-      for (const { page } of viewers) await leavePlaying(page);
+      // Once the second viewer leaves, the server lifts the first viewer's
+      // limit so it can climb back to its own quality.
+      const lifted = first.waitForResponse(async (r) => {
+        if (!/\/api\/playback\/status$/.test(r.url()) || !r.ok()) return false;
+        const status = await r.json().catch(() => ({}));
+        return status.token && !status.serverCeiling;
+      }, { timeout: 40000 });
+      await leavePlaying(second);
+      await lifted;
+      for (const { page } of viewers.filter((v) => v.page !== second)) await leavePlaying(page);
       await noWorkers(unreleased);
     } finally {
       for (const { context } of viewers) await context.close();
@@ -1209,7 +1218,7 @@ const noWorkers = async (unreleased = () => 0) => {
       await admin.request.put(url + "/api/settings/playback", { data: settings });
       await admin.close();
     }
-    console.log("PASS: a new viewer waits while a 1080p viewer steps down to 720p, then both play");
+    console.log("PASS: a new viewer waits while a 1080p viewer steps down to 720p, both play, and the limit lifts when it leaves");
   }
 
   // Player controls: real episode length, a pause that sticks while new segments
