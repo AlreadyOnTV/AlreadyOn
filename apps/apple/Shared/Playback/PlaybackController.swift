@@ -54,6 +54,8 @@ public final class PlaybackController: ObservableObject {
     @Published public private(set) var state: PlaybackState = .idle
     @Published public private(set) var audioTracks: [PlaybackAudio] = []
     private var capabilities = CapabilityCache()
+    private var qualityPreferences: QualityPreferences
+    private var qualityOrigin: URL?
     public var qualityHeights: [Int] { capabilities.snapshot.qualityHeights }
     @Published public private(set) var maxHeight = 0
     @Published public private(set) var currentQuality: String?
@@ -69,18 +71,41 @@ public final class PlaybackController: ObservableObject {
     }
 
     static func currentQualityLabel(size: CGSize) -> String? {
+        guard let rung = qualityRung(size: size) else { return nil }
+        return rung == 2160 ? "4k" : "\(rung)p"
+    }
+
+    private static let qualityRungs = [240, 360, 480, 720, 1080, 2160]
+
+    private static func fittedHeight(size: CGSize) -> CGFloat? {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
-        // Match the other viewers' quality rungs, including a widescreen film
-        // that fills the encoder's 16:9 box horizontally.
-        let fittedHeight = max(size.height, (size.width * 9 / 16).rounded())
-        let rungs: [CGFloat] = [240, 360, 480, 720, 1080, 2160]
-        guard let rung = rungs.min(by: { abs($0 - fittedHeight) < abs($1 - fittedHeight) }) else { return nil }
-        return rung == 2160 ? "4k" : "\(Int(rung))p"
+        // A widescreen film may fill the encoder's 16:9 box horizontally.
+        return max(size.height, (size.width * 9 / 16).rounded())
+    }
+
+    static func qualityRung(size: CGSize) -> Int? {
+        guard let height = fittedHeight(size: size) else { return nil }
+        return qualityRungs.min { abs(CGFloat($0) - height) < abs(CGFloat($1) - height) }
+    }
+
+    static func qualityCeiling(size: CGSize) -> Int? {
+        guard let height = fittedHeight(size: size) else { return nil }
+        // Learning needs the highest rung actually reached (allow two pixels
+        // of encoder rounding), unlike the nearest rung used in the UI.
+        return qualityRungs.last { CGFloat($0) <= height + 2 } ?? qualityRungs.first
     }
 
     private func updateCurrentQuality(_ item: AVPlayerItem) {
         let label = Self.currentQualityLabel(size: item.presentationSize)
         if currentQuality != label { currentQuality = label }
+    }
+
+    private func learnQuality(_ item: AVPlayerItem, stream: TunedStream, origin: URL, requested: Int) {
+        guard !Task.isCancelled, player.currentItem === item, item.status == .readyToPlay,
+              player.timeControlStatus == .playing, qualityOrigin == origin,
+              let rung = Self.qualityCeiling(size: item.presentationSize) else { return }
+        let source = stream.sourceVideoSize.flatMap { Self.qualityCeiling(size: $0) }
+        qualityPreferences.learn(rung, requested: requested, source: source, origin: origin)
     }
 
     private func clearCurrentItem() {
@@ -89,7 +114,9 @@ public final class PlaybackController: ObservableObject {
     }
 
     public func selectQuality(_ height: Int) {
-        guard qualityHeights.contains(height), height != maxHeight else { return }
+        guard qualityHeights.contains(height) else { return }
+        if let qualityOrigin { qualityPreferences.select(height, origin: qualityOrigin) }
+        guard height != maxHeight else { return }
         maxHeight = height
         if state != .idle { retry() }
     }
@@ -99,7 +126,9 @@ public final class PlaybackController: ObservableObject {
     public var onSessionExpired: ((ServerClient) -> Void)?
     public var onCertificateFailure: ((ServerClient) -> Void)?
 
-    public init() {}
+    public init(defaults: UserDefaults? = nil) {
+        qualityPreferences = QualityPreferences(defaults: defaults)
+    }
 
     public func selectSubtitle(index: Int?) {
         guard let file, captionSource != nil else { return }
@@ -140,7 +169,15 @@ public final class PlaybackController: ObservableObject {
         retry()
     }
 
+    public func loadQualityPreferences(origin: URL) {
+        guard qualityOrigin != origin else { return }
+        qualityOrigin = origin
+        let saved = qualityPreferences.record(for: origin).selection
+        maxHeight = capabilities.snapshot.manualHeight(selection: saved)
+    }
+
     public func tune(channel: GuideChannel, profile: Profile, client: ServerClient) {
+        loadQualityPreferences(origin: client.origin)
         tracks = TrackSelection()
         selection = Selection(channel: channel, profile: profile, client: client)
         retry()
@@ -193,7 +230,8 @@ public final class PlaybackController: ObservableObject {
                     state = .failed("This device could not confirm H.264 and AAC playback. Retry to check again.")
                     return
                 }
-                if !report.qualityHeights.contains(maxHeight) { maxHeight = 0 }
+                let saved = qualityPreferences.record(for: selection.client.origin).selection
+                maxHeight = report.manualHeight(selection: saved)
                 do {
                     try await playEntry(selection, forceEncode: forceEncode, report: report)
                     failures = 0
@@ -256,10 +294,12 @@ public final class PlaybackController: ObservableObject {
         let result: Result<Void, Error>
         do {
             try Task.checkCancellation()
+            let learnedHeight = qualityPreferences.record(for: client.origin).learnedHeight
+            let requested = maxHeight > 0 ? maxHeight : (report.autoStartupHeight(learnedHeight: learnedHeight) ?? 0)
             let body = TuneRequest(token: grant.token, profileId: s.profile.id,
                                    audioLanguage: s.profile.preferredAudioLanguage, maxHeight: maxHeight,
                                    audioTrackIndex: tracks.audio?.index, audioMediaFileId: tracks.audio?.file,
-                                   forceEncode: forceEncode, capabilities: report)
+                                   forceEncode: forceEncode, capabilities: report, learnedHeight: learnedHeight)
             var stream = try await client.request(TunedStream.self, path: "/api/channels/\(id)/tune",
                                                   method: "POST", body: body)
             let deadline = ContinuousClock.now + .seconds(60)
@@ -275,7 +315,7 @@ public final class PlaybackController: ObservableObject {
                 stream = try await status(client, lease)
                 end = min(end, ContinuousClock.now + .seconds(try stream.remainingPresentation()))
             }
-            try await present(stream, client, lease, end: end)
+            try await present(stream, client, lease, end: end, requested: requested)
             result = .success(())
         } catch { result = .failure(error) }
         if !Task.isCancelled {
@@ -304,7 +344,7 @@ public final class PlaybackController: ObservableObject {
         try await client.request(TunedStream.self, path: "/api/playback/status", method: "POST", body: lease)
     }
 
-    private func present(_ stream: TunedStream, _ client: ServerClient, _ lease: Lease, end: ContinuousClock.Instant) async throws {
+    private func present(_ stream: TunedStream, _ client: ServerClient, _ lease: Lease, end: ContinuousClock.Instant, requested: Int) async throws {
         let timing = try stream.timeline()
         guard timing.remaining > 0 else { throw Boundary.expiredBeforePlayback }
         let start = ContinuousClock.now
@@ -332,7 +372,7 @@ public final class PlaybackController: ObservableObject {
         let asset = AVURLAsset(url: url, options: options)
         asset.resourceLoader.setDelegate(trust, queue: .main)
         do {
-            try await play(asset, stream: stream, client: client, lease: lease, start: start, deadline: end, timing: timing)
+            try await play(asset, stream: stream, client: client, lease: lease, start: start, deadline: end, timing: timing, requested: requested)
         } catch where trust.rejectedTrust || relay?.rejectedTrust == true {
             throw ServerConnectionError.invalidCertificate
         }
@@ -340,7 +380,7 @@ public final class PlaybackController: ObservableObject {
 
     private func play(_ asset: AVURLAsset, stream: TunedStream, client: ServerClient, lease: Lease,
                       start: ContinuousClock.Instant, deadline: ContinuousClock.Instant,
-                      timing: (offset: Double, remaining: Double, date: Date?)) async throws {
+                      timing: (offset: Double, remaining: Double, date: Date?), requested: Int) async throws {
         var end = deadline
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
@@ -399,14 +439,16 @@ public final class PlaybackController: ObservableObject {
         try Task.checkCancellation()
         guard ContinuousClock.now < end else { throw Boundary.expiredBeforePlayback }
         updateCurrentQuality(item)
+        learnQuality(item, stream: stream, origin: client.origin, requested: requested)
         state = .playing
         var nextRenewal = start + .seconds(10)
         while ContinuousClock.now < end {
             try await Task.sleep(until: min(end, ContinuousClock.now + .milliseconds(250)), clock: .continuous)
             guard ContinuousClock.now < end else { break }
             guard item.status != .failed else { throw PlaybackProblem.player }
-            try progress.observe(item.currentTime().seconds, now: .now)
+            let advanced = try progress.observe(item.currentTime().seconds, now: .now)
             updateCurrentQuality(item)
+            if advanced { learnQuality(item, stream: stream, origin: client.origin, requested: requested) }
             if let cues {
                 var seconds = item.currentTime().seconds
                 if stream.plan.mode != .direct {

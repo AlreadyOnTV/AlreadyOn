@@ -70,11 +70,15 @@ internal fun createNativePlayer(
             override fun onRenderedFirstFrame() {
                 if (firstFrame) return
                 firstFrame = true
-                if (isPlaying && !isStaged()) model.playbackStarted(playback.revision)
+                if (isPlaying && !isStaged()) model.playbackStarted(playback.revision, videoSize.width, videoSize.height)
                 if (android.util.Log.isLoggable(PLAYBACK_LOG_TAG, android.util.Log.DEBUG)) android.util.Log.d(PLAYBACK_LOG_TAG, "First frame revision=${playback.revision} playerMs=${SystemClock.elapsedRealtime()-preparedAt} tuneMs=${SystemClock.elapsedRealtime()-playback.requestedAt}")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (firstFrame && isPlaying && !isStaged()) model.playbackStarted(playback.revision)
+                if (firstFrame && isPlaying && !isStaged()) model.playbackStarted(playback.revision, videoSize.width, videoSize.height)
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (isStaged()) model.updatePreparedVideoSize(playback.revision, videoSize.width, videoSize.height)
+                else if (firstFrame && isPlaying) model.playbackStarted(playback.revision, videoSize.width, videoSize.height)
             }
             private var aligned = false
             private var bufferingAt: Long? = null

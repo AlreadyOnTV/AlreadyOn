@@ -25,7 +25,6 @@ import {
 } from '../../api/client';
 import SettingsActions from './SettingsActions';
 import InfoModal from './InfoModal';
-import { reloadKeepingQuality } from '../../users/deviceStorage';
 import { PasswordInput } from '../../components/PasswordInput';
 import './AdminShared.css';
 
@@ -208,7 +207,7 @@ function RestartCard() {
     timer.current = window.setInterval(() => {
       getHealth().then(
         () => {
-          if (health.wentDown || Date.now() - begun > 15000) reloadKeepingQuality();
+          if (health.wentDown || Date.now() - begun > 15000) window.location.reload();
         },
         () => {
           health.wentDown = true;

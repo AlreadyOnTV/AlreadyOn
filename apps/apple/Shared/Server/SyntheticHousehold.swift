@@ -346,7 +346,8 @@ final class SyntheticHousehold: URLProtocol {
                 "url": "https://fixture.alreadyon.test/media/\(channel)/source?token=fixture-token",
                 "ready": true, "plan": ["mode": "direct"], "serverTime": stamp(0),
                 "entryStartsAt": stamp(-9), "entryEndsAt": stamp(8), "mediaFileId": channel,
-                "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0
+                "presentationDelaySeconds": 8, "sourceOffsetSeconds": 0, "streamOffsetSeconds": 0,
+                "sourceHeight": 180, "details": ["sourceVideo": ["width": 320, "height": 180]]
             ]
             if Self.rotationJourney || Self.resumeJourney || Self.settingsJourney { stream["entryEndsAt"] = stamp(180) }
             if Self.trackJourney {

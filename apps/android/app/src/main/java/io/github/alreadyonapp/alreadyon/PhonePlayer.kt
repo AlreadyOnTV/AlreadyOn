@@ -85,7 +85,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
     if (phonePlayer == null) LaunchedEffect(player, staged) {
         if (!staged) return@LaunchedEffect
         warmNativeReplacement(player, playback, frames::get) { activeClock() }
-        model.adaptivePrepared(playback.revision)
+        model.adaptivePrepared(playback.revision, player.videoSize.width, player.videoSize.height)
     }
     val positionCallback by rememberUpdatedState(onPosition)
     LaunchedEffect(player, staged) {

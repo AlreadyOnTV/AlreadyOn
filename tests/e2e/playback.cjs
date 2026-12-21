@@ -1608,13 +1608,10 @@ const noWorkers = async (unreleased = () => 0) => {
       await page.locator(".playback-freeze").isHidden(),
       "The held frame stayed on screen after the switch",
     );
-    // The choice is not stored in the browser.
-    assert(
-      (await page.evaluate(() =>
-        localStorage.getItem("alreadyon.playbackQuality"),
-      )) === null,
-      "Quality must not be written to localStorage",
-    );
+    await page.waitForFunction(() => {
+      const saved = JSON.parse(localStorage.getItem("alreadyon.playbackQuality") || "null");
+      return saved?.selection === 480 && saved.autoHeight === 480;
+    });
 
     // It survives moving around the app, including Profile Settings and the Admin tabs...
     const goTo = (path) =>
@@ -1735,13 +1732,13 @@ const noWorkers = async (unreleased = () => 0) => {
       page.getByRole("button", { name: "Save Changes" }).click(),
     ]);
 
-    // A fresh page load starts on Auto again.
+    // A fresh page load restores the same device's manual quality.
     await page.reload();
     await login(page);
     await startAgain();
     assert(
-      (await height()) === 720,
-      `A fresh load should start on Auto (${await height()}p)`,
+      (await height()) === 480,
+      `A fresh load should retain manual 480p (${await height()}p)`,
     );
     // Another device (fresh storage) has its own, automatic, setting.
     const other = await browser.newContext();
@@ -1760,21 +1757,39 @@ const noWorkers = async (unreleased = () => 0) => {
     await other.close();
 
     await menu();
+    const autoTune = page.waitForRequest(request => /\/tune$/.test(request.url()) &&
+      request.method() === "POST" && request.postDataJSON().maxHeight === 0);
     await page.getByRole("menuitemradio", { name: "Auto" }).click();
+    assert((await autoTune).postDataJSON().capabilities.autoMaxHeight === 480,
+      "Switching to Auto uses the last successfully played quality");
     await page.waitForFunction(
       () =>
-        document.querySelector("video").videoHeight === 720 &&
+        document.querySelector("video").videoHeight === 480 &&
         !document.querySelector("video").paused &&
         document.querySelector("video").readyState >= 3,
       null,
       { timeout: 30000 },
     );
+    // The next channel and a fresh browser page both request the learned ceiling immediately.
+    const channelTune = page.waitForRequest(request => /\/api\/channels\/999\/tune$/.test(request.url()) && request.method() === "POST");
+    await page.locator(".guide-row").last().locator(".guide-slot-box").first().click();
+    const channelRequest = (await channelTune).postDataJSON();
+    assert(channelRequest.maxHeight === 0 && channelRequest.capabilities.autoMaxHeight === 480,
+      "A channel change must carry the learned Auto startup rung");
+    await playing(page);
+    await leave(page);
+    const freshAutoTune = page.waitForRequest(request => /\/tune$/.test(request.url()) && request.method() === "POST");
+    await login(page);
+    await startAgain();
+    const freshRequest = (await freshAutoTune).postDataJSON();
+    assert(freshRequest.maxHeight === 0 && freshRequest.capabilities.autoMaxHeight === 480,
+      "A new page load must restore the learned Auto startup rung");
     await leave(page);
     await noWorkers(unreleased);
     assert((await context.request.delete(url + "/api/test/capacity")).ok(), "Restore real playback capacity");
     await context.close();
     console.log(
-      "PASS: quality menu offers rungs, swaps in place, is kept while the app is open (not across a fresh load), other devices stay automatic",
+      "PASS: manual and learned Auto quality persist across tunes and fresh page loads, with independent devices",
     );
   }
 

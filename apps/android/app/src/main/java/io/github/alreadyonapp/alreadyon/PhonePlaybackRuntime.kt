@@ -58,7 +58,7 @@ internal class PhonePlaybackRuntime(
                     if (active == null || outgoing == null) null
                     else nativeSourceOffsetMs(outgoing, active)?.plus(outgoing.currentPosition)
                 }
-                model.adaptivePrepared(revision)
+                model.adaptivePrepared(revision, stream.player.videoSize.width, stream.player.videoSize.height)
             }
         }
         scope.launch {

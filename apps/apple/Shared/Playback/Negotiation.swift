@@ -57,9 +57,22 @@ struct ViewerCapabilities: Encodable {
         audio = video.isEmpty ? [] : [Audio(hls: hls)]
     }
 
-    func forTune(maxHeight: Int) -> Self {
+    func manualHeight(selection: Int) -> Int {
+        guard [240, 360, 480, 720, 1080, 2160].contains(selection) else { return 0 }
+        let available = qualityHeights.filter { $0 > 0 }
+        return available.last { $0 <= selection } ?? available.first ?? 0
+    }
+
+    func autoStartupHeight(learnedHeight: Int?) -> Int? {
+        guard let start = autoMaxHeight else { return nil }
+        let available = qualityHeights.filter { $0 > 0 }
+        let learned = learnedHeight.flatMap { [240, 360, 480, 720, 1080, 2160].contains($0) ? $0 : nil }
+        return available.last { $0 <= (learned ?? start) } ?? available.first ?? start
+    }
+
+    func forTune(maxHeight: Int, learnedHeight: Int? = nil) -> Self {
         var report = self
-        if maxHeight != 0 { report.autoMaxHeight = nil }
+        report.autoMaxHeight = maxHeight == 0 ? autoStartupHeight(learnedHeight: learnedHeight) : nil
         return report
     }
 }
@@ -92,7 +105,8 @@ struct TuneRequest: Encodable {
     let capabilities: ViewerCapabilities
 
     init(token: String, profileId: Int64, audioLanguage: String, maxHeight: Int, audioTrackIndex: Int?,
-         audioMediaFileId: Int64?, forceEncode: Bool, capabilities: ViewerCapabilities) {
+         audioMediaFileId: Int64?, forceEncode: Bool, capabilities: ViewerCapabilities,
+         learnedHeight: Int? = nil) {
         self.token = token
         self.profileId = profileId
         self.audioLanguage = audioLanguage
@@ -100,7 +114,7 @@ struct TuneRequest: Encodable {
         self.audioTrackIndex = audioTrackIndex
         self.audioMediaFileId = audioMediaFileId
         self.forceEncode = forceEncode
-        self.capabilities = capabilities.forTune(maxHeight: maxHeight)
+        self.capabilities = capabilities.forTune(maxHeight: maxHeight, learnedHeight: learnedHeight)
     }
 }
 
@@ -142,8 +156,23 @@ struct TunedStream: Decodable {
     let hlsOrigin: String?
     let sourceOffsetSeconds, streamOffsetSeconds, presentationDelaySeconds: Double
     let mediaFileId: Int64
+    struct Details: Decodable {
+        struct Video: Decodable { let width, height: Int }
+        let sourceVideo: Video?
+    }
+    let sourceHeight: Int?
+    let details: Details?
     let audioTracks: [PlaybackAudio]?
     let subtitles: [PlaybackSubtitle]?
+
+    var sourceVideoSize: CGSize? {
+        if let video = details?.sourceVideo, video.width > 0, video.height > 0 {
+            return CGSize(width: video.width, height: video.height)
+        }
+        // Height alone is a conservative lower bound for a wide source.
+        guard let sourceHeight, sourceHeight > 0 else { return nil }
+        return CGSize(width: sourceHeight, height: sourceHeight)
+    }
 
     var activeAudioLanguage: String? {
         guard let index = plan.audioTrackIndex, index >= 0 else { return nil }
