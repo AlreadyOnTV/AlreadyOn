@@ -5,6 +5,9 @@ inputs:
   ci-base:
     description: Immutable CI base image reference
     required: true
+  benchmark-inputs:
+    description: Verified benchmark fixtures extracted from the exact runtime candidate
+    required: true
   pull-base:
     description: Pull ci-base from its registry before testing
     default: "true"
@@ -23,6 +26,7 @@ runs:
         TEST_MEMORY: 5g
         TEST_TMPFS: 2g
         HOST_GO_CACHE: ${{ inputs.host-go-cache }}
+        BENCHMARK_INPUTS: ${{ inputs.benchmark-inputs }}
       shell: bash
       run: |
         # Source tests run without Git installed; pass the checkout identity as
@@ -42,7 +46,9 @@ runs:
           --memory="$TEST_MEMORY" --tmpfs "/tmp:rw,exec,size=$TEST_TMPFS,mode=1777" --user "$(id -u):$(id -g)" \
           -e GOFLAGS=-p=1 -e HOME=/tmp -e TZ \
           "${cache_args[@]}" \
-          -v "$GITHUB_WORKSPACE:/workspaces/alreadyon"           -v "$revision_file:/workspaces/web-build-revision:ro" \
+          -v "$GITHUB_WORKSPACE:/workspaces/alreadyon" \
+          -v "$BENCHMARK_INPUTS:/workspaces/alreadyon/.private/benchmark-inputs:ro" \
+          -v "$revision_file:/workspaces/web-build-revision:ro" \
           '${{ inputs.ci-base }}' bash -euc \
           'TIMEFORMAT="CI phase %3R seconds"; time npm ci --prefix web; go clean -testcache; time make test; time make test-e2e'
     - name: Clean up the test container after cancellation

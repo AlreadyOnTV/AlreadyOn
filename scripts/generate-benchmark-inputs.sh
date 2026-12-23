@@ -14,7 +14,9 @@ cleanup() {
     for file in "$work_dir"/*; do [ ! -f "$file" ] || unlink "$file"; done
     rmdir "$work_dir"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 started=$(date +%s)
 generate() {
     name=$1 width=$2 height=$3 fps=$4 codec=$5 profile=$6 transfer=$7
@@ -35,12 +37,22 @@ generate() {
         fi
         set -- -x265-params "$params"
     else set -- -threads 2; fi
-    ffmpeg -hide_banner -v error -nostdin -y -f lavfi \
+    # x265 may stall on a restricted runner. Bound each clip rather than
+    # leaving the entire build or browser test job waiting without progress.
+    clip_started=$(date +%s)
+    echo "Generating benchmark input: $name"
+    if timeout --kill-after=10s 180s ffmpeg -hide_banner -v error -nostdin -y -f lavfi \
         -i "testsrc2=size=${width}x${height}:rate=$fps:duration=3,$filter,format=$pixel" \
         -f lavfi -i 'anullsrc=channel_layout=stereo:sample_rate=48000:duration=3' \
         -map 0:v:0 -map 1:a:0 -shortest -c:v "$codec" -preset ultrafast \
         -profile:v "$profile" -crf "$crf" "$@" -c:a aac -b:a 192k \
-        "$work_dir/$name.mkv"
+        "$work_dir/$name.mkv"; then
+        echo "Generated benchmark input: $name ($(($(date +%s)-clip_started)) seconds)"
+    else
+        status=$?
+        echo "Benchmark input failed: $name (exit $status)" >&2
+        return "$status"
+    fi
 }
 for fps in 24 30 60; do
     generate "hevc-main10-4k-pq-$fps" 3840 2160 "$fps" libx265 main10 smpte2084

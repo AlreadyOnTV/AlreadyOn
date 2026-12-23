@@ -13,7 +13,7 @@ Subtitle defaults select the language and mode by their visible labels. The prof
 
 Run `PLAYBACK_TEST_ONLY=volume make test-e2e` for volume persistence, mute/fullscreen, profiles and browser restarts with disposable storage.
 
-A test-only capacity fixture isolates ladder playback from runner speed; calibration/admission have separate tests.
+A test-only capacity fixture isolates ladder playback from runner speed; calibration/admission have separate tests. PR E2E runs use the verified calibration files extracted from their runtime candidate. Native runs generate missing clips with a per-clip timeout and progress logs.
 
 For startup readiness tests, see [background work](../../docs/BACKGROUND_JOBS.md). Full release runs require maintainer approval. Record commands, exit status and failures. Keep screenshots/logs ignored and sanitized.
 

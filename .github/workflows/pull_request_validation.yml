@@ -245,12 +245,24 @@ jobs:
         run: |
           docker load --input "$RUNNER_TEMP/candidate/runtime.tar"
           docker load --input "$RUNNER_TEMP/candidate/ci.tar"
+      - name: Extract the exact candidate's benchmark inputs
+        run: |
+          # The production image already contains the full synthetic HEVC/H.264
+          # calibration set. Reuse it and reject stale or incomplete inputs.
+          fixtures="$RUNNER_TEMP/benchmark-inputs"
+          mkdir "$fixtures"
+          candidate=$(docker create alreadyon-ci:candidate)
+          trap 'docker rm -v "$candidate" >/dev/null' EXIT
+          docker cp "$candidate:/usr/local/share/alreadyon/benchmark-inputs/." "$fixtures"
+          test "$(cat "$fixtures/recipe.sha256")" = "$(sha256sum scripts/generate-benchmark-inputs.sh | cut -d' ' -f1)"
+          (cd "$fixtures" && sha256sum --strict -c SHA256SUMS)
       - name: Go regressions and full browser e2e tests
         uses: ./.github/actions/test-source
         with:
           ci-base: alreadyon-validation:ci
           pull-base: "false"
           host-go-cache: "true"
+          benchmark-inputs: ${{ runner.temp }}/benchmark-inputs
       - name: Validate packaged runtime with disposable fixtures
         run: python3 tests/integration/container.py
         env:
