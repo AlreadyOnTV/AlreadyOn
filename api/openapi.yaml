@@ -3328,7 +3328,7 @@ paths:
       responses:
         "200":
           description: >-
-            Enabled/running flags, currentFile, active (files being measured now), workers (how many the load governor currently allows), cpuPercent (sampled host CPU execution, excluding disk wait), limitedBy (cpu, disk, ram, network, swap, playback, recovery, metrics or empty: pressure, foreground HDR playback, recovery or unavailable metrics holding background work), ready/pending/skipped/failed file counts and lastError. Disabled by default.
+            Enabled/running flags, currentFile, active (files being measured now), workers (how many the load governor currently allows), cpuPercent (sampled host CPU execution, excluding disk wait), limitedBy (cpu, disk, ram, network, swap, playback, recovery, metrics or empty: pressure, foreground HDR playback, recovery or unavailable metrics holding background work), ready/pending/skipped/failed file counts and lastError. A file is ready after all its audio tracks are measured or skipped, and failed if any track fails analysis. Opening-sample results are pending until full analysis. Disabled by default.
     put:
       x-alreadyon-roles: [owner]
       summary: Enable or disable background loudness measurement and server-side playback normalization
@@ -3355,7 +3355,7 @@ paths:
       responses:
         "200":
           {
-            description: Run requested; completed unchanged files reuse stored measurements,
+            description: Run requested; complete measurements of unchanged audio tracks are reused,
           }
         "409": { description: Loudness Detection is disabled }
   /api/server/details:

@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const toleranceDB = 1;
 const downmix = 'aformat=sample_rates=48000:channel_layouts=stereo';
-const filter = `${downmix},loudnorm=I=-16:TP=-1.5:LRA=50:print_format=json`;
+const filter = `${downmix},ebur128=peak=true:framelog=verbose`;
 
 function probe(file) {
   const result = spawnSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file], { encoding: 'utf8', timeout: 15000 });
@@ -20,15 +20,16 @@ function probe(file) {
 }
 
 function measurement(stderr) {
-  const start = stderr.lastIndexOf('{');
-  const end = stderr.lastIndexOf('}');
-  if (start < 0 || end < start) throw new Error('Missing loudnorm result');
-  const raw = JSON.parse(stderr.slice(start, end + 1));
-  if (raw.input_i === '-inf' && raw.input_tp === '-inf') return { status: 'silent' };
-  const result = { status: 'ready', integrated: Number(raw.input_i), truePeak: Number(raw.input_tp), range: Number(raw.input_lra), threshold: Number(raw.input_thresh), offset: Number(raw.target_offset) };
+  const start = stderr.lastIndexOf('Summary:');
+  if (start < 0) throw new Error('Missing EBU R128 summary');
+  const summary = stderr.slice(start);
+  const match = /Integrated loudness:\s+I:\s+(\S+) LUFS\s+Threshold:\s+(\S+) LUFS\s+Loudness range:\s+LRA:\s+(\S+) LU[\s\S]*?True peak:\s+Peak:\s+(\S+) dBFS/.exec(summary);
+  if (!match) throw new Error('Incomplete EBU R128 summary');
+  const result = { status: 'ready', integrated: Number(match[1]), threshold: Number(match[2]), range: Number(match[3]), truePeak: match[4] === '-inf' ? -Infinity : Number(match[4]) };
+  if (result.integrated === -70 && (result.truePeak === -Infinity || Number.isFinite(result.truePeak))) return { status: 'silent' };
   result.gainDB = -16 - result.integrated;
   if (Object.values(result).some(value => typeof value === 'number' && !Number.isFinite(value))) throw new Error('Non-finite loudness result');
-  if (result.integrated < -99 || result.integrated > 0 || result.truePeak < -99 || result.truePeak > 99 || result.range < 0 || result.range > 99 || result.threshold < -99 || result.threshold > 0 || Math.abs(result.offset) > 99) throw new Error('Invalid loudness result');
+  if (result.integrated < -99 || result.integrated > 0 || result.truePeak < -99 || result.truePeak > 99 || result.range < 0 || result.range > 99 || result.threshold < -99 || result.threshold > 0) throw new Error('Invalid loudness result');
   return result;
 }
 
@@ -109,12 +110,12 @@ async function main(files) {
     for (const [sampleMethod, sampleSeconds] of [['60-seconds', 60], ['five-minutes', 300], ['first-tenth', info.durationSeconds / 10]]) {
       const sample = await analyze(file, info.track, sampleSeconds);
       const comparable = full.status === 'ready' && sample.status === 'ready';
-      const difference = comparable ? { integratedDB: sample.integrated - full.integrated, offsetDB: sample.offset - full.offset, gainDB: sample.gainDB - full.gainDB } : null;
+      const difference = comparable ? { integratedDB: sample.integrated - full.integrated, gainDB: sample.gainDB - full.gainDB } : null;
       const reduction = {};
       for (const field of ['wallSeconds', 'cpuSeconds', 'inputBlocks', 'sampledLogicalReadBytes', 'sampledPhysicalReadBytes']) {
         reduction[field] = full.resources[field] > 0 ? (1 - sample.resources[field] / full.resources[field]) * 100 : null;
       }
-      const report = { file: path.basename(file), ...info, sampleMethod, sampleSeconds, toleranceDB, full, sample, difference, withinTolerance: comparable && Math.abs(difference.gainDB) <= toleranceDB && Math.abs(difference.offsetDB) <= toleranceDB, reductionPercent: reduction };
+      const report = { file: path.basename(file), ...info, sampleMethod, sampleSeconds, toleranceDB, full, sample, difference, withinTolerance: comparable && Math.abs(difference.gainDB) <= toleranceDB, reductionPercent: reduction };
       report.full.resources.mediaSecondsPerWallSecond = info.durationSeconds / full.resources.wallSeconds;
       report.sample.resources.mediaSecondsPerWallSecond = Math.min(sampleSeconds, info.durationSeconds) / sample.resources.wallSeconds;
       process.stdout.write(`${JSON.stringify(report)}\n`);

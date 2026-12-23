@@ -4,7 +4,7 @@
 
 The production baseline is defined by [the runtime Dockerfile](../deploy/Dockerfile), [build base](../deploy/base.Dockerfile), [CI base](../deploy/ci-base.Dockerfile), `server/go.mod` and `web/package.json`. Current build recipes use Go 1.27, Node 26 and Ubuntu 26.04.
 
-Run `make check-toolchain` for consistency checks. `make check-ubuntu-lts` additionally requires network access to inspect the upstream Ubuntu baseline. A native workstation may differ; validate release behavior in the production image.
+Run `make check-toolchain` for consistency checks. `make check-ubuntu-lts` additionally requires network access to inspect the upstream Ubuntu baseline. A native workstation may differ during development. The PR Quality gate requires the shared Go and Node versions and Python 3 with PyYAML; validate runtime release behavior in the production image.
 
 Use `npm ci` with the committed lockfile and normal Go module tooling. Do not replace dependencies or toolchain versions opportunistically during unrelated work. Explain upgrades and run affected checks.
 
@@ -18,7 +18,7 @@ A read-only main-branch workflow warms runtime layers and Gradle caches without 
 
 BuildKit invalidates layers against Dockerfiles, upstream images and copied inputs. Layer exports do not include `RUN --mount=type=cache` contents. CI and application images use the local Docker builder because the containerized BuildKit builder cannot see images loaded only into the host daemon. Go module and build caches are mounted into the source-test container; test results are cleared before each run. The CI image already supplies Chromium matched to the web lockfile.
 
-Source-test logs report dependency, test, fixture and server-startup timings. The browser harness shares mutable server state and is not sharded. Benchmark image archive compression and separate runtime-test jobs against transfer and runner cost before changing them.
+PR source tests extract the prebuilt synthetic calibration clips from the exact runtime candidate, verify the recipe and file checksums, and mount them read-only in the test container. This avoids regenerating HEVC inputs on the browser runner. Fixture generation logs each clip and fails if an encode exceeds three minutes. Source-test logs report dependency, test, fixture and server-startup timings. The browser harness shares mutable server state and is not sharded. Benchmark image archive compression and separate runtime-test jobs against transfer and runner cost before changing them.
 
 Check both Android targets against the [plugin versions](../apps/android/build.gradle.kts) and the dependencies declared for [phone](../apps/android/app/build.gradle.kts) and [TV](../apps/android/tv/build.gradle.kts). Run unit tests and compile both instrumentation suites after updates. The [Go module](../server/go.mod) selects the Goose migration library.
 

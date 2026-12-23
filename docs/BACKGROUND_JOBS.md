@@ -12,6 +12,10 @@ Keyframe and enabled loudness analysis have lowest priority. One analysis subpro
 
 Health, authentication, metrics, playback cleanup, DNS and certificate services continue independently. Resource-pressure and CPU-budget controls remain active; priority does not bypass them.
 
+## Loudness Detection
+
+When Loudness Detection is enabled, background analysis measures the complete stereo downmix of every source audio track using EBU R128. The selected track receives a fixed gain toward -16 LUFS and peak limiting with AAC headroom, including after seeks and quality changes. Measured audio is encoded as stereo AAC. Pending, failed and silent tracks play at their source level. Previously complete first-track measurements are reused; opening-sample results are queued for full analysis. Disabling normalization restores source levels at the next tune or programme transition. Commercial volume offsets apply after normalization.
+
 ## Recurring work
 
 At 30 minutes after startup, a Full Test runs once if compatible Full results are missing and playback and benchmarks are idle.

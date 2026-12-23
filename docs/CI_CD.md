@@ -16,6 +16,17 @@ After Nightly acceptance, dispatch **Build and Publish** with `operation: stable
 
 When enabled, successful Stable image promotion dispatches [Apple Build and Publish](APPLE_RELEASES.md) independently for the selected commit. Manual Apple dispatch targets dev or main. Both paths are internal TestFlight only.
 
+## Local Quality checks
+
+Run the complete PR Quality gate before the first commit and before pushing if either the candidate or its base changed. Fetch the intended base, stage new files so diff checks include them, and use the [shared toolchain](TOOLCHAIN.md) with Python 3 and PyYAML installed (for example, the system Python with the `python3-yaml` package on Ubuntu).
+
+```sh
+git fetch origin main
+CI_BASE=origin/main make quality
+```
+
+For PRs targeting dev, use `CI_BASE=origin/dev`. CI calls the same Make target with the PR base SHA. It verifies installed Go and Node versions, installs locked WebUI dependencies, checks public Markdown length and links (1,000 words per guide), formatting, Go vet, WebUI lint and TypeScript, documentation and explanatory source comments against the full PR diff, script/workflow syntax and CI policy tests. Fix failures and rerun the entire target. This gate runs locally without launching release, deployment or device-test jobs. Run the relevant behavioral tests separately.
+
 ## Approved release validation
 
 `make release-check` requires a clean checkout and performs:

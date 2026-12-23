@@ -503,6 +503,35 @@ class BaseRetentionPolicy(unittest.TestCase):
         self.assertIn('dev|main', build)
 
 
+class BenchmarkFixturePolicy(unittest.TestCase):
+    """A hung encoder must fail with the clip name and leave no partial cache."""
+
+    def test_generator_aborts_on_fixture_timeout(self):
+        script = pathlib.Path(__file__).resolve().parents[1] / 'generate-benchmark-inputs.sh'
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            binary = root / 'bin'
+            binary.mkdir()
+            timeout = binary / 'timeout'
+            timeout.write_text(
+                '#!/bin/sh\n'
+                'test "$1" = "--kill-after=10s" && test "$2" = "180s" && test "$3" = "ffmpeg" || exit 99\n'
+                'for output do :; done\n'
+                'printf partial > "$output"\n'
+                'exit 124\n'
+            )
+            timeout.chmod(0o755)
+            output = root / 'fixtures'
+            result = subprocess.run(
+                [str(script), str(output)], capture_output=True, text=True,
+                env=dict(os.environ, PATH=str(binary) + os.pathsep + os.environ['PATH']),
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, 124, result.stderr)
+            self.assertIn('Benchmark input failed: hevc-main10-4k-pq-24 (exit 124)', result.stderr)
+            self.assertEqual(list(output.iterdir()), [])
+
+
 class DocumentationPolicy(unittest.TestCase):
     """Check rejection as well as acceptance; deletions and odd paths matter."""
 

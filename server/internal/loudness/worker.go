@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -33,30 +32,9 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 func Analyze(ctx context.Context, path string, track int) (*Measurement, string, error) {
-	return analyze(ctx, path, track, 0)
-}
+	args := []string{"-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
+		"-i", path, "-map", "0:" + strconv.Itoa(track), "-vn", "-sn", "-dn", "-af", Downmix + ",ebur128=peak=true:framelog=verbose", "-threads", "1", "-f", "null", "-"}
 
-// AnalyzeSample measures the first tenth; unusable or very short samples retain
-// full-file analysis. A finite opening sample cannot detect later loudness changes.
-func AnalyzeSample(ctx context.Context, path string, track int, duration float64) (*Measurement, string, error) {
-	seconds := duration / 10
-	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 3 {
-		return Analyze(ctx, path, track)
-	}
-	sampled := context.WithValue(ctx, analysisDurationKey{}, int(math.Ceil(seconds)))
-	m, state, err := analyze(sampled, path, track, seconds)
-	if ctx.Err() != nil || (err == nil && state == "ready") {
-		return m, state, err
-	}
-	return Analyze(ctx, path, track)
-}
-
-func analyze(ctx context.Context, path string, track int, seconds float64) (*Measurement, string, error) {
-	args := []string{"-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe"}
-	if seconds > 0 {
-		args = append(args, "-t", strconv.FormatFloat(seconds, 'f', -1, 64))
-	}
-	args = append(args, "-i", path, "-map", "0:"+strconv.Itoa(track), "-vn", "-sn", "-dn", "-af", Downmix+",loudnorm=I=-16:TP=-1.5:LRA=50:print_format=json", "-threads", "1", "-f", "null", "-")
 	cmd := governor.LowPriority(ctx, "ffmpeg", args...)
 	configure(cmd)
 	var stderr tailBuffer
@@ -77,7 +55,7 @@ type candidate struct {
 }
 
 func candidates(ctx context.Context, db *sql.DB, generation int64, limit int) ([]candidate, error) {
-	rows, err := db.QueryContext(ctx, `SELECT mf.id,mf.path,mf.size_bytes,mf.modified_unix FROM media_files mf LEFT JOIN loudness_measurements lm ON lm.media_file_id=mf.id WHERE mf.status='ok' AND (lm.media_file_id IS NULL OR lm.size_bytes!=mf.size_bytes OR lm.modified_unix!=mf.modified_unix OR lm.version NOT IN (?,?) OR (lm.status='failed' AND (lm.generation<? OR lm.analyzed_at<unixepoch()-86400))) ORDER BY mf.id LIMIT ?`, fullFileVersion, Version, generation, limit)
+	rows, err := db.QueryContext(ctx, `SELECT mf.id,mf.path,mf.size_bytes,mf.modified_unix FROM media_files mf LEFT JOIN loudness_measurements lm ON lm.media_file_id=mf.id WHERE mf.status='ok' AND (lm.media_file_id IS NULL OR lm.size_bytes!=mf.size_bytes OR lm.modified_unix!=mf.modified_unix OR lm.version!=? OR (lm.status='failed' AND (lm.generation<? OR lm.analyzed_at<unixepoch()-86400))) ORDER BY mf.id LIMIT ?`, Version, generation, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -212,9 +190,8 @@ func process(ctx context.Context, db *sql.DB, c candidate, generation int64) {
 	defer release(context.WithoutCancel(ctx), db, c.id)
 	real, err := allowed(job, db, c.path)
 	var ns int64
-	track := -1
 	state := "failed"
-	var measurement *Measurement
+	measurements := make(trackMeasurements)
 	if err == nil {
 		var info os.FileInfo
 		info, err = os.Stat(real)
@@ -226,24 +203,21 @@ func process(ctx context.Context, db *sql.DB, c candidate, generation int64) {
 		}
 	}
 	if err == nil {
+		// Keep prior complete tracks even if this attempt cannot probe the file.
+		var raw, previousState string
+		var version, track int
+		cacheErr := db.QueryRowContext(job, `SELECT measurement,version,stream_index,status FROM loudness_measurements WHERE media_file_id=? AND size_bytes=? AND modified_ns=? AND version IN (?,?)`, c.id, c.size, ns, fullFileVersion, Version).Scan(&raw, &version, &track, &previousState)
+		if cacheErr != nil && cacheErr != sql.ErrNoRows {
+			logging.Warn("loudness: could not read measurements for media %d: %v", c.id, cacheErr)
+			return
+		}
+		measurements = decodeMeasurements(raw, version, track, previousState)
 		probeCtx, probeCancel := governor.WithTimeout(job, 15*time.Second)
 		probe, probeErr := library.Probe(probeCtx, real)
 		probeCancel()
 		err = probeErr
 		if err == nil {
-			for _, stream := range probe.Streams {
-				if stream.Kind == library.StreamAudio {
-					track = stream.Index
-					break
-				}
-			}
-			if track < 0 {
-				state = "no-audio"
-			} else {
-				activity.Default.Progress(task, 0, int(probe.DurationSeconds))
-				analysisCtx := context.WithValue(job, analysisDurationKey{}, int(probe.DurationSeconds))
-				measurement, state, err = AnalyzeSample(analysisCtx, real, track, probe.DurationSeconds)
-			}
+			measurements, state, err = measureTracks(job, real, probe, task, measurements)
 		}
 	}
 	if job.Err() != nil {
@@ -252,12 +226,12 @@ func process(ctx context.Context, db *sql.DB, c candidate, generation int64) {
 		}
 		err = job.Err()
 	}
-	if err == nil {
+	if ns != 0 {
 		info, statErr := os.Stat(real)
 		if statErr != nil || info.Size() != c.size || info.ModTime().UnixNano() != ns {
 			err = errors.New("source changed during analysis")
 			state = "failed"
-			measurement = nil
+			measurements = nil
 		}
 	}
 	message := ""
@@ -268,11 +242,53 @@ func process(ctx context.Context, db *sql.DB, c candidate, generation int64) {
 		}
 		state = "failed"
 	}
-	raw, _ := json.Marshal(measurement)
-	saveErr := saveMeasurement(ctx, db, c, ns, track, state, string(raw), message, generation)
+	raw, _ := json.Marshal(measurements)
+	saveErr := saveMeasurement(ctx, db, c, ns, -1, state, string(raw), message, generation)
 	if saveErr != nil {
 		logging.Warn("loudness: could not store measurement for media %d: %v", c.id, saveErr)
 	}
+}
+
+// Reuse complete measurements for unchanged files, including successful tracks
+// from a partial failure. A legacy opening sample cannot represent a program.
+func measureTracks(ctx context.Context, path string, probe library.ProbeResult, task string, previous trackMeasurements) (trackMeasurements, string, error) {
+	measurements := make(trackMeasurements)
+	state := "no-audio"
+	var firstErr error
+	for _, stream := range probe.Streams {
+		if stream.Kind != library.StreamAudio {
+			continue
+		}
+		m, exists := previous[stream.Index]
+		if !exists {
+			if ctx.Err() != nil {
+				if firstErr == nil {
+					firstErr = ctx.Err()
+				}
+				continue
+			}
+			activity.Default.Progress(task, 0, int(probe.DurationSeconds))
+			analysisCtx := context.WithValue(ctx, analysisDurationKey{}, int(probe.DurationSeconds))
+			var err error
+			m, _, err = Analyze(analysisCtx, path, stream.Index)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("audio track %d: %w", stream.Index, err)
+				}
+				continue
+			}
+		}
+		measurements[stream.Index] = m
+		if m != nil {
+			state = "ready"
+		} else if state == "no-audio" {
+			state = "silent"
+		}
+	}
+	if firstErr != nil {
+		state = "failed"
+	}
+	return measurements, state, firstErr
 }
 
 // The scanner may remove or replace a candidate while FFmpeg is running. Check

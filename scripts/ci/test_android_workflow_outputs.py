@@ -36,6 +36,12 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('/candidate/android-runtime', scan)
         self.assertIn('--native-packages', scan)
 
+    def test_pr_quality_reuses_the_local_gate_with_the_pr_base(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
+        quality = workflow['jobs']['quality']['steps']
+        gate = next(step for step in quality if step.get('run') == 'make quality')
+        self.assertEqual(gate['env']['CI_BASE'], '${{ github.event.pull_request.base.sha }}')
+
     def test_retargeted_dependency_prs_validate_and_merge_only_into_dev(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
         codeql = yaml.safe_load((ROOT / '.github/workflows/codeql.yml').read_text())
@@ -107,6 +113,18 @@ class ReleaseWorkflowContract(unittest.TestCase):
                     for _, build in builds:
                         self.assertIn(setup.get('if'), (None, build.get('if')))
 
+    def test_browser_tests_reuse_verified_candidate_inputs(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
+        steps = workflow['jobs']['tests']['steps']
+        extract = next(step for step in steps if step.get('name') == "Extract the exact candidate's benchmark inputs")
+        source = next(step for step in steps if step.get('uses') == './.github/actions/test-source')
+        self.assertLess(steps.index(extract), steps.index(source))
+        self.assertIn('docker create alreadyon-ci:candidate', extract['run'])
+        self.assertIn('docker cp "$candidate:/usr/local/share/alreadyon/benchmark-inputs/."', extract['run'])
+        self.assertIn('sha256sum scripts/generate-benchmark-inputs.sh', extract['run'])
+        self.assertIn('sha256sum --strict -c SHA256SUMS', extract['run'])
+        self.assertEqual(source['with']['benchmark-inputs'], '${{ runner.temp }}/benchmark-inputs')
+
     def test_source_action_mounts_go_caches_only_when_requested(self):
         action = yaml.safe_load((ROOT / '.github/actions/test-source/action.yml').read_text())
         step = next(step for step in action['runs']['steps'] if step.get('name') == 'Go tests and Chromium playback tests')
@@ -128,11 +146,13 @@ class ReleaseWorkflowContract(unittest.TestCase):
                                RUNNER_TEMP=directory, GITHUB_WORKSPACE=directory,
                                GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1',
                                TEST_MEMORY='5g', TEST_TMPFS='2g',
+                               BENCHMARK_INPUTS=str(root / 'verified fixtures'),
                                FAKE_CACHE=str(root / 'cache with spaces'), DOCKER_ARGS=str(root / 'args'))
             for enabled in ('true', 'false'):
                 with self.subTest(enabled=enabled):
                     subprocess.run(['/bin/bash', '-euc', script], env=dict(environment, HOST_GO_CACHE=enabled), check=True)
                     arguments = (root / 'args').read_text().splitlines()
+                    self.assertIn(str(root / 'verified fixtures') + ':/workspaces/alreadyon/.private/benchmark-inputs:ro', arguments)
                     self.assertEqual('GOMODCACHE=/ci-cache/mod' in arguments, enabled == 'true')
                     self.assertEqual('GOCACHE=/ci-cache/build' in arguments, enabled == 'true')
                     self.assertEqual(str(root / 'cache with spaces/mod') + ':/ci-cache/mod' in arguments, enabled == 'true')

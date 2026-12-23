@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-const Version = 2
+const Version = 3
 const fullFileVersion = 1
 const Target = -16.0
 const Peak = -1.5
@@ -37,27 +37,63 @@ func (m Measurement) Valid() bool {
 	return m.Integrated >= -99 && m.Integrated <= 0 && m.TruePeak >= -99 && m.TruePeak <= 99 && m.Range >= 0 && m.Range <= 99 && m.Threshold >= -99 && m.Threshold <= 0 && math.Abs(m.Offset) <= 99
 }
 func (m Measurement) Filter() string {
-	return fmt.Sprintf("%s,loudnorm=I=-16:TP=-1.5:LRA=50:measured_I=%.6f:measured_TP=%.6f:measured_LRA=%.6f:measured_thresh=%.6f:offset=%.6f:linear=true", Downmix, m.Integrated, m.TruePeak, m.Range, m.Threshold, m.Offset)
+	// A fixed full-program gain survives scheduled seeks and quality changes.
+	// Limit only peaks, with oversampling and headroom for AAC encoding.
+	gain := Target - m.Integrated
+	filter := fmt.Sprintf("%s,volume=%.2fdB:precision=double", Downmix, gain)
+	const limiterPeak = Peak - 0.5
+	if m.TruePeak+gain > limiterPeak {
+		filter += fmt.Sprintf(",aresample=192000,alimiter=limit=%.8f:level=false:latency=true,aresample=48000", math.Pow(10, limiterPeak/20))
+	}
+	return filter
 }
+
 func parse(raw string) (*Measurement, string, error) {
-	start, end := strings.LastIndex(raw, "{"), strings.LastIndex(raw, "}")
-	if start < 0 || end < start {
+	// FFmpeg's EBU R128 scanner measures the input directly. Its final summary
+	// contains integrated gated loudness, range and oversampled true peak.
+	start := strings.LastIndex(raw, "Summary:")
+	if start < 0 {
 		return nil, "failed", errors.New("FFmpeg did not return loudness measurements")
 	}
-	var fields map[string]string
-	if err := json.Unmarshal([]byte(raw[start:end+1]), &fields); err != nil {
-		return nil, "failed", err
-	}
-	if fields["input_i"] == "-inf" && fields["input_tp"] == "-inf" {
-		return nil, "silent", nil
-	}
 	m := &Measurement{}
-	for key, out := range map[string]*float64{"input_i": &m.Integrated, "input_tp": &m.TruePeak, "input_lra": &m.Range, "input_thresh": &m.Threshold, "target_offset": &m.Offset} {
-		value, err := strconv.ParseFloat(fields[key], 64)
+	var section string
+	seen := make(map[*float64]bool)
+	for _, line := range strings.Split(raw[start:], "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && strings.HasSuffix(fields[1], ":") {
+			section = strings.Join(fields, " ")
+			continue
+		}
+		if len(fields) != 3 {
+			continue
+		}
+		var out *float64
+		switch {
+		case section == "Integrated loudness:" && fields[0] == "I:":
+			out = &m.Integrated
+		case section == "Integrated loudness:" && fields[0] == "Threshold:":
+			out = &m.Threshold
+		case section == "Loudness range:" && fields[0] == "LRA:":
+			out = &m.Range
+		case section == "True peak:" && fields[0] == "Peak:":
+			out = &m.TruePeak
+		}
+		if out == nil || seen[out] {
+			continue
+		}
+		value, err := strconv.ParseFloat(fields[1], 64)
 		if err != nil {
-			return nil, "failed", fmt.Errorf("invalid loudness field %s", key)
+			return nil, "failed", fmt.Errorf("invalid loudness field %s", fields[0])
 		}
 		*out = value
+		seen[out] = true
+	}
+	if len(seen) != 4 {
+		return nil, "failed", errors.New("incomplete loudness measurement")
+	}
+	// Below the absolute R128 gate there is no measurable program loudness.
+	if m.Integrated == -70 && (math.IsInf(m.TruePeak, -1) || m.Valid()) {
+		return nil, "silent", nil
 	}
 	m.GainDB = Target - m.Integrated
 	if !m.Valid() {
@@ -66,12 +102,47 @@ func parse(raw string) (*Measurement, string, error) {
 	return m, "ready", nil
 }
 
+// Track measurements are keyed by the source stream index. A nil value marks
+// a silent track; missing keys are unmeasured or failed and can be retried.
+type trackMeasurements map[int]*Measurement
+
+func decodeMeasurements(raw string, version, track int, state string) trackMeasurements {
+	measured := make(trackMeasurements)
+	switch version {
+	case Version:
+		if err := json.Unmarshal([]byte(raw), &measured); err != nil || measured == nil {
+			return make(trackMeasurements)
+		}
+		for index, m := range measured {
+			if m != nil && !m.Valid() {
+				delete(measured, index)
+			}
+		}
+	case fullFileVersion:
+		// Version 1 measured the entire first track. Reuse it as a complete
+		// measurement of that track; version 2 measured only the opening tenth.
+		if state == "ready" {
+			var m Measurement
+			if json.Unmarshal([]byte(raw), &m) == nil && m.Valid() {
+				measured[track] = &m
+			}
+		} else if state == "silent" {
+			measured[track] = nil
+		}
+	}
+	return measured
+}
+
 // Lookup rejects stale measurements and only enables normalization for the exact
-// track/file analyzed. Missing/failed/silent files retain normal playback.
+// track/file analyzed. Missing/failed/silent tracks retain normal playback.
 func Lookup(ctx context.Context, db *sql.DB, id int64, path string, track int) (*Measurement, error) {
-	var raw string
+	if track < 0 {
+		return nil, nil
+	}
+	var raw, state string
+	var version, storedTrack int
 	var size, ns int64
-	err := db.QueryRowContext(ctx, `SELECT lm.measurement,lm.size_bytes,lm.modified_ns FROM loudness_measurements lm JOIN media_files mf ON mf.id=lm.media_file_id JOIN loudness_settings s ON s.id=1 WHERE s.enabled=1 AND lm.media_file_id=? AND lm.stream_index=? AND lm.version IN (?,?) AND lm.status='ready' AND mf.status='ok' AND mf.size_bytes=lm.size_bytes AND mf.modified_unix=lm.modified_unix`, id, track, fullFileVersion, Version).Scan(&raw, &size, &ns)
+	err := db.QueryRowContext(ctx, `SELECT lm.measurement,lm.size_bytes,lm.modified_ns,lm.version,lm.stream_index,lm.status FROM loudness_measurements lm JOIN media_files mf ON mf.id=lm.media_file_id JOIN loudness_settings s ON s.id=1 WHERE s.enabled=1 AND lm.media_file_id=? AND lm.version IN (?,?) AND lm.status IN ('ready','failed') AND mf.status='ok' AND mf.size_bytes=lm.size_bytes AND mf.modified_unix=lm.modified_unix`, id, fullFileVersion, Version).Scan(&raw, &size, &ns, &version, &storedTrack, &state)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -82,11 +153,7 @@ func Lookup(ctx context.Context, db *sql.DB, id int64, path string, track int) (
 	if err != nil || info.Size() != size || info.ModTime().UnixNano() != ns {
 		return nil, nil
 	}
-	var m Measurement
-	if err = json.Unmarshal([]byte(raw), &m); err != nil || !m.Valid() {
-		return nil, nil
-	}
-	return &m, nil
+	return decodeMeasurements(raw, version, storedTrack, state)[track], nil
 }
 
 type Status struct {
@@ -122,7 +189,7 @@ func Get(ctx context.Context, db *sql.DB) (Status, error) {
 			s.Workers, s.CPUPercent, s.LimitedBy = g.Target(), int(g.CPU()+0.5), g.Limit()
 		}
 	}
-	rows, err := db.QueryContext(ctx, `SELECT CASE WHEN lm.media_file_id IS NULL OR lm.size_bytes!=mf.size_bytes OR lm.modified_unix!=mf.modified_unix OR lm.version NOT IN (?,?) THEN 'pending' ELSE lm.status END,COUNT(*) FROM media_files mf LEFT JOIN loudness_measurements lm ON lm.media_file_id=mf.id WHERE mf.status='ok' GROUP BY 1`, fullFileVersion, Version)
+	rows, err := db.QueryContext(ctx, `SELECT CASE WHEN lm.media_file_id IS NULL OR lm.size_bytes!=mf.size_bytes OR lm.modified_unix!=mf.modified_unix OR lm.version!=? THEN 'pending' ELSE lm.status END,COUNT(*) FROM media_files mf LEFT JOIN loudness_measurements lm ON lm.media_file_id=mf.id WHERE mf.status='ok' GROUP BY 1`, Version)
 	if err != nil {
 		return s, err
 	}
@@ -149,7 +216,7 @@ func Get(ctx context.Context, db *sql.DB) (Status, error) {
 	if err != nil {
 		return s, err
 	}
-	_ = db.QueryRowContext(ctx, `SELECT error FROM loudness_measurements WHERE status='failed' ORDER BY analyzed_at DESC LIMIT 1`).Scan(&s.LastError)
+	_ = db.QueryRowContext(ctx, `SELECT lm.error FROM loudness_measurements lm JOIN media_files mf ON mf.id=lm.media_file_id WHERE lm.status='failed' AND lm.version=? AND mf.status='ok' AND mf.size_bytes=lm.size_bytes AND mf.modified_unix=lm.modified_unix ORDER BY lm.analyzed_at DESC LIMIT 1`, Version).Scan(&s.LastError)
 	return s, nil
 }
 func SetEnabled(ctx context.Context, db *sql.DB, enabled bool) error {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/library"
+	"github.com/alreadyonapp/alreadyon/server/internal/loudness"
 )
 
 // VideoDetails and AudioDetails describe one side (source or output) of a
@@ -191,7 +192,7 @@ func audioReason(a library.StreamInfo, p Plan, caps Capabilities) string {
 		return text + "; AAC output."
 	}
 	if p.Normalization != nil {
-		return "Server-side loudness normalization to -16 LUFS using stored full-track measurements; AAC stereo output."
+		return fmt.Sprintf("Measured %.1f LUFS over the full audio track. Server-side gain of %+.1f dB targets %.0f LUFS with peak protection in stereo AAC.", p.Normalization.Integrated, loudness.Target-p.Normalization.Integrated, loudness.Target)
 	}
 	switch {
 	case p.Mode == "direct":
