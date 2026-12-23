@@ -30,6 +30,6 @@ See [background work](BACKGROUND_JOBS.md) for startup ordering, playback readine
 
 ## Validate
 
-Run `make lint` and relevant Go tests. Use isolated [browser tests](../tests/e2e/README.md) and [runtime tests](../tests/integration/README.md). [Delivery](CI_CD.md) describes release checks. Never point destructive tests at your preview or a live server.
+Run the [local Quality gate](CI_CD.md#local-quality-checks) before submitting a PR, and relevant Go tests. Use isolated [browser tests](../tests/e2e/README.md) and [runtime tests](../tests/integration/README.md). [Delivery](CI_CD.md) describes release checks. Never point destructive tests at your preview or a live server.
 
 Use the [documentation index](README.md) for subsystem contracts, platform guidance and release procedures.

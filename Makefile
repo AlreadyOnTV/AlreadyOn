@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint check-web-storage build image test-container container-build check-toolchain check-public-docs package-deb package-rpm package-native package-windows
+.PHONY: check-ubuntu-lts doctor dev test test-integration test-e2e lint quality check-web-storage build image test-container container-build check-toolchain check-public-docs package-deb package-rpm package-native package-windows
 
 doctor:
 	@scripts/doctor.sh
@@ -22,6 +22,18 @@ lint: check-web-storage check-toolchain check-public-docs
 	@cd server && unformatted=$$(gofmt -l .) && \
 	  { test -z "$$unformatted" || { printf 'Run gofmt on:\n%s\n' "$$unformatted"; exit 1; }; } && go vet ./...
 	@cd web && npm run lint
+
+# Run the PR Quality gate before committing or pushing; use the intended PR base.
+quality:
+	@python3 scripts/check-toolchain.py --installed
+	@python3 -c 'import yaml' || { echo 'Quality requires PyYAML in the selected Python 3 environment.'; exit 1; }
+	@npm ci --prefix web
+	@$(MAKE) --no-print-directory lint
+	@cd web && npx tsc -b --pretty false
+	@CI_BASE="$${CI_BASE:-origin/main}" python3 scripts/ci/check-documentation.py
+	@python3 scripts/ci/check-syntax.py
+	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+	@python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 
 check-public-docs:
 	@python3 scripts/ci/check-public-docs.py
@@ -59,11 +71,7 @@ image: container-build
 .PHONY: release-check test-go-runtime local-bases refresh-local-bases
 release-check:
 	@test -z "$$(git status --porcelain)" || { echo 'Commit and push build changes before release checks'; exit 1; }
-	@$(MAKE) --no-print-directory lint
-	@python3 scripts/ci/check-documentation.py
-	@python3 scripts/ci/check-syntax.py
-	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-	@python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+	@$(MAKE) --no-print-directory quality
 	@$(MAKE) --no-print-directory image
 	@$(MAKE) --no-print-directory test-go-runtime
 	@$(MAKE) --no-print-directory test-e2e
@@ -116,12 +124,8 @@ local-release: deploy-local test-e2e
 # Legacy isolated CI helper; shared releases use make image then approved deployment
 # only after the maintainer requests release.
 .PHONY: ci-local
-ci-local: lint
-	@cd web && npx tsc -b --pretty false
-	@CI_BASE=origin/dev python3 scripts/ci/check-documentation.py
-	@python3 scripts/ci/check-syntax.py
-	@go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-	@python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+ci-local:
+	@CI_BASE=origin/dev $(MAKE) --no-print-directory quality
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory local-release
 

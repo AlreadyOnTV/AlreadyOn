@@ -36,6 +36,12 @@ class ReleaseWorkflowContract(unittest.TestCase):
         self.assertIn('/candidate/android-runtime', scan)
         self.assertIn('--native-packages', scan)
 
+    def test_pr_quality_reuses_the_local_gate_with_the_pr_base(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
+        quality = workflow['jobs']['quality']['steps']
+        gate = next(step for step in quality if step.get('run') == 'make quality')
+        self.assertEqual(gate['env']['CI_BASE'], '${{ github.event.pull_request.base.sha }}')
+
     def test_retargeted_dependency_prs_validate_and_merge_only_into_dev(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/pull_request_validation.yml').read_text())
         codeql = yaml.safe_load((ROOT / '.github/workflows/codeql.yml').read_text())

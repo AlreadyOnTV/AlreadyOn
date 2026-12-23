@@ -23,6 +23,8 @@ If present, read ignored `.private/AGENTS.md` for checkout ownership, local cred
 
 ## Review and delivery
 
+Before the first commit for a PR, fetch its target branch, stage intended new files and run `CI_BASE=origin/main make quality` for dev-to-main work (use `origin/dev` for PRs to dev). The Quality job runs this same command with the actual PR base SHA. Fix every failure, rerun after changes to the candidate or target base, and push only after the complete check passes. A targeted test, WebUI lint or source-comment check alone does not cover Quality. Use the toolchain in [delivery](docs/CI_CD.md#local-quality-checks); keep each public guide within 1,000 words and include meaningful documentation and source comments.
+
 Use the repository PR template and assign every PR to @mlynch1985 by default. PRs to `dev` and `main` require CodeQL, Dependabot dependency review, Android checks and full e2e/runtime validation; successful PRs auto-merge. Merging a same-repository `dev` PR into `main` automatically dispatches Nightly publication with all release gates. Manual Nightly publication may target `dev` or `main`; Stable remains manual and selects a validated Nightly reachable from `main`. Keep releases traceable to source, digest and signed artifacts. Validated release workflows may replace current-date Nightly/Stable assets with higher APK version codes. Never rewrite refs or assets manually. Keep only `dev` and `main` after delivery.
 
 ## Release descriptions

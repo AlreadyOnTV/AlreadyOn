@@ -9,10 +9,10 @@ Use the [documentation index](docs/README.md) for current guides. Start with [th
 1. External contributors normally use a fork and focused branch. Maintainers use one checkout and develop directly on `dev`, as documented in [development setup](docs/DEVELOPMENT.md).
 2. Implement one coherent change. Preserve existing behavior outside its scope.
 3. Update the relevant guide and [OpenAPI](api/openapi.yaml) when contracts change. Explain unusual logic in source comments. Describe user-facing changes in the PR for [release preparation](docs/RELEASE_NOTES.md). Every PR supplies one or more publish-ready bullets under `## Release Notes`. Use `[Bugfix]` or `[Feature]` when the category is explicit. General changes use plain bullets.
-4. Run relevant checks and describe results in the PR. Include screenshots for visible interface changes and reproduction steps for fixes.
+4. Run the [local Quality gate](docs/CI_CD.md#local-quality-checks) before committing or pushing a PR, plus relevant behavior checks. Describe actual results in the PR. Include screenshots for visible interface changes and reproduction steps for fixes.
 5. For maintainer releases, validate against the native preview and test devices, then open a PR from `dev` to `main`. CodeQL, Dependabot dependency review, Android checks and full e2e/runtime checks must pass before auto-merge. Merging a same-repository `dev` PR into `main` automatically dispatches Nightly; maintainers can also publish Nightly manually from `dev` or `main`. Stable is manually published from the latest validated Nightly reachable from `main`.
 
-Use `make lint` and `python3 scripts/ci/check-documentation.py` for static checks. Go tests run through `make test`; browser and packaged-runtime tests are described in [delivery](docs/CI_CD.md). Never use live media or a production database as destructive fixtures.
+Use `make quality` for the complete PR static and policy checks against the intended base. Go tests run through `make test`; browser and packaged-runtime tests are described in [delivery](docs/CI_CD.md). Never use live media or a production database as destructive fixtures.
 
 Do not commit secrets, local configuration, signing keys, generated media or test reports. Keep private notes in ignored `.private/`. Ignoring a previously tracked file does not erase its history.
 

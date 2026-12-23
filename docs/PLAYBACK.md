@@ -10,7 +10,7 @@ WebUI saves volume per profile and browser, including zero. Guide loads and prof
 
 The web overlay timer persists across programmes on the same channel. Changing profile or preferred audio language clears manual subtitles.
 
-The playback settings menu shows the current quality. In Auto mode, the Quality entry includes the decoded quality tier (for example, `Quality (Auto 720p)`) once video dimensions are available.
+Playback Settings shows the current quality, including the decoded Auto tier (for example, `Quality (Auto 720p)`).
 
 In the WebUI, tablets use a large portrait player, compact landscape player and manual fullscreen. Portrait rotation restores the guide. Phones use the large guide and native or viewport fullscreen. Orientation stays unlocked.
 
@@ -46,7 +46,7 @@ Android quality replacements can start preparing ahead of the current position; 
 
 Each device remembers its quality selection and last played quality per server across channels, restarts and reloads. Auto starts at the remembered tier within current limits; the table applies to devices with no learned setting. A lower-resolution source does not erase a higher tier. Manual selections persist until changed and can inform the next Auto tune. Clearing site or app data resets these preferences.
 
-At each video start, the menu lists only presets within the current source and device limits, including lower-resolution programmes. It marks the current output in manual mode.
+Each video lists presets within source and device limits and marks the current manual output.
 
 When a manual selection exceeds measured conversion capability, the player explains the downgrade in the Tuning overlay and continues at the supported output; the requested ceiling stays available for the next programme. Manual changes keep the working picture while preparing the replacement.
 
@@ -56,7 +56,7 @@ Server logs show tune outcomes, ceiling changes, buffer and frame samples, and v
 
 FFmpeg uses bounded workers and can pause competing background work for expensive HDR conversions. MPEG-TS HLS converts 7.1 audio to 5.1 AAC. Direct play can preserve supported layouts.
 
-When Loudness Detection is enabled, background analysis measures the complete stereo downmix of every source audio track using EBU R128. The selected track receives a fixed gain toward -16 LUFS and peak limiting with AAC headroom, including after seeks and quality changes. Measured audio is encoded as stereo AAC. Pending, failed and silent tracks play at their source level. Previously complete first-track measurements are reused; opening-sample results are queued for full analysis. Disabling normalization restores source levels at the next tune or programme transition. Commercial volume offsets apply after normalization.
+[Loudness Detection](BACKGROUND_JOBS.md#loudness-detection) normalizes the selected audio track when enabled.
 
 At airing boundaries, unmeasured conversions can fall back to one rendition within CPU, memory and slot budgets. Unsustainable pipelines are blocked. HDR requires a matching pipeline.
 
