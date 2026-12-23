@@ -332,7 +332,7 @@ func TestNormalizationConvertsOnlyAudioWhenVideoCopyIsAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "-c:v copy") || !strings.Contains(joined, "measured_I=-25.000000") || !strings.Contains(joined, "-c:a aac") {
+	if !strings.Contains(joined, "-c:v copy") || !strings.Contains(joined, "volume=9.00dB:precision=double") || !strings.Contains(joined, "-c:a aac") {
 		t.Fatal(joined)
 	}
 	caps.Normalization = nil

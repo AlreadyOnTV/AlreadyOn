@@ -112,20 +112,19 @@ export default function LoudnessRow() {
       </div>
       <InfoModal open={info} title="Loudness Detection" onClose={() => setInfo(false)}>
         <p>
-          Off by default. Enabling this scans the playback audio track of every episode, movie and commercial, using parallel background workers with low CPU and disk priority. Background work targets at most 80% host CPU utilization while reserving one logical CPU’s capacity on multicore systems, yields above 80% RAM usage or when swapping, and pauses at 80% disk utilization. Background HTTP transfers share a 750 Mbps limit; network-mounted media requires host network shaping for a strict bandwidth cap. Work resumes after two clear one-second samples.
+          Off by default. Enabling this measures every audio track of each episode, movie and commercial from beginning to end, using background processing with low CPU and disk priority. Background work targets at most 80% host CPU utilization while reserving one logical CPU’s capacity on multicore systems, yields above 80% RAM usage or when swapping, and pauses at 80% disk utilization. Background HTTP transfers share a 750 Mbps limit; network-mounted media requires host network shaping for a strict bandwidth cap. Work resumes after two clear one-second samples.
           The first library scan can take a long time.
         </p>
         <p>
-          Full-track measurements are stored in the database. New or changed files are measured automatically; Run Now checks for outstanding files and retries
-          failed measurements. Silent files and videos without audio are skipped.
+          Full-track measurements use the EBU R128 loudness standard and are stored in the database. New or changed files and results measured from an opening sample are queued automatically. Run Now checks for outstanding files and retries failed tracks. Tracks below the loudness measurement threshold and videos without audio are skipped.
         </p>
         <p>
-          During playback, measured audio is normalized on the server to -16 LUFS with a -1.5 dB true-peak ceiling, then encoded as stereo AAC. Compatible video
+          During playback, the selected track receives a consistent gain targeting -16 LUFS, with peak protection and headroom for stereo AAC encoding. This keeps volume correction consistent when joining a program partway through or changing video quality. Compatible video
           is copied when the existing playback and seeking rules permit. No source files are modified and no normalized audio copies are saved.
         </p>
         <p>
           This uses extra CPU and a streaming worker, and may add startup time to videos that previously played directly. Joining a scheduled HLS stream
-          mid-file can also require video conversion for accurate timing. Files awaiting analysis play at their original volume. Disabling cancels background
+          mid-file can also require video conversion for accurate timing. Tracks awaiting analysis play at their original volume. Disabling cancels background
           analysis; playback changes take effect on the next tune or program transition. Measurements are retained for reuse.
         </p>
       </InfoModal>

@@ -109,7 +109,8 @@ func TestCommercialVolumeRealFFmpeg(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.Join(args, " ")
-	if !strings.Contains(text, "linear=true,volume=-6.00dB") {
+	// Offset is relative to the normalized program, with its own peak protection.
+	if !strings.Contains(text, "aresample=48000,volume=-6.00dB") {
 		t.Fatal("offset must follow normalization", text)
 	}
 }

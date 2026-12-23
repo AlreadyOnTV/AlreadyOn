@@ -56,6 +56,8 @@ Server logs show tune outcomes, ceiling changes, buffer and frame samples, and v
 
 FFmpeg uses bounded workers and can pause competing background work for expensive HDR conversions. MPEG-TS HLS converts 7.1 audio to 5.1 AAC. Direct play can preserve supported layouts.
 
+When Loudness Detection is enabled, background analysis measures the complete stereo downmix of every source audio track using EBU R128. The selected track receives a fixed gain toward -16 LUFS and peak limiting with AAC headroom, including after seeks and quality changes. Measured audio is encoded as stereo AAC. Pending, failed and silent tracks play at their source level. Previously complete first-track measurements are reused; opening-sample results are queued for full analysis. Disabling normalization restores source levels at the next tune or programme transition. Commercial volume offsets apply after normalization.
+
 At airing boundaries, unmeasured conversions can fall back to one rendition within CPU, memory and slot budgets. Unsustainable pipelines are blocked. HDR requires a matching pipeline.
 
 Keep media mounts read-only; FFmpeg reopens validated paths, risking pathname races.

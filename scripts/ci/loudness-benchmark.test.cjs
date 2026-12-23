@@ -24,24 +24,27 @@ test('benchmark filter remains identical to production analysis', () => {
   const args = analysisArgs('file.mkv', 0, 300);
   const filter = args[args.indexOf('-af') + 1];
   const downmix = /const Downmix = "([^"]+)"/.exec(constants)[1];
-  assert.equal(filter, `${downmix},loudnorm=I=-16:TP=-1.5:LRA=50:print_format=json`);
-  assert.match(worker, /Downmix\s*\+\s*",loudnorm=I=-16:TP=-1\.5:LRA=50:print_format=json"/);
+  assert.equal(filter, `${downmix},ebur128=peak=true:framelog=verbose`);
+  assert.match(worker, /Downmix\s*\+\s*",ebur128=peak=true:framelog=verbose"/);
   assert.ok(constants.includes('const Target = -16.0'));
 });
 
-test('measurement reports gain separately from the loudnorm target offset', () => {
-  const result = measurement('diagnostic\n{"input_i":"-24","input_tp":"-4","input_lra":"3","input_thresh":"-34","target_offset":"0.5"}\n');
+function summary(integrated, peak) {
+  return `Summary:\n  Integrated loudness:\n    I: ${integrated} LUFS\n    Threshold: -34.0 LUFS\n  Loudness range:\n    LRA: 3.0 LU\n    Threshold: -44.0 LUFS\n  True peak:\n    Peak: ${peak} dBFS\n`;
+}
+
+test('measurement reports the correction required for the target loudness', () => {
+  const result = measurement(summary(-24, -4));
   assert.equal(result.status, 'ready');
   assert.equal(result.gainDB, 8);
-  assert.equal(result.offset, 0.5);
 });
 
 test('silence cannot be treated as a usable sample', () => {
-  assert.deepEqual(measurement('{"input_i":"-inf","input_tp":"-inf"}'), { status: 'silent' });
+  assert.deepEqual(measurement(summary(-70, '-inf')), { status: 'silent' });
 });
 
 test('malformed and non-finite measurements are rejected', () => {
-  for (const raw of ['no JSON', '{}', '{"input_i":"NaN"}', '{"input_i":"-inf","input_tp":"-20"}', '{"input_i":"1","input_tp":"-4","input_lra":"3","input_thresh":"-34","target_offset":"0"}']) {
+  for (const raw of ['no summary', 'Summary:', summary('NaN', -4), summary(-24, '-inf'), summary(1, -4)]) {
     assert.throws(() => measurement(raw));
   }
 });

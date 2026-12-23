@@ -47,16 +47,67 @@ func TestFullTrackAnalysisAndNormalizedOutput(t *testing.T) {
 		t.Fatalf("normalized %+v %s %v", normalized, state, err)
 	}
 }
+
+// A transient peak should not force the gain to be recalculated when a client
+// retunes in the middle of an episode. Exercise encoded stereo and surround.
+func TestFixedGainAcrossSourceFormatsAndSeeks(t *testing.T) {
+	for _, format := range []struct {
+		codec, layout, expression string
+	}{
+		{"aac", "stereo", "0.02*(1+40*between(t,8,8.01))*sin(2*PI*440*t)|0.02*sin(2*PI*440*t)"},
+		{"ac3", "5.1", "0|0|0.03*(1+25*between(t,8,8.01))*sin(2*PI*440*t)|0|0|0"},
+	} {
+		t.Run(format.codec, func(t *testing.T) {
+			input := filepath.Join(t.TempDir(), "source.mkv")
+			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+				"aevalsrc='"+format.expression+"':s=48000:d=16:c="+format.layout,
+				"-c:a", format.codec, input)
+			if raw, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("fixture: %s %v", raw, err)
+			}
+			m, state, err := Analyze(t.Context(), input, 0)
+			if err != nil || state != "ready" || m == nil {
+				t.Fatal(m, state, err)
+			}
+			if !strings.Contains(m.Filter(), "alimiter=") {
+				t.Fatalf("fixture must require peak limiting: %+v", m)
+			}
+			var fullLoudness float64
+			for _, offset := range []string{"0", "10"} {
+				output := filepath.Join(t.TempDir(), "output.m4a")
+				cmd := exec.Command("ffmpeg", "-v", "error", "-ss", offset, "-i", input, "-af", m.Filter(), "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", output)
+				if raw, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("output: %s %v", raw, err)
+				}
+				n, state, err := Analyze(t.Context(), output, 0)
+				if err != nil || state != "ready" || math.Abs(n.Integrated-Target) > 2 || n.TruePeak > Peak+0.2 {
+					t.Fatalf("seek %s: %+v %s %v; source %+v", offset, n, state, err, m)
+				}
+				if offset == "0" {
+					fullLoudness = n.Integrated
+				} else if math.Abs(n.Integrated-fullLoudness) > 1 {
+					t.Fatalf("seek loudness %.1f differs from full output %.1f", n.Integrated, fullLoudness)
+				}
+			}
+		})
+	}
+}
+
+func summary(integrated, peak string) string {
+	return "Summary:\n\n  Integrated loudness:\n    I: " + integrated + " LUFS\n    Threshold: -34.0 LUFS\n\n  Loudness range:\n    LRA: 3.0 LU\n    Threshold: -44.0 LUFS\n\n  True peak:\n    Peak: " + peak + " dBFS\n"
+}
+
 func TestMeasurementRejectsSilenceAndInvalidValues(t *testing.T) {
-	if m, s, err := parse(`{"input_i":"-inf","input_tp":"-inf"}`); err != nil || s != "silent" || m != nil {
+	if m, s, err := parse(summary("-70.0", "-inf")); err != nil || s != "silent" || m != nil {
 		t.Fatal(m, s, err)
 	}
-	for _, raw := range []string{"no JSON", `{"input_i":"NaN"}`, `{"input_i":"-inf","input_tp":"-20"}`} {
+	for _, raw := range []string{"no summary", "Summary:", summary("NaN", "-20"), summary("-25", "-inf"), summary("-inf", "-20")} {
 		if _, _, err := parse(raw); err == nil {
-			t.Fatal("accepted invalid measurements")
+			t.Fatal("accepted invalid measurements", raw)
 		}
 	}
 }
+
 func TestWorkerPersistenceInvalidationAndDisabledDefault(t *testing.T) {
 	path := clip(t)
 	db, err := storage.Open(t.TempDir())
@@ -95,18 +146,34 @@ func TestWorkerPersistenceInvalidationAndDisabledDefault(t *testing.T) {
 	if err != nil || m == nil {
 		t.Fatal(m, err)
 	}
-	if _, err = db.Exec(`UPDATE loudness_measurements SET version=? WHERE media_file_id=1`, fullFileVersion); err != nil {
+	legacy, _ := json.Marshal(m)
+	if _, err = db.Exec(`UPDATE loudness_measurements SET version=2,stream_index=0,measurement=? WHERE media_file_id=1`, legacy); err != nil {
 		t.Fatal(err)
 	}
+	if cached, err := Lookup(t.Context(), db.DB, 1, path, 0); err != nil || cached != nil {
+		t.Fatal("opening-sample cache accepted", cached, err)
+	}
 	s, err = Get(t.Context(), db.DB)
-	if err != nil || s.Ready != 1 || s.Pending != 0 {
-		t.Fatal("full-file cache was invalidated", s, err)
+	if err != nil || s.Pending != 1 || s.Ready != 0 {
+		t.Fatal("opening sample was not requeued", s, err)
+	}
+	if _, err = next(t.Context(), db.DB, 2); err != nil {
+		t.Fatal("sampled file was not queued", err)
+	}
+	if _, err = db.Exec(`UPDATE loudness_measurements SET version=? WHERE media_file_id=1`, fullFileVersion); err != nil {
+		t.Fatal(err)
 	}
 	if cached, err := Lookup(t.Context(), db.DB, 1, path, 0); err != nil || cached == nil {
 		t.Fatal("full-file cache not reused", cached, err)
 	}
+	// The worker upgrades the old full-track measurement without decoding it again.
+	process(t.Context(), db.DB, c, 2)
 	if _, err = next(t.Context(), db.DB, 2); err == nil {
 		t.Fatal("valid measurements should not be reanalyzed")
+	}
+	s, err = Get(t.Context(), db.DB)
+	if err != nil || s.Ready != 1 || s.Pending != 0 {
+		t.Fatal("legacy full-file measurement was not upgraded", s, err)
 	}
 	if other, _ := Lookup(t.Context(), db.DB, 1, path, 1); other != nil {
 		t.Fatal("wrong track accepted")
@@ -132,50 +199,101 @@ func TestWorkerPersistenceInvalidationAndDisabledDefault(t *testing.T) {
 	}
 }
 
-func TestFirstTenthAnalysisAndFullFileFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		duration   float64
-		sampleJSON string
-		calls      int
-		bounded    bool
-	}{
-		{"sample", 123.5, `{"input_i":"-24","input_tp":"-4","input_lra":"3","input_thresh":"-34","target_offset":"0.5"}`, 1, true},
-		{"silent-intro", 120, `{"input_i":"-inf","input_tp":"-inf"}`, 2, true},
-		{"invalid-sample", 120, `{}`, 2, true},
-		{"short", 20, `{}`, 1, false},
-		{"unknown-duration", 0, `{}`, 1, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tools := t.TempDir()
-			calls := filepath.Join(tools, "calls")
-			script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + calls + "'\ncase \" $* \" in\n*' -t '*) printf '%s\\n' '" + tc.sampleJSON + "' >&2 ;;\n*) printf '%s\\n' '{\"input_i\":\"-24\",\"input_tp\":\"-4\",\"input_lra\":\"3\",\"input_thresh\":\"-34\",\"target_offset\":\"0.5\"}' >&2 ;;\nesac\n"
-			if err := os.WriteFile(filepath.Join(tools, "ffmpeg"), []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
-			m, state, err := AnalyzeSample(t.Context(), "source.mkv", 2, tc.duration)
-			if err != nil || state != "ready" || m == nil {
-				t.Fatal(m, state, err)
-			}
-			raw, err := os.ReadFile(calls)
-			if err != nil {
-				t.Fatal(err)
-			}
-			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-			if len(lines) != tc.calls || strings.Contains(lines[0], " -t ") != tc.bounded {
-				t.Fatalf("unexpected analysis commands: %s", raw)
-			}
-			if tc.bounded {
-				limit := " -t " + strconv.FormatFloat(tc.duration/10, 'f', -1, 64) + " -i "
-				if !strings.Contains(lines[0], limit) || !strings.Contains(lines[0], " -map 0:2 -vn -sn -dn ") {
-					t.Fatalf("sample was not audio-only with an input cutoff: %s", raw)
-				}
-			}
-			if tc.calls == 2 && strings.Contains(lines[1], " -t ") {
-				t.Fatalf("fallback remained bounded: %s", raw)
-			}
-		})
+func TestWorkerMeasuresEntireSelectedAudioTracks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mixed.mkv")
+	// Track 0 has a quiet intro followed by much louder audio; track 1
+	// stays quiet. Both must be measured independently over their duration.
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+		"aevalsrc='0.01*(1+9*gte(t,3))*sin(2*PI*440*t)':s=48000:d=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=30",
+		"-map", "0:a", "-map", "1:a", "-filter:a:1", "volume=0.1", "-c:a", "pcm_s16le", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	db, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root, _ := json.Marshal([]string{filepath.Dir(path)})
+	if _, err = db.Exec(`UPDATE folder_settings SET tv_paths=?,movie_paths='[]',commercial_paths='[]' WHERE id=1`, string(root)); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(path)
+	if _, err = db.Exec(`INSERT INTO media_files(id,root_kind,path,size_bytes,modified_unix,first_seen_unix,last_seen_unix,status) VALUES(1,'media',?,?,?,0,0,'ok')`, path, info.Size(), info.ModTime().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err = SetEnabled(t.Context(), db.DB, true); err != nil {
+		t.Fatal(err)
+	}
+	c, err := next(t.Context(), db.DB, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// If one track fails, the other is immediately usable. Retry must only
+	// measure the missing track; forcing the first to fail again proves reuse.
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "ffmpeg")
+	writeWrapper := func(failTrack int) {
+		t.Helper()
+		script := "#!/bin/sh\ncase \" $* \" in *' -map 0:" + strconv.Itoa(failTrack) + " '*) exit 1;; esac\nexec \"" + ffmpeg + "\" \"$@\"\n"
+		if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	originalPath := os.Getenv("PATH")
+	writeWrapper(1)
+	t.Setenv("PATH", filepath.Dir(wrapper)+string(os.PathListSeparator)+originalPath)
+	process(t.Context(), db.DB, c, 1)
+	status, err := Get(t.Context(), db.DB)
+	if err != nil || status.Failed != 1 {
+		t.Fatal("partial failure not reported", status, err)
+	}
+	if m, err := Lookup(t.Context(), db.DB, 1, path, 0); err != nil || m == nil {
+		t.Fatal("successful track lost", m, err)
+	}
+	if m, err := Lookup(t.Context(), db.DB, 1, path, 1); err != nil || m != nil {
+		t.Fatal("failed track available", m, err)
+	}
+	writeWrapper(0)
+	if err := Request(t.Context(), db.DB); err != nil {
+		t.Fatal(err)
+	}
+	c, err = next(t.Context(), db.DB, 2)
+	if err != nil {
+		t.Fatal("failed track not queued", err)
+	}
+	process(t.Context(), db.DB, c, 2)
+	status, err = Get(t.Context(), db.DB)
+	if err != nil || status.Ready != 1 {
+		t.Fatal("retry did not reuse complete track", status, err)
+	}
+	t.Setenv("PATH", originalPath)
+	for _, track := range []int{0, 1} {
+		m, err := Lookup(t.Context(), db.DB, 1, path, track)
+		if err != nil || m == nil {
+			t.Fatal(track, m, err)
+		}
+		full, state, err := Analyze(t.Context(), path, track)
+		if err != nil || state != "ready" || math.Abs(m.Integrated-full.Integrated) > 0.1 {
+			t.Fatalf("track %d: stored %+v, full %+v, %s, %v", track, m, full, state, err)
+		}
+		out := filepath.Join(t.TempDir(), "normalized.wav")
+		if raw, err := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:"+strconv.Itoa(track), "-af", m.Filter(), "-c:a", "pcm_s16le", out).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		normalized, state, err := Analyze(t.Context(), out, 0)
+		if err != nil || state != "ready" || math.Abs(normalized.Integrated-Target) > 0.5 {
+			t.Fatalf("track %d: normalized %+v, %s, %v", track, normalized, state, err)
+		}
+	}
+	a, _ := Lookup(t.Context(), db.DB, 1, path, 0)
+	b, _ := Lookup(t.Context(), db.DB, 1, path, 1)
+	if math.Abs(a.Integrated-b.Integrated) < 10 {
+		t.Fatal("distinct tracks measured alike", a, b)
 	}
 }
 
@@ -260,7 +378,7 @@ func measureQueue(t *testing.T, p pool) int {
 		"ls \"$d\" | grep -c '^run\\.' >> \"$d/counts\"\n" +
 		"sleep 0.3\n" +
 		"rm \"$d/run.$$\"\n" +
-		"echo '{\"input_i\":\"-20.0\",\"input_tp\":\"-3.0\",\"input_lra\":\"5.0\",\"input_thresh\":\"-30.0\",\"target_offset\":\"0.0\"}' >&2\n"
+		"printf '%s' '" + summary("-20.0", "-3.0") + "' >&2\n"
 	if err = os.WriteFile(filepath.Join(tools, "ffmpeg"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
