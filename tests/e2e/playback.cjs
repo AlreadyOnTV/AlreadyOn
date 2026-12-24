@@ -3777,11 +3777,17 @@ const noWorkers = async (unreleased = () => 0) => {
     }}));
     await page.goto(url + "/admin/server");
     await page.locator(".settings-grid").waitFor();
-    assert(
-      (await page.locator(".admin-card").count()) === 2,
-      "Server should show build details and settings",
-    );
-    await page.getByText("Server Version", { exact: true }).waitFor();
+    const restartBox = page.locator(".admin-card").filter({
+      has: page.getByRole("heading", { name: "Server Details", exact: true }),
+    });
+    await restartBox.getByText("Server Version", { exact: true }).waitFor();
+    const background = page.getByRole("region", {
+      name: "Background Processing",
+      exact: true,
+    });
+    // The diagnostics poll independently of server details and settings.
+    await background.getByText("Loudness analysis", { exact: true }).waitFor();
+    await background.getByText("Metadata transfers", { exact: true }).waitFor();
     const details = await (
       await page.request.get(url + "/api/server/details")
     ).json();
@@ -3792,10 +3798,6 @@ const noWorkers = async (unreleased = () => 0) => {
         details.ffmpegVersion !== "Unavailable",
       "Server identity should report real metadata",
     );
-    const restartBox = page.locator(".admin-card").first();
-    await restartBox
-      .getByRole("heading", { name: "Server Details", exact: true })
-      .waitFor();
     assert(
       (await restartBox
         .locator(".folder-card-header .admin-btn:not(.admin-btn-secondary)")
@@ -3821,16 +3823,8 @@ const noWorkers = async (unreleased = () => 0) => {
           .count()) === 0,
       "Only restart remains in Server Details",
     );
-    assert(
-      (await page
-        .locator(".admin-card")
-        .last()
-        .locator(".settings-grid")
-        .count()) === 1,
-      "The settings box should follow the restart box",
-    );
     const names = await page
-      .locator(".setting-row:not(.setting-sub) .setting-name")
+      .locator(".settings-grid .setting-row:not(.setting-sub) .setting-name")
       .allTextContents();
     assert(
       JSON.stringify(names) ===
@@ -3961,7 +3955,7 @@ const noWorkers = async (unreleased = () => 0) => {
     }
     await context.close();
     console.log(
-      "PASS: Admin Settings, Accounts navigation and Server activity/settings cards with More Info modals and a transcoding test",
+      "PASS: Admin Settings, Accounts navigation, governor diagnostics, and Server settings with More Info modals and a transcoding test",
     );
   }
 
