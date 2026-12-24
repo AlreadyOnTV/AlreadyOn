@@ -35,6 +35,8 @@ From an elevated prompt, administrative commands use the installed executable. A
 
 Uninstall from Settings > Apps. Library data is kept unless you choose to delete it; silent uninstalls always keep it.
 
+To enable **Update Now** in the guide or schedule automatic upgrades, see [Windows native updates](SERVER_UPDATES.md#enable-installation-on-windows).
+
 Hardware encoding is not used on Windows yet; transcoding uses the CPU.
 
 Metrics use Windows vocabulary: CPU Utilization, Memory In use/Available, network Receive/Send and physical-disk Read/Write speed. CPU reports busy processor time, not Task Manager's frequency-adjusted utility. Linux load/pressure and container-mount counters are hidden. Missing counters remain unavailable.

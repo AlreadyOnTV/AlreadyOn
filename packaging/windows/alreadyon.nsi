@@ -65,6 +65,7 @@ VIAddVersionKey "LegalCopyright" "AlreadyOn contributors"
 !insertmacro MUI_LANGUAGE "English"
 
 Var DataDir
+Var InPlaceUpgrade
 
 !macro RequireSuccess message
   ${If} $0 != 0
@@ -104,6 +105,18 @@ Function un.onInit
 FunctionEnd
 
 Section "AlreadyOn server"
+  ; On an in-place upgrade keep the registered service, firewall rule and
+  ; data ACLs. First installs and explicit moves still configure a service.
+  StrCpy $InPlaceUpgrade 0
+  ReadRegStr $0 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+  ${AndIf} ${FileExists} "$INSTDIR\alreadyon-server.exe"
+    nsExec::ExecToLog 'sc.exe query ${SERVICE}'
+    Pop $0
+    ${If} $0 == 0
+      StrCpy $InPlaceUpgrade 1
+    ${EndIf}
+  ${EndIf}
   !insertmacro StopServer
   ; Replace bundled web and benchmark files so removed assets do not linger.
   RMDir /r "$INSTDIR\web"
@@ -112,6 +125,7 @@ Section "AlreadyOn server"
   File /r "${PAYLOAD}\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
+  ${If} $InPlaceUpgrade == 0
   ; Create or update the service. sc.exe needs the space after each "name=".
   StrCpy $1 'binPath= "\"$INSTDIR\alreadyon-server.exe\"" start= delayed-auto obj= "${ACCOUNT}" DisplayName= "AlreadyOn"'
   nsExec::ExecToLog 'sc.exe create ${SERVICE} $1'
@@ -143,6 +157,7 @@ Section "AlreadyOn server"
   ${If} $0 != 0
     Abort "Could not set permissions on $DataDir (icacls exit code $0)."
   ${EndIf}
+  ${EndIf}
 
   ; Default content folders (library.defaultMediaRoot); kept on uninstall.
   ReadEnvStr $2 PUBLIC
@@ -150,12 +165,14 @@ Section "AlreadyOn server"
   CreateDirectory "$2\Videos\AlreadyOn\movies"
   CreateDirectory "$2\Videos\AlreadyOn\commercials"
 
+  ${If} $InPlaceUpgrade == 0
   ; HTTPS UI/API/media on 19900 and ACME HTTP-01 validation on 19902.
   nsExec::ExecToLog 'netsh.exe advfirewall firewall delete rule name="AlreadyOn"'
   Pop $0
   nsExec::ExecToLog 'netsh.exe advfirewall firewall add rule name="AlreadyOn" dir=in action=allow protocol=TCP localport=19900,19902 program="$INSTDIR\alreadyon-server.exe" profile=any'
   Pop $0
   !insertmacro RequireSuccess "Could not configure Windows Firewall"
+  ${EndIf}
 
   WriteINIStr "$SMPROGRAMS\AlreadyOn.url" "InternetShortcut" "URL" "${WEB_URL}"
 
@@ -178,6 +195,12 @@ Section "AlreadyOn server"
 SectionEnd
 
 Section "Uninstall"
+  ; Remove the opted-in SCM activation before deleting its server payload.
+  ${If} ${FileExists} "$INSTDIR\alreadyon-server.exe"
+    nsExec::ExecToLog '"$INSTDIR\alreadyon-server.exe" disable-native-updates'
+    Pop $0
+    !insertmacro RequireSuccess "Could not disable the native updater"
+  ${EndIf}
   !insertmacro StopServer
   nsExec::ExecToLog 'sc.exe delete ${SERVICE}'
   Pop $0

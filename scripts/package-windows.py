@@ -56,11 +56,12 @@ def stage_ffmpeg(directory, root):
     return document
 
 
-def build_server(output, version, revision):
+def build_server(output, version, revision, update=None):
     """Cross-compile the relocatable Windows server executable."""
     package = "github.com/alreadyonapp/alreadyon/server/internal/"
     ldflags = ["-s", "-w"] + [f"-X {package}{name}={value}" for name, value in LINK_PATHS.items()]
     ldflags.append(f"-X {package}httpapi.nativeBuildVersion={version}_{revision[:7]}")
+    ldflags.extend(native.update_link_flags(update))
     native.run(
         ["go", "build", "-trimpath", "-ldflags", " ".join(ldflags), "-o", str(output), "./cmd/server"],
         cwd=ROOT / "server",
@@ -68,7 +69,7 @@ def build_server(output, version, revision):
     )
 
 
-def stage(root, version, revision, *, prebuilt, media_directory):
+def stage(root, version, revision, *, prebuilt, media_directory, update=None):
     """Create the Windows payload directory consumed by the installer."""
     if root.exists():
         shutil.rmtree(root)
@@ -83,7 +84,7 @@ def stage(root, version, revision, *, prebuilt, media_directory):
             native.run(["npm", "run", "build", "--prefix", "web"])
             native.copy_tree(ROOT / "web/dist", web)
             native.run(["scripts/generate-benchmark-inputs.sh", str(benchmark)])
-        build_server(root / SERVER, version, revision)
+        build_server(root / SERVER, version, revision, update)
         native.copy_tree(web, root / "web")
         native.copy_tree(benchmark, root / "benchmark-inputs")
     shutil.copy2(ROOT / "api/openapi.yaml", root / "openapi.yaml")
@@ -92,11 +93,13 @@ def stage(root, version, revision, *, prebuilt, media_directory):
     document = stage_ffmpeg(media_directory, root)
     dirty = native.source_dirty()
     stamp = {"source_revision": revision, "version": version, "source_dirty": dirty, "ffmpeg": document["version"]}
+    if update:
+        stamp["update_build"] = update["update_build"]
     (root / "build.json").write_text(json.dumps(stamp, indent=2) + "\n")
     return stamp
 
 
-def build_installer(payload, output, version, revision, media_directory):
+def build_installer(payload, output, version, revision, media_directory, update=None):
     """Wrap the staged payload in the NSIS installer and record its digest."""
     numeric = ".".join(str(int(part)) for part in version.split("-")[0].split(".")) + ".0"
     installer = output / f"AlreadyOn-{version}-windows-x64.exe"
@@ -114,6 +117,7 @@ def build_installer(payload, output, version, revision, media_directory):
         "version": version,
         "source_dirty": native.source_dirty(),
         "signing": "unsigned",
+        **(update or {}),
         "ffmpeg": {"version": document["version"], "sha256": document["binary"]["sha256"],
                    "recipe_sha256": document["recipe_sha256"]},
         "artifacts": {"exe": {"file": installer.name, "sha256": native.file_digest(installer)},
@@ -131,6 +135,7 @@ def main():
         help="stage: build the payload directory; installer: also build the NSIS installer",
     )
     parser.add_argument("--version")
+    native.add_update_arguments(parser)
     parser.add_argument("--output", type=Path, default=ROOT / "dist/windows")
     parser.add_argument("--media-directory", type=Path, default=ROOT / "dist/windows-media",
                         help="verified paired media bundle produced by make windows-media")
@@ -141,12 +146,13 @@ def main():
     )
     args = parser.parse_args()
     version, revision = native.package_version(args.version)
+    update = native.update_stamp(parser, args, version)
     output = args.output.resolve()
     payload = output / "AlreadyOn"
     media.verify(args.media_directory)
-    stamp = stage(payload, version, revision, prebuilt=args.prebuilt, media_directory=args.media_directory)
+    stamp = stage(payload, version, revision, prebuilt=args.prebuilt, media_directory=args.media_directory, update=update)
     if args.target == "installer":
-        stamp["installer"] = str(build_installer(payload, output, version, revision, args.media_directory))
+        stamp["installer"] = str(build_installer(payload, output, version, revision, args.media_directory, update))
     print(json.dumps(stamp))
 
 

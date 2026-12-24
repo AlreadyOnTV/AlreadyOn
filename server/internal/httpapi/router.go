@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/auth"
 	"github.com/alreadyonapp/alreadyon/server/internal/config"
+	"github.com/alreadyonapp/alreadyon/server/internal/governor"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
 	"github.com/alreadyonapp/alreadyon/server/internal/status"
 )
@@ -59,6 +61,19 @@ func NewRouterWithSessionCookie(webDir, uploadDir string, db *sql.DB, cookieName
 	mux.HandleFunc("PUT /api/settings/loudness", handleLoudness(db))
 	mux.HandleFunc("POST /api/settings/loudness/run", handleLoudness(db))
 	mux.HandleFunc("GET /api/server/details", handleServerDetails(db))
+	mux.HandleFunc("GET /api/admin/server-updates", handleServerUpdateIdentity())
+	updateBackend := sync.OnceValue(newGuideUpdateBackend)
+	registerGuideUpdateNotice(mux, db, updateBackend, time.Now)
+	registerWindowsUpdatePolicy(mux, db, updateBackend)
+	mux.HandleFunc("GET /api/admin/background-governor", func(w http.ResponseWriter, r *http.Request) {
+		owner, ok := auth.UserFrom(r.Context())
+		if !ok || !owner.IsOwner() {
+			writeJSONError(w, http.StatusForbidden, "server owner required")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, governor.Snapshot())
+	})
 	mux.HandleFunc("GET /api/server/metrics", handleServerMetrics(db))
 	for _, p := range playbackHandlers {
 		p.register(mux)

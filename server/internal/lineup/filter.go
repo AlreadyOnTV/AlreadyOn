@@ -256,7 +256,7 @@ func rebuildFilteredChannels(ctx context.Context, db *sql.DB, emptyOnly bool) (i
 	defer finish()
 	completed := 0
 	for id, f := range filters {
-		if err := governor.Checkpoint(ctx); err != nil {
+		if err := governor.Checkpoint(governor.WithPriority(ctx, governor.PrioritySchedule)); err != nil {
 			return rebuilt, err
 		}
 		activity.Default.Progress(task, completed, len(filters))
@@ -317,7 +317,7 @@ func BuildFilteredChannels(ctx context.Context, db *sql.DB, ids []int64) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := governor.Checkpoint(ctx); err != nil {
+		if err := governor.Checkpoint(governor.WithPriority(ctx, governor.PrioritySchedule)); err != nil {
 			return err
 		}
 		if f, ok := filters[id]; ok {

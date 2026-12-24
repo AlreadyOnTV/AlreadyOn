@@ -7,24 +7,19 @@ from release_notes import candidate_changes, generated_changes, source_commits, 
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    def test_windows_sources_are_linked_from_the_actual_artifact_name(self):
-        body = release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
-                            windows_source='ffmpeg-9.1-recipe-source.tar.xz')
-        downloads, source_note = body.split('\n\n', 2)[1:]
+    def test_download_links_are_followed_immediately_by_changelog(self):
+        # Packaging publishes the FFmpeg sources as release assets.
+        body = release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '')
+        downloads, changelog = body.split('\n\n', 2)[1:]
         url = 'https://github.com/owner/repo/releases/download/26.12.04-nightly'
         self.assertEqual(downloads.splitlines(), [
-            f'- [Windows Installer]({url}/AlreadyOn-26.12.04-nightly-windows-x64.exe) '
-            '(unsigned; Windows may warn about an unknown publisher)',
+            f'- [Windows Installer]({url}/AlreadyOn-26.12.04-nightly-windows-x64.exe)',
             f'- [Linux .deb Installer]({url}/alreadyon_26.12.04-nightly_amd64.deb)',
             f'- [Linux .rpm Installer]({url}/alreadyon-26.12.04-nightly.x86_64.rpm)',
             f'- [Android Phone APK]({url}/alreadyon-android.apk)',
             f'- [Android TV APK]({url}/alreadyon-tv.apk)',
         ])
-        self.assertTrue(source_note.startswith('The Windows installer includes FFmpeg and FFprobe.'))
-        self.assertIn(f'/26.12.04-nightly/ffmpeg-9.1-recipe-source.tar.xz) are available as an optional download.', source_note)
-        with self.assertRaisesRegex(ValueError, "corresponding-source"):
-            release_body('owner/repo', '26.12.04-nightly', 'a' * 40, 123, '',
-                         windows_source='../unverified.tar.xz')
+        self.assertTrue(changelog.startswith('<!-- end-user-changelog:start -->\n## Changes\n'))
 
     def test_legacy_conversion_preserves_wording_and_explicit_categories(self):
         result = render_fragments(['## Features\n\n- Discover servers.\n',
@@ -60,7 +55,7 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertTrue(stable.startswith('# Download Now\n\n'))
         self.assertIn('/26.10.09-stable/alreadyon-android.apk', stable)
         self.assertIn('/26.10.09-stable/alreadyon-tv.apk', stable)
-        self.assertIn('(unsigned; Windows may warn about an unknown publisher)', stable)
+        self.assertIn('/26.10.09-stable/AlreadyOn-26.10.09-stable-windows-x64.exe)\n', stable)
         self.assertNotIn('/26.10.09-rc3/', stable)
         self.assertNotIn('Download Now', published_changelog(stable))
         self.assertEqual([line for line in stable.splitlines() if line.startswith('# ')],

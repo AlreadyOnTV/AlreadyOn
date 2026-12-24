@@ -12,6 +12,10 @@ AlreadyOn maintains one server for three targets, intended to share a commit, ve
 
 The web UI, API, database schema and library behavior are the same everywhere. Only process control, host metrics, file locking, paths and installation differ by platform.
 
+Server administration shows the installation type detected from the running executable and host package or service registration, and the installed Stable or Nightly channel when recorded by the native build. Copied binaries and development previews may appear as unsupported installations. The owner-only `GET /api/admin/server-updates` endpoint returns this identity and the full running source revision when available. Native builds with discovery support can show a signed, compatible upgrade in the owner’s guide. See [native server update discovery](SERVER_UPDATES.md) for eligibility and release metadata.
+
+The WebUI guide has an owner-only notice for signed native DEB, RPM and Windows upgrades. **Update Now** asks for confirmation because installation interrupts streams. **Dismiss** hides the offered candidate until the app or website reloads. **Dismiss for 30 Days** snoozes upgrade notices across the owner's devices. Docker and unsupported installations have no guide notice. The native update guide covers enabling installation and scheduling automatic updates on Windows.
+
 ## Where platform code lives
 
 Go selects files by suffix or build tag. New platform implementations carry a `// Platform:` comment; files without a platform suffix contain shared behavior.
@@ -26,7 +30,11 @@ Go selects files by suffix or build tag. New platform implementations carry a `/
 
 Windows system calls live in [`server/internal/winsys`](../server/internal/winsys/doc.go); other packages wrap them behind the same functions their Linux files provide. Examples:
 
-- `governor`: low-priority FFmpeg, pausing and CPU budgets
+- `governor`: low-priority FFmpeg, workload-specific admission, and shared CPU and network pacing
+
+Owners can inspect the background governor under **Server → Background Processing**. CPU and hard memory/paging limits apply to all groups. Storage pressure limits probes, indexing, loudness, scheduling, and calibration. Metadata transfers have their own concurrency and network allowance, with observed background transfer bytes used to estimate protected demand. Library scans retain priority over media analysis, and calibration reserves the background pool. Measurements interrupted by host contention are discarded.
+
+Storage ownership is conservative with incomplete device or process data. Native Windows can report physical disk busy time and enforce child pause/resume, but may fall back to a busy-time threshold when the process cannot be attributed to a physical device. Background reads may fill a known device when latency and throughput still indicate room for them.
 - `metrics`: host CPU, memory, disk and network samples
 - `playback`: cache locks, sidecar opening and memory checks
 - `cmd/server`: in-app restart and the Windows service

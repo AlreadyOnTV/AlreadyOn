@@ -1555,6 +1555,23 @@ button.admin-badge:disabled {
   overflow-wrap: anywhere;
 }
 
+.server-update-settings {
+  margin-top: 1.25rem;
+  display: grid;
+  gap: .65rem;
+  justify-items: start;
+}
+
+.server-update-settings p {
+  margin: 0;
+}
+
+.server-update-window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+}
+
 @media (max-width: 700px) {
   .settings-grid {
     grid-template-columns: minmax(0, 1fr);

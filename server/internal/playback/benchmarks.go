@@ -46,6 +46,22 @@ type Benchmarks struct {
 
 func (b *Benchmarks) Ready() bool   { return b.ready.Load() }
 func (b *Benchmarks) Running() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.done != nil }
+
+// TryReserveMaintenance shares the benchmark startup lock with playback.
+// Incrementing admissions keeps calibration from starting during an upgrade.
+func (b *Benchmarks) TryReserveMaintenance() (func(), bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.ready.Load() || b.done != nil || b.admissions != 0 || b.Busy != nil && b.Busy() {
+		return nil, false
+	}
+	b.admissions++
+	return func() {
+		b.mu.Lock()
+		b.admissions--
+		b.mu.Unlock()
+	}, true
+}
 func (b *Benchmarks) Start(startup bool) bool {
 	mode := "full"
 	if startup {

@@ -29,7 +29,10 @@ func TestDashboardViewerReadOnlyAccess(t *testing.T) {
 			t.Fatalf("viewer %s: %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	for _, request := range [][2]string{{"GET", "/api/settings/server"}, {"PUT", "/api/settings/server"}, {"POST", "/api/server/restart"}, {"POST", "/api/server/metrics"}, {"DELETE", "/api/server/activity"}} {
+	if rec := anonymous.do("GET", "/api/admin/server-updates", ""); rec.Code != 401 {
+		t.Fatalf("anonymous update identity: %d", rec.Code)
+	}
+	for _, request := range [][2]string{{"GET", "/api/admin/server-updates"}, {"GET", "/api/settings/server"}, {"PUT", "/api/settings/server"}, {"POST", "/api/server/restart"}, {"POST", "/api/server/metrics"}, {"DELETE", "/api/server/activity"}} {
 		if rec := viewer.do(request[0], request[1], `{}`); rec.Code != 403 {
 			t.Fatalf("viewer %v: %d", request, rec.Code)
 		}

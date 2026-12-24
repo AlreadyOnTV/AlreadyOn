@@ -37,7 +37,7 @@ func WithTimeout(parent context.Context, budget time.Duration) (context.Context,
 				return
 			case now := <-ticker.C:
 				g.mu.Lock()
-				eligible := g.target > 0 && !g.throttled && g.eligibleLocked(priority)
+				eligible := g.targetLocked(priority) > 0 && g.eligibleLocked(priority) && (!g.throttled || priority == PriorityMetadata)
 				g.mu.Unlock()
 				if eligible {
 					budget -= now.Sub(previous)

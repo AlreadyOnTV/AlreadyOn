@@ -52,7 +52,12 @@ jobs:
           VERSION: ${{ inputs.version }}
           REVISION: ${{ inputs.revision }}
         run: |
-          python3 scripts/package-windows.py installer --version "$VERSION"
+          # PR validation and legacy source trees do not have release stamps.
+          update_args=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -s packaging/native-update-key.pub ]; then
+            update_args=(--update-build "$GITHUB_RUN_NUMBER" --update-public-key "$(cat packaging/native-update-key.pub)")
+          fi
+          python3 scripts/package-windows.py installer --version "$VERSION" "${update_args[@]}"
           python3 scripts/ci/windows_release.py verify --directory dist/windows --revision "$REVISION" --version "$VERSION" --release
           ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=128x72:rate=5:duration=1 -c:v libaom-av1 -cpu-used 8 dist/windows/av1-fixture.mkv
           cd server

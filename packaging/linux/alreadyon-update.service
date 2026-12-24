@@ -1,0 +1,12 @@
+[Unit]
+Description=AlreadyOn native package upgrade
+Requires=alreadyon-update.socket
+After=network-online.target
+
+[Service]
+# This process is independent of the unprivileged service it upgrades.
+ExecStart=/usr/bin/alreadyon-server native-update-worker
+StateDirectory=alreadyon-update
+StateDirectoryMode=0711
+UMask=0077
+WorkingDirectory=/var/lib/alreadyon-update

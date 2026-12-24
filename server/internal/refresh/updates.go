@@ -153,8 +153,7 @@ func processUpdate(parent context.Context, db *sql.DB) error {
 	return processUpdateUsing(parent, db, updateSteps{prepare: prepareLocked, rebuild: lineup.BuildFilteredChannels, regenerate: schedule.Regenerate})
 }
 func processUpdateUsing(parent context.Context, db *sql.DB, steps updateSteps) (err error) {
-	parent, release := governor.Library(parent)
-	defer release()
+	parent = governor.WithPriority(parent, governor.PriorityLibrary)
 	if err := governor.Checkpoint(parent); err != nil {
 		return err
 	}

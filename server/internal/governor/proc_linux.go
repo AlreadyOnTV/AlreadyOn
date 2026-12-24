@@ -5,7 +5,6 @@
 package governor
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"strconv"
@@ -25,18 +24,19 @@ var resourceReader struct {
 // ReadProc combines host CPU/memory/swap counters with physical-disk busy time
 // and network-namespace throughput. Run subtracts I/O wait from CPU execution.
 func ReadProc() (Sample, error) {
-	f, err := os.Open("/proc/stat")
+	rawCPU, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		return Sample{}, err
 	}
-	defer f.Close()
-	line, err := bufio.NewReader(f).ReadString('\n')
-	if err != nil {
-		return Sample{}, err
-	}
+	line, _, _ := strings.Cut(string(rawCPU), "\n")
 	s, err := parseProcStat(line)
 	if err != nil {
 		return s, err
+	}
+	for _, line := range strings.Split(string(rawCPU), "\n") {
+		if len(line) > 3 && strings.HasPrefix(line, "cpu") && line[3] >= '0' && line[3] <= '9' {
+			s.Cores++
+		}
 	}
 	s.MemAvailable, s.MemTotal = readMemory()
 	if s.MemTotal == 0 {
@@ -66,7 +66,7 @@ func ReadProc() (Sample, error) {
 		}
 	}
 	resourceReader.Lock()
-	s.DiskUtil, s.NetworkMbps = resourceReader.sampler.Read(time.Now())
+	s.DiskUtil, s.NetworkMbps, s.Disks = resourceReader.sampler.Read(time.Now())
 	resourceReader.Unlock()
 	return s, nil
 }

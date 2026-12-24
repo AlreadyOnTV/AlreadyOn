@@ -3358,6 +3358,207 @@ paths:
             description: Run requested; complete measurements of unchanged audio tracks are reused,
           }
         "409": { description: Loudness Detection is disabled }
+  /api/admin/background-governor:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Inspect host resource allowances and background workload admission
+      responses:
+        "200":
+          description: Latest governor diagnostics or null before the governor is configured
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                required: [resources, workloads]
+                properties:
+                  resources:
+                    type: object
+                    properties:
+                      available: { type: boolean }
+                      cpuPercent: { type: number }
+                      backgroundCpuCores: { type: number }
+                      protectedCpuPercent: { type: number }
+                      cpuAllowanceCores: { type: number }
+                      availableRamPercent: { type: number, nullable: true }
+                      pagingLimited: { type: boolean }
+                      diskBusyPercent: { type: number }
+                      diskMetricsAvailable: { type: boolean }
+                      diskLimited: { type: boolean }
+                      backgroundDiskReadsDominant: { type: boolean }
+                      networkMbps: { type: number }
+                      protectedNetworkMbps: { type: number }
+                      networkAllowanceMbps: { type: number }
+                  workloads:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, allowed, claimed, limit]
+                      properties:
+                        name: { type: string }
+                        allowed: { type: integer, minimum: 0 }
+                        claimed: { type: integer, minimum: 0 }
+                        limit: { type: string, description: Empty when the workload is eligible }
+        "403": { description: Server owner required }
+  /api/admin/server-updates/automation:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Read the native Windows automatic update schedule
+      responses:
+        "200":
+          description: Current schedule and whether OS administrator provisioning is available
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WindowsUpdateAutomation" }
+        "403": { description: Server owner required }
+        "404": { description: Native Windows automation is unavailable on this installation }
+    put:
+      x-alreadyon-roles: [owner]
+      summary: Set or disable the native Windows automatic update schedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, windowStart, windowEnd]
+              properties:
+                enabled: { type: boolean }
+                windowStart: { type: string, example: "03:00" }
+                windowEnd: { type: string, example: "05:00" }
+      responses:
+        "200":
+          description: Saved schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WindowsUpdateAutomation" }
+        "400": { description: Invalid local time range }
+        "403": { description: Server owner required }
+        "404": { description: Native Windows automation is unavailable on this installation }
+        "409": { description: A Windows administrator must provision the native updater before enabling automation }
+  /api/admin/server-updates:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Get the installed server identity for native updates
+      responses:
+        "200":
+          description: Running server build and locally detected installation identity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [buildVersion, sourceRevision, architecture, installationType, releaseChannel]
+                properties:
+                  buildVersion: { type: string }
+                  buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991, description: Installed build counter for native releases that support discovery }
+                  sourceRevision:
+                    type: string
+                    description: Full source commit when available in the running executable; otherwise empty
+                  architecture: { type: string, description: Go executable architecture }
+                  installationType:
+                    type: string
+                    enum: [deb, rpm, windows, docker, unsupported]
+                  releaseChannel:
+                    type: string
+                    enum: [stable, nightly, ""]
+                    description: Installed native release channel when known; otherwise empty
+        "401": { description: Authentication required }
+        "403": { description: Server administrator required }
+  /api/admin/server-updates/notice:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Get the visible native server upgrade for the owner
+      responses:
+        "200":
+          description: The compatible upgrade, or null when unavailable or snoozed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [update]
+                properties:
+                  update:
+                    type: object
+                    nullable: true
+                    required: [id, version]
+                    properties:
+                      id: { type: string, description: Opaque candidate identity }
+                      version: { type: string }
+                      buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991 }
+                      releaseUrl: { type: string, format: uri, description: Official GitHub release page }
+                      readOnly: { type: boolean, description: Candidate is available for discovery and cannot be installed through this endpoint }
+                      simulated: { type: boolean, description: Isolated test fixture }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "503": { description: Upgrade availability could not be checked }
+  /api/admin/server-updates/status:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Read the last native upgrade transaction
+      responses:
+        "200":
+          description: Native upgrade status, or null if no transaction is available
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                required: [phase, message, buildNumber]
+                properties:
+                  phase:
+                    type: string
+                    enum: [running, failed, restarted]
+                  message: { type: string }
+                  buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "503": { description: The native updater could not report status }
+  /api/admin/server-updates/snooze:
+    post:
+      x-alreadyon-roles: [owner]
+      summary: Snooze native upgrade notices for 30 days
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        "204": { description: Preference saved for the owner across devices }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "409": { description: Candidate is stale or unavailable }
+  /api/admin/server-updates/apply:
+    post:
+      x-alreadyon-roles: [owner]
+      summary: Confirm the exact available native server upgrade
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        "202":
+          description: Upgrade request accepted by the native updater or isolated simulator
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { type: string }
+                  simulated: { type: boolean }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "409": { description: Candidate is stale, unavailable or could not be started }
   /api/server/details:
     get:
       x-alreadyon-roles: [owner, viewer]
@@ -3705,6 +3906,14 @@ components:
         format: int64
 
   schemas:
+    WindowsUpdateAutomation:
+      type: object
+      required: [enabled, windowStart, windowEnd, available]
+      properties:
+        enabled: { type: boolean, default: false }
+        windowStart: { type: string, example: "03:00", description: Inclusive server-local time }
+        windowEnd: { type: string, example: "05:00", description: Exclusive server-local time }
+        available: { type: boolean, description: The native Windows updater service has been provisioned }
     TlsStatus:
       type: object
       required: [mode, names, fingerprint, issuedAt, expiresAt, trustExpiresAt]

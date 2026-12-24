@@ -62,6 +62,18 @@ func main() {
 		tlscli.Run()
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "native-update-worker" {
+		if err := httpapi.RunNativeUpdateWorker(); err != nil {
+			logging.Fatal("native update worker: %v", err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && (os.Args[1] == "enable-native-updates" || os.Args[1] == "disable-native-updates") {
+		if err := httpapi.ConfigureNativeUpdateWorker(os.Args[1] == "enable-native-updates"); err != nil {
+			logging.Fatal("native update worker: %v", err)
+		}
+		return
+	}
 
 	if err := platformStart(); err != nil {
 		logging.Fatal("platform startup: %v", err)
@@ -69,7 +81,7 @@ func main() {
 	if runAsService() {
 		return
 	}
-	if run(context.Background()) {
+	if run(context.Background(), nil) {
 		logging.Fatal("restart failed, start the server again by hand: %v", restartProcess())
 	}
 }
@@ -96,7 +108,7 @@ func adminTool(args []string) (string, []string) {
 
 // run serves until parent is cancelled or the process is signalled, and
 // reports whether an administrator asked for a restart.
-func run(parent context.Context) (restart bool) {
+func run(parent context.Context, ready func()) (restart bool) {
 	startedAt := time.Now()
 	zone, zoneWarning := config.ApplyTimeZone()
 	cfg, err := config.Load()
@@ -319,6 +331,7 @@ func run(parent context.Context) (restart bool) {
 		Steps:        []func(context.Context){calibration.Full},
 	}
 	playbackHTTP.Benchmarks = benchmarks
+	go httpapi.RunWindowsUpdateAutomation(ctx, db.DB, playbackHTTP)
 	playbackHTTP.Calibration = calibration
 
 	logging.StartHeartbeat(ctx, 15*time.Minute, 30*time.Second)
@@ -363,6 +376,9 @@ func run(parent context.Context) (restart bool) {
 			logging.Fatal("server: %v", err)
 		}
 	}()
+	if ready != nil {
+		ready()
+	}
 
 	benchmarks.Start(true)
 	if periodicJobsEnabled {
@@ -433,8 +449,7 @@ func run(parent context.Context) (restart bool) {
 // refresh lock (refresh.Exclusive) so a Refresh Schedule click or
 // content poll can't overlap it.
 func runBootstrap(ctx context.Context, db *sql.DB) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 	if governor.Checkpoint(ctx) != nil {
 		return
 	}

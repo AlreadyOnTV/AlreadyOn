@@ -8,6 +8,7 @@ package metrics
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -51,7 +52,12 @@ func (s *Sampler) Read(now time.Time) Sample {
 
 func (d *diskCounter) read(now time.Time) []DiskSample {
 	raw, _ := os.ReadFile("/proc/diskstats")
-	return d.sample(now, physicalDisks("/sys/block"), string(raw))
+	result := d.sample(now, physicalDisks("/sys/block"), string(raw))
+	for i := range result {
+		rotation, err := os.ReadFile(filepath.Join("/sys/block", result[i].Name, "queue/rotational"))
+		result[i].SolidState = err == nil && strings.TrimSpace(string(rotation)) == "0"
+	}
+	return result
 }
 
 func (n *networkCounter) read(now time.Time) (string, *float64, *float64) {

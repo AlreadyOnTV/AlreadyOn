@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/config"
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
@@ -72,14 +73,26 @@ func openServiceLog() error {
 type windowsService struct{}
 
 func (windowsService) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	pending := svc.Status{State: svc.StartPending, WaitHint: 10000, CheckPoint: 1}
+	status <- pending
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan bool, 1)
-	go func() { done <- run(ctx) }()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	ready := make(chan struct{})
+	go func() { done <- run(ctx, func() { close(ready) }) }()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	startup := ticker.C
 	for {
 		select {
+		case <-ready:
+			// The updater uses SCM readiness only after the new process has
+			// opened its database and bound the HTTPS listener.
+			ready, startup = nil, nil
+			status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+		case <-startup:
+			pending.CheckPoint++
+			status <- pending
 		case restart := <-done:
 			if restart {
 				logging.Info("exiting for the Service Control Manager to restart AlreadyOn")

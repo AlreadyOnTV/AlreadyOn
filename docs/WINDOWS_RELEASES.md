@@ -4,7 +4,7 @@ Windows shares the application's Nightly/Stable cycle. Both channels currently p
 
 ## Unsigned installation
 
-Release metadata must say `signing: unsigned`; release notes and installation guidance disclose this. Windows may show Unknown Publisher or SmartScreen warnings. Managed-device policies may block installation. Checksums bind downloaded bytes but do not establish an Authenticode publisher identity. Do not disable organizational security controls to install the application.
+Release metadata records `signing: unsigned`. The [Windows installation guide](WINDOWS.md) describes publisher and SmartScreen warnings. Managed-device policies may block installation. Checksums bind downloaded bytes but do not establish an Authenticode publisher identity. Do not disable organizational security controls to install the application.
 
 ## Paired media runtime
 

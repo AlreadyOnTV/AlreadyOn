@@ -76,6 +76,8 @@ systemctl enable --now alreadyon.service
 
 %preun
 if [ "$1" -eq 0 ]; then
+    # The opt-in socket must stop before its package files are removed.
+    systemctl disable --now alreadyon-update.socket || true
     systemctl disable --now alreadyon.service
     /usr/libexec/alreadyon/firewall-19902 remove || exit $?
     owner=/etc/alreadyon/firewall-rule-owner
@@ -126,5 +128,7 @@ fi
 /usr/share/alreadyon
 /usr/libexec/alreadyon/firewall-19902
 /usr/lib/systemd/system/alreadyon.service
+/usr/lib/systemd/system/alreadyon-update.service
+/usr/lib/systemd/system/alreadyon-update.socket
 %dir /var/lib/alreadyon
 %config(noreplace) /etc/alreadyon/alreadyon.env

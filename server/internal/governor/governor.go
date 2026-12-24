@@ -10,9 +10,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
+	"github.com/alreadyonapp/alreadyon/server/internal/metrics"
 )
 
 const (
@@ -26,8 +28,10 @@ const (
 // IOWait) plus the memory figures at the moment it was read.
 type Sample struct {
 	Busy, Total, IOWait    uint64
+	Cores                  int
 	MemAvailable, MemTotal uint64
 	DiskUtil, NetworkMbps  float64
+	Disks                  []metrics.DiskSample
 	SwapIn, SwapOut        uint64
 }
 
@@ -76,37 +80,46 @@ const (
 // Governor holds ranked background claims, CPU credit and host-pressure state.
 // All attached analysis processes share one CPU-time budget.
 type Governor struct {
-	serialAnalysis bool
-	groups         map[int]int
-	mu             sync.Mutex
-	cores          int
-	max            int
-	target         int
-	fixed          bool
-	cpu            float64
-	limit          string
-	next           uint64
-	tickets        map[*Ticket]struct{}
-	changed        chan struct{} // closed and replaced whenever a waiter might proceed
-	budget         bool
-	throttled      bool
-	credit         time.Duration
-	quiet          int
-	allowance      float64
-	charged        time.Duration
-	foreground     int
+	serialAnalysis   bool
+	groups           map[int]int
+	mu               sync.Mutex
+	cores            int
+	max              int
+	target           int
+	fixed            bool
+	cpu              float64
+	limit            string
+	next             uint64
+	tickets          map[*Ticket]struct{}
+	changed          chan struct{} // closed and replaced whenever a waiter might proceed
+	budget           bool
+	throttled        bool
+	credit           time.Duration
+	quiet            int
+	allowance        float64
+	charged          time.Duration
+	foreground       int
+	playbackRecovery bool
+	workloads        map[int]workloadBudget
+	host             ResourceUsage
+	networkBytes     atomic.Uint64
+	contention       uint64
 }
 
 // Ticket is one running job's claim on the pool. The job may pause with it
 // (SIGSTOP) when it ranks below the target.
 type Ticket struct {
-	task    string
-	g       *Governor
-	prio    int
-	seq     uint64
-	pgid    int
-	stopped bool
-	cpu     time.Duration
+	task      string
+	g         *Governor
+	prio      int
+	seq       uint64
+	pgid      int
+	stopped   bool
+	admitted  bool
+	cpu       time.Duration
+	readBytes uint64
+	readValid bool
+	readGroup string
 }
 
 type swapPressureState struct {
@@ -141,11 +154,11 @@ func (s *swapPressureState) update(prev, cur Sample, interval time.Duration) boo
 	return s.limited
 }
 
-// New creates the shared multicore background pool. One logical CPU's worth
-// of capacity remains outside the pool; this is a capacity reservation, not pinning.
+// New creates the shared multicore background pool. Governed work may use
+// spare CPU time while low OS scheduling priority protects competing work.
 func New(most int) *Governor {
 	cores := min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
-	g := newGovernor(cores, min(most, max(1, cores-1)))
+	g := newGovernor(cores, min(most, max(1, cores)))
 	g.budget = true
 	g.serialAnalysis = true
 	g.allowance = cpuCapacity(cores)
@@ -153,7 +166,7 @@ func New(most int) *Governor {
 }
 
 func cpuCapacity(cores int) float64 {
-	return min(float64(max(1, cores))*HighPercent/100, float64(max(1, cores-1)))
+	return float64(max(1, cores))
 }
 
 func newGovernor(cores, most int) *Governor {
@@ -172,7 +185,7 @@ func Fixed(n int) *Governor {
 func (g *Governor) Target() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.target
+	return g.targetLocked(PriorityLow)
 }
 
 // Max is the most jobs the pool will ever allow, which sizes the worker count.
@@ -183,7 +196,7 @@ func (g *Governor) Max() int { return g.max }
 func (g *Governor) Limit() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.limit
+	return g.limitLocked(PriorityLow)
 }
 
 // ReserveForeground pauses low-priority analysis while a playback
@@ -193,7 +206,7 @@ func (g *Governor) Limit() string {
 func (g *Governor) ReserveForeground() func() {
 	g.mu.Lock()
 	g.foreground++
-	g.quiet, g.limit = 0, LimitPlayback
+	g.playbackRecovery = false
 	g.applyLocked()
 	g.signalLocked()
 	g.mu.Unlock()
@@ -203,7 +216,7 @@ func (g *Governor) ReserveForeground() func() {
 			g.mu.Lock()
 			g.foreground--
 			if g.foreground == 0 {
-				g.limit = LimitRecovery
+				g.playbackRecovery = true
 			}
 			g.signalLocked()
 			g.mu.Unlock()
@@ -226,14 +239,7 @@ func (g *Governor) Acquire(ctx context.Context, prio int) (*Ticket, error) {
 			return nil, err
 		}
 		g.mu.Lock()
-		limit := g.target
-		if prio == PriorityBenchmark && g.target > 0 {
-			limit = max(limit, 4)
-		}
-		if g.serialAnalysis && prio >= PriorityHigh {
-			limit = min(limit, 1)
-		}
-		if g.eligibleLocked(prio) && g.countAtOrAboveLocked(prio) < limit {
+		if g.eligibleLocked(prio) && g.canAdmitLocked(prio) {
 			g.next++
 			t := &Ticket{g: g, prio: prio, seq: g.next}
 			g.tickets[t] = struct{}{}
@@ -251,18 +257,30 @@ func (g *Governor) Acquire(ctx context.Context, prio int) (*Ticket, error) {
 	}
 }
 
-// countAtOrAboveLocked counts the tickets that outrank or equal prio. A job is
+// canAdmitLocked counts the runnable tickets that outrank or equal prio. A job is
 // admitted while fewer than the target of those are running, so higher
 // priority work gets in even when lower priority jobs fill the pool (they are
 // then paused by applyLocked).
-func (g *Governor) countAtOrAboveLocked(prio int) int {
-	n := 0
+func (g *Governor) canAdmitLocked(prio int) bool {
+	total, matching, analysis := 0, 0, 0
 	for t := range g.tickets {
-		if t.prio <= prio {
-			n++
+		if t.prio <= prio && g.targetLocked(t.prio) > 0 && g.eligibleLocked(t.prio) {
+			if t.prio != PriorityMetadata {
+				total++
+			}
+			if t.prio == prio {
+				matching++
+			}
+			if isAnalysis(t.prio) {
+				analysis++
+			}
 		}
 	}
-	return n
+	if prio == PriorityMetadata {
+		return matching < g.targetLocked(prio)
+	}
+	return matching < g.targetLocked(prio) && total < g.sharedTargetLocked(prio) &&
+		(!isAnalysis(prio) || !g.singleAnalysisLocked() || analysis == 0)
 }
 
 // SetTask names the actual claimed work, after the queue has supplied a job.
@@ -338,6 +356,7 @@ func (t *Ticket) Attach(pgid int) func() {
 	t.stopped = false
 	// Charge from process birth, including CPU used before Attach runs.
 	t.cpu = 0
+	t.readBytes, t.readValid, t.readGroup = 0, true, ""
 	t.g.applyLocked()
 	t.g.mu.Unlock()
 	return func() {
@@ -376,15 +395,25 @@ func (g *Governor) applyLocked() {
 		}
 		return ranked[i].seq < ranked[j].seq
 	})
-	analysis := 0
-	for i, t := range ranked {
-		want := i >= g.target || g.throttled || !g.eligibleLocked(t.prio)
-		if t.prio == PriorityBenchmark {
-			want = g.target == 0 || g.throttled || !g.eligibleLocked(t.prio)
+	analysis, total := 0, 0
+	var admitted [workloadCount]int
+	wakeMetadata := false
+	for _, t := range ranked {
+		slot := workloadIndex(t.prio)
+		want := admitted[slot] >= g.targetLocked(t.prio) || !g.eligibleLocked(t.prio)
+		if t.prio != PriorityMetadata {
+			want = want || total >= g.sharedTargetLocked(t.prio) || g.throttled ||
+				isAnalysis(t.prio) && g.singleAnalysisLocked() && analysis > 0
+		} else {
+			wakeMetadata = wakeMetadata || t.admitted == want
+			t.admitted = !want
 		}
-		if g.serialAnalysis && t.prio >= PriorityHigh {
-			want = want || analysis >= 1
-			if !want {
+		if !want {
+			admitted[slot]++
+			if t.prio != PriorityMetadata {
+				total++
+			}
+			if isAnalysis(t.prio) {
 				analysis++
 			}
 		}
@@ -397,6 +426,9 @@ func (g *Governor) applyLocked() {
 			resumeGroup(t.pgid)
 		}
 		t.stopped = want
+	}
+	if wakeMetadata {
+		g.signalLocked()
 	}
 }
 
@@ -414,9 +446,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 	var swapPressure swapPressureState
 	if err != nil {
 		g.mu.Lock()
-		g.target, g.limit = 0, LimitMetrics
-		g.applyLocked()
-		g.signalLocked()
+		g.unavailableLocked()
 		g.mu.Unlock()
 		logging.Warn("%s: host CPU is not readable (%v); analysis waits for metrics", poolName, err)
 	}
@@ -434,8 +464,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		sampledAt = now
 		if err != nil {
 			g.mu.Lock()
-			g.target, g.quiet, g.limit = 0, 0, LimitMetrics
-			g.applyLocked()
+			g.unavailableLocked()
 			g.mu.Unlock()
 			continue
 		}
@@ -444,8 +473,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		prev = cur
 		if !ok {
 			g.mu.Lock()
-			g.target, g.quiet, g.limit = 0, 0, LimitMetrics
-			g.applyLocked()
+			g.unavailableLocked()
 			g.mu.Unlock()
 			continue
 		}
@@ -455,67 +483,75 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		}
 		g.mu.Lock()
 		g.cpu = util
-		previousLimit := g.limit
-		// Subtract our measured subprocess CPU from total load before finding
-		// remaining headroom. Go/SQLite work is conservatively counted as host load.
+		previousLimit := g.limitLocked(PriorityLow)
+		previousTarget := g.targetLocked(PriorityLow)
+		// Attribute measured subprocess CPU before checking the external-pressure
+		// threshold. Unclassified Go/SQLite work remains protected demand.
 		own := g.charged.Seconds() / max(elapsed.Seconds(), .001)
 		g.charged = 0
-		g.allowance = min(cpuCapacity(g.cores), max(0, .8*float64(g.cores)-(util*float64(g.cores)/100-own)))
+		hostCores := cur.Cores
+		if hostCores <= 0 {
+			hostCores = g.cores
+		}
+		protected, allowance := cpuHeadroom(util, own, hostCores, g.cores)
+		g.allowance = allowance
+		reads := g.backgroundDiskReadsLocked()
+		allowBusyDisk, ownDisk := diskRelief(cur, reads)
 		swapLimited := swapPressure.update(prevSample, cur, elapsed)
-		g.limit = pressureReason(prevSample, cur, util, swapLimited)
-		next := g.target
-		if g.limit != "" {
-			next, g.quiet = 0, 0
-		} else {
-			g.quiet++
-			if g.quiet >= 2 {
-				// Metering bounds multithreaded children even when a single job
-				// uses several CPUs. Parallel jobs can fill all reserved capacity.
-				next = min(g.max, max(1, g.target*2))
-				g.quiet = 0
-			}
-			if next == 0 {
-				g.limit = LimitRecovery
-			}
-		}
-		if g.foreground > 0 && g.limit == "" {
-			g.limit = LimitPlayback
-		}
-		changed := next != g.target
-		g.target = next
+		g.updateWorkloadsLocked(cur, protected, own, elapsed, swapLimited, allowBusyDisk, ownDisk)
 		g.applyLocked()
-		if changed {
-			g.signalLocked()
-		}
-		reason := g.limit
-		report := changed || previousLimit != reason
+		g.signalLocked()
+		next, reason := g.targetLocked(PriorityLow), g.limitLocked(PriorityLow)
+		report := next != previousTarget || previousLimit != reason
 		work := ""
 		if report {
 			work = g.workSummaryLocked()
 		}
 		g.mu.Unlock()
 		if report {
-			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%%, disk %.0f%%, network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, cur.DiskUtil, cur.NetworkMbps, reasonLabel(reason))
+			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (busy disk allowed: %t, background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, allowBusyDisk, ownDisk, cur.NetworkMbps, reasonLabel(reason))
 		}
 	}
 }
 
 // pressureReason applies host-wide backoff. Existing swapped-out pages alone
 // are not activity: only newly paged-in/out pages prevent background recovery.
-func pressureReason(prev, cur Sample, cpu float64, swapLimited bool) string {
+func pressureReason(prev, cur Sample, cpu float64, swapLimited, allowBusyDisk bool) string {
+	switch {
+	case cur.DiskUtil >= 80 && !allowBusyDisk:
+		if hard := commonPressure(cur, 0, swapLimited); hard != "" {
+			return hard
+		}
+		return LimitDisk
+	case cur.NetworkMbps >= 750:
+		if hard := commonPressure(cur, 0, swapLimited); hard != "" {
+			return hard
+		}
+		return LimitNetwork
+	}
+	return commonPressure(cur, cpu, swapLimited)
+}
+
+func commonPressure(cur Sample, cpu float64, swapLimited bool) string {
 	switch {
 	case cur.MemTotal > 0 && cur.MemAvailable*100 < cur.MemTotal*MinMemoryAvailablePercent:
 		return LimitRAM
 	case swapLimited:
 		return LimitSwap
-	case cur.DiskUtil >= 80:
-		return LimitDisk
-	case cur.NetworkMbps >= 750:
-		return LimitNetwork
 	case cpu >= HighPercent:
 		return LimitCPU
 	}
 	return ""
+}
+
+// Host CPU utilization spans the whole host even when a container has fewer
+// available CPUs. Attribute CPU-seconds using host capacity before bounding
+// the background allowance by the server's own logical CPU capacity.
+func cpuHeadroom(util, own float64, hostCores, serverCores int) (protected, allowance float64) {
+	host := cpuCapacity(hostCores)
+	protected = max(0, util-100*own/host)
+	allowance = min(cpuCapacity(serverCores), max(0, host*(1-protected/100)))
+	return protected, allowance
 }
 
 func swapActivityBytesPerSecond(prev, cur Sample, interval time.Duration) float64 {

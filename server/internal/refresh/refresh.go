@@ -60,9 +60,16 @@ var ErrBusy = errors.New("refresh: a library refresh is already in progress")
 
 var running sync.Mutex
 
-// Exclusive runs fn while holding the same lock as Run, waiting for any
-// in-flight Run to finish first. Used by the startup pipeline so a
-// Refresh Schedule click or content poll can't overlap it.
+// TryReserveMaintenance defers an automatic update while a library mutation
+// is in flight and keeps new pipeline runs out until the worker finishes.
+func TryReserveMaintenance() (func(), bool) {
+	if !running.TryLock() {
+		return nil, false
+	}
+	return running.Unlock, true
+}
+
+// Exclusive holds the refresh lock so startup cannot overlap a later run.
 func Exclusive(fn func()) {
 	running.Lock()
 	defer running.Unlock()
@@ -90,8 +97,7 @@ func Run(ctx context.Context, db *sql.DB) (Result, error) {
 // RunAs is Run, reporting to status.Default as trigger (e.g.
 // status.TriggerPoll for the content-polling loop).
 func RunAs(ctx context.Context, db *sql.DB, trigger status.Trigger) (Result, error) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 
 	if !running.TryLock() {
 		return Result{}, ErrBusy
@@ -105,8 +111,7 @@ func RunAs(ctx context.Context, db *sql.DB, trigger status.Trigger) (Result, err
 // leave the guide and new ones appear. It waits for any run already in
 // progress rather than failing with ErrBusy.
 func Rescan(ctx context.Context, db *sql.DB) (Result, error) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 	if err := governor.Checkpoint(ctx); err != nil {
 		return Result{}, err
 	}
@@ -118,8 +123,7 @@ func Rescan(ctx context.Context, db *sql.DB) (Result, error) {
 // TryRescan is Rescan for an explicit admin request: it returns ErrBusy
 // instead of waiting when another run is in progress.
 func TryRescan(ctx context.Context, db *sql.DB) (Result, error) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 	if err := governor.Checkpoint(ctx); err != nil {
 		return Result{}, err
 	}
@@ -136,8 +140,7 @@ func TryRescan(ctx context.Context, db *sql.DB) (Result, error) {
 // ErrBusy if another run holds the lock, and does nothing (no error) when
 // no usable folder is configured.
 func PollOnce(ctx context.Context, db *sql.DB) (Result, error) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 	if err := governor.Checkpoint(ctx); err != nil {
 		return Result{}, err
 	}
@@ -265,8 +268,7 @@ func prepareLocked(ctx context.Context, db *sql.DB, mode scanMode) (res Result, 
 // RefreshLibrary performs the complete scheduled pipeline even with no new files:
 // metadata and rolling channel schedules still need maintenance on quiet libraries.
 func RefreshLibrary(ctx context.Context, db *sql.DB) (Result, error) {
-	ctx, release := governor.Library(ctx)
-	defer release()
+	ctx = governor.WithPriority(ctx, governor.PriorityLibrary)
 	if err := governor.Checkpoint(ctx); err != nil {
 		return Result{}, err
 	}

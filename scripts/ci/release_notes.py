@@ -196,8 +196,8 @@ def replace_changelog(body, changes):
     return prefix + START + '\n' + render_fragments([changes]) + '\n' + END + suffix
 
 
-def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_baseline=None, windows_source=None):
-    """Link this release’s installers and sources and preserve rerun/promotion identity."""
+def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_baseline=None):
+    """Link this release’s installers and preserve rerun and promotion identity."""
     changes = render_fragments([changes])
     for line in changes.split('\n\n' + KNOWN + '\n\n', 1)[1].splitlines():
         if line != '- ' + EMPTY['Known Issues'] and not re.fullmatch(
@@ -211,20 +211,12 @@ def release_body(repo, tag, sha, code, changes, candidate_tag=None, changelog_ba
     if candidate_tag:
         metadata += f'\nPromoted from: `{candidate_tag}`'
     url = f'https://github.com/{repo}/releases/download/{tag}'
-    source_link = ""
-    if windows_source is not None:
-        if not re.fullmatch(r"ffmpeg-[A-Za-z0-9.-]+-source\.tar\.xz", windows_source):
-            raise ValueError("Invalid Windows corresponding-source filename")
-        source_link = ('The Windows installer includes FFmpeg and FFprobe. '
-                       f'[Windows FFmpeg sources and build recipe]({url}/{windows_source}) '
-                       'are available as an optional download.\n\n')
     downloads = ('# Download Now\n\n'
-                 f'- [Windows Installer]({url}/AlreadyOn-{tag}-windows-x64.exe) (unsigned; Windows may warn about an unknown publisher)\n'
+                 f'- [Windows Installer]({url}/AlreadyOn-{tag}-windows-x64.exe)\n'
                  f'- [Linux .deb Installer]({url}/alreadyon_{tag}_amd64.deb)\n'
                  f'- [Linux .rpm Installer]({url}/alreadyon-{tag}.x86_64.rpm)\n'
                  f'- [Android Phone APK]({url}/alreadyon-android.apk)\n'
-                 f'- [Android TV APK]({url}/alreadyon-tv.apk)\n\n'
-                 f'{source_link}')
+                 f'- [Android TV APK]({url}/alreadyon-tv.apk)\n\n')
     # Keep downloads outside changelog markers so promotions generate links to
     # their own tag rather than inheriting a candidate’s asset URLs.
     return downloads + START + '\n' + changes + '\n' + END + '\n\n<!--\n' + metadata + '\n-->\n'

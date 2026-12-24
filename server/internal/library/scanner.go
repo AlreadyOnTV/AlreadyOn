@@ -88,6 +88,8 @@ func SetBackgroundGovernor(g *governor.Governor) { backgroundPool.Store(g) }
 // where nothing changed on disk makes no writes beyond touching
 // last_seen_unix, and re-probes no files.
 func (s *Scanner) Scan(ctx context.Context) (ScanResult, error) {
+	ctx, release := governor.Library(ctx)
+	defer release()
 	task, finish := activity.Default.Start("Library Scan", "media candidates", 0)
 	defer finish()
 	result := ScanResult{visited: make(map[int64]struct{}), activityTask: task}

@@ -302,8 +302,13 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.plan.outputs.tag }}
         run: |
+          # The selected source supplies the trust key. Legacy sources remain buildable.
+          update_args=()
+          if [ -n "${GITHUB_RUN_NUMBER:-}" ] && [ -s release-source/packaging/native-update-key.pub ]; then
+            update_args=(--update-build "$GITHUB_RUN_NUMBER" --update-public-key "$(cat release-source/packaging/native-update-key.pub)")
+          fi
           python3 release-source/scripts/package-native.py deb rpm \
-            --version "$VERSION_NAME" --output "$RUNNER_TEMP/android-assets"
+            --version "$VERSION_NAME" --output "$RUNNER_TEMP/android-assets" "${update_args[@]}"
       - name: Verify embedded versions and predecessor signing identity
         if: steps.plan.outputs.existing != 'true'
         env:

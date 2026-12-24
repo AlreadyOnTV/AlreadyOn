@@ -188,9 +188,9 @@ class ReleaseWorkflowContract(unittest.TestCase):
     def test_release_package_commands_pass_version_and_output_as_arguments(self):
         workflows = (
             ('build_publish.yml', 'candidate', 'Build exact native release packages',
-             'scripts/package-native.py', 'candidate'),
+             'scripts/package-native.py', 'candidate', 'packaging'),
             ('android_release.yml', 'promotion', 'Build Stable native packages from the selected source',
-             'release-source/scripts/package-native.py', 'android-assets'),
+             'release-source/scripts/package-native.py', 'android-assets', 'release-source/packaging'),
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -199,16 +199,24 @@ class ReleaseWorkflowContract(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
                        VERSION_NAME='26.12.02-nightly', RUNNER_TEMP=str(root / 'runner temp'),
-                       ARGUMENTS=str(root / 'arguments'))
-            for filename, job, name, script, output in workflows:
+                       ARGUMENTS=str(root / 'arguments'), GITHUB_RUN_NUMBER='52')
+            for filename, job, name, script, output, packaging in workflows:
                 with self.subTest(workflow=filename):
                     workflow = yaml.safe_load((ROOT / '.github/workflows' / filename).read_text())
                     command = next(step['run'] for step in workflow['jobs'][job]['steps']
                                    if step.get('name') == name)
-                    subprocess.run(['/bin/bash', '-euc', command], env=env, check=True)
+                    subprocess.run(['/bin/bash', '-euc', command], cwd=root, env=env, check=True)
+                    base_args = [script, 'deb', 'rpm', '--version', '26.12.02-nightly',
+                                 '--output', str(root / 'runner temp' / output)]
+                    self.assertEqual((root / 'arguments').read_text().splitlines(), base_args)
+                    # A selected source with the public key uses the same workflow sequence.
+                    public_key = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+                    key_path = root / packaging / 'native-update-key.pub'
+                    key_path.parent.mkdir(parents=True)
+                    key_path.write_text(public_key + '\n')
+                    subprocess.run(['/bin/bash', '-euc', command], cwd=root, env=env, check=True)
                     self.assertEqual((root / 'arguments').read_text().splitlines(),
-                                     [script, 'deb', 'rpm', '--version', '26.12.02-nightly',
-                                      '--output', str(root / 'runner temp' / output)])
+                                     base_args + ['--update-build', '52', '--update-public-key', public_key])
 
     def test_stable_dispatch_reuses_latest_nightly_image_and_source(self):
         stable = yaml.safe_load((ROOT / '.github/workflows/build_publish.yml').read_text())

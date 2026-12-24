@@ -10,6 +10,8 @@
 
 /* Page header --------------------------------------------------------- */
 
+.guide-header { flex-shrink: 0; }
+
 .page-header {
   display: flex;
   align-items: center;

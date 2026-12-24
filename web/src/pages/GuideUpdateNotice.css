@@ -1,0 +1,55 @@
+/* Full-width guide notice stays in normal flow so compact layouts can wrap. */
+.guide-update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.guide-update-notice-copy, .guide-update-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.guide-update-notice-copy span { font-size: .875rem; }
+.guide-update-notice-copy a { color: inherit; font-size: .875rem; text-underline-offset: .2em; }
+.guide-update-actions button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.guide-update-actions button.guide-update-primary {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+  font-weight: 700;
+}
+.guide-update-actions button:disabled { opacity: .65; cursor: wait; }
+.guide-update-actions button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.guide-update-dialog {
+  box-sizing: border-box;
+  width: min(450px, calc(100% - 32px));
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.guide-update-dialog::backdrop { background: rgb(0 0 0 / .7); }
+.guide-update-dialog h2 { margin: 0 0 12px; }
+.guide-update-dialog .guide-update-actions { justify-content: flex-end; margin-top: 20px; }
+.guide-update-error { font-weight: 700; }
+@media (max-width: 520px) {
+  .guide-update-notice { padding: 8px 12px; }
+  .guide-update-actions button { min-height: 44px; padding: 6px 9px; font-size: .8rem; }
+}

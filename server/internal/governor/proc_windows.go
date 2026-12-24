@@ -34,7 +34,7 @@ func ReadProc() (Sample, error) {
 	}
 	s.MemAvailable, s.MemTotal = available/1024, memTotal/1024
 	resourceReader.Lock()
-	s.DiskUtil, s.NetworkMbps = resourceReader.sampler.Read(time.Now())
+	s.DiskUtil, s.NetworkMbps, s.Disks = resourceReader.sampler.Read(time.Now())
 	resourceReader.Unlock()
 	return s, nil
 }

@@ -29,6 +29,7 @@ import { useUsers } from "../users/UsersContext";
 import { isBusy, useStartupStatus } from "../status/useStartupStatus";
 import StartupNotice from "../status/StartupNotice";
 import ProfileMenu from "./ProfileMenu";
+import GuideUpdateNotice from "./GuideUpdateNotice";
 import { Player } from "../playback/Player";
 import "./GuidePage.css";
 
@@ -301,7 +302,10 @@ function elapsedGuideSlotMs(stamp: number) {
     local.getMilliseconds();
 }
 
-export default function GuidePage() {
+export default function GuidePage({ dismissedUpdateId, onDismissUpdate }: {
+  dismissedUpdateId: string | null;
+  onDismissUpdate: (id: string) => void;
+}) {
   const { timeFormat } = useGuideSettings();
   const { currentUser } = useUsers();
   const audienceTier = currentUser.audienceTier;
@@ -834,7 +838,7 @@ export default function GuidePage() {
     // The profile menu own the keyboard while they are in use.
     if (
       target?.closest(
-        'select, input:not([type="range"]), textarea, dialog, .profile-menu',
+        'select, input:not([type="range"]), textarea, dialog, .profile-menu, .guide-update-notice',
       )
     )
       return;
@@ -983,12 +987,15 @@ export default function GuidePage() {
       }
       ref={pageRef}
     >
-      <div className="page-header" ref={pageHeaderRef}>
-        <div className="page-header-brand">
-          <Brand />
-        </div>
-        <div className="page-header-actions">
-          <ProfileMenu />
+      <div className="guide-header" ref={pageHeaderRef}>
+        <GuideUpdateNotice dismissedId={dismissedUpdateId} onDismiss={onDismissUpdate} />
+        <div className="page-header">
+          <div className="page-header-brand">
+            <Brand />
+          </div>
+          <div className="page-header-actions">
+            <ProfileMenu />
+          </div>
         </div>
       </div>
 
