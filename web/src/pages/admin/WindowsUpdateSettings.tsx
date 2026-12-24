@@ -6,9 +6,7 @@ type Automation = Policy & { available: boolean };
 const endpoint = '/api/admin/server-updates/automation';
 
 export default function WindowsUpdateSettings({ timeZone }: { timeZone?: string }) {
-  // Keep edits local until the owner explicitly saves the schedule.
-  const [saved, setSaved] = useState<Automation | null>(null);
-  const [draft, setDraft] = useState<Policy | null>(null);
+  const [policy, setPolicy] = useState<Automation | null>(null);
   const [status, setStatus] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -17,25 +15,23 @@ export default function WindowsUpdateSettings({ timeZone }: { timeZone?: string 
     void apiFetch(endpoint, { signal: controller.signal }).then(async response => {
       if (response.status === 404) return; // Older or unsigned Windows builds.
       if (!response.ok) throw new Error();
-      const policy: Automation = await response.json();
-      if (!controller.signal.aborted) {
-        setSaved(policy);
-        setDraft(policy);
-      }
+      const next: Automation = await response.json();
+      if (!controller.signal.aborted) setPolicy(next);
     }).catch(() => { if (!controller.signal.aborted) setStatus('Could not load Windows update settings.'); });
     return () => controller.abort();
   }, []);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft) return;
+    // Read the submitted values so browsers and remote-friendly WebViews use
+    // the same time format and validation.
     const fields = new FormData(event.currentTarget);
     setSaving(true);
     setStatus('');
     try {
-      const enabled = draft.enabled;
-      const windowStart = String(fields.get('windowStart') ?? draft.windowStart);
-      const windowEnd = String(fields.get('windowEnd') ?? draft.windowEnd);
+      const enabled = fields.has('enabled');
+      const windowStart = fields.get('windowStart');
+      const windowEnd = fields.get('windowEnd');
       const response = await apiFetch(endpoint, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -46,9 +42,7 @@ export default function WindowsUpdateSettings({ timeZone }: { timeZone?: string 
         setStatus(error || 'Could not save Windows update settings.');
         return;
       }
-      const policy: Automation = await response.json();
-      setSaved(policy);
-      setDraft(policy);
+      setPolicy(await response.json());
       setStatus('Windows update settings saved.');
     } catch {
       setStatus('Could not save Windows update settings.');
@@ -57,25 +51,23 @@ export default function WindowsUpdateSettings({ timeZone }: { timeZone?: string 
     }
   }
 
-  if (!saved || !draft) return status ? <p role="status">{status}</p> : null;
-  const dirty = saved.enabled !== draft.enabled || saved.windowStart !== draft.windowStart || saved.windowEnd !== draft.windowEnd;
-  return <form onSubmit={save} className="server-update-settings">
+  if (!policy) return status ? <p role="status">{status}</p> : null;
+  return <form key={`${policy.enabled}-${policy.windowStart}-${policy.windowEnd}`} onSubmit={save} className="server-update-settings">
     <h3>Automatic Windows Updates</h3>
     <p>During the maintenance window, AlreadyOn can install a verified update when playback, library maintenance and benchmarks are idle. The server restarts to apply it.</p>
-    {!saved.available && <p>A Windows administrator must run <code>alreadyon-server.exe enable-native-updates</code> before automatic updates can run.</p>}
+    {!policy.available && <p>A Windows administrator must run <code>alreadyon-server.exe enable-native-updates</code> before automatic updates can run.</p>}
     <label>
-      <input type="checkbox" checked={draft.enabled} disabled={saving || !saved.available && !draft.enabled}
-        onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />
+      <input name="enabled" type="checkbox" defaultChecked={policy.enabled} disabled={saving || !policy.available && !policy.enabled} />
       Enable automatic Windows updates
     </label>
     <div className="server-update-window">
-      <label>Window starts <input name="windowStart" type="time" required value={draft.windowStart} disabled={saving}
-        onInput={event => setDraft({ ...draft, windowStart: event.currentTarget.value })} /></label>
-      <label>Window ends <input name="windowEnd" type="time" required value={draft.windowEnd} disabled={saving}
-        onInput={event => setDraft({ ...draft, windowEnd: event.currentTarget.value })} /></label>
+      <label>Window starts <input name="windowStart" type="text" required pattern="[0-9]{2}:[0-9]{2}" maxLength={5} size={5}
+        defaultValue={policy.windowStart} disabled={saving} /></label>
+      <label>Window ends <input name="windowEnd" type="text" required pattern="[0-9]{2}:[0-9]{2}" maxLength={5} size={5}
+        defaultValue={policy.windowEnd} disabled={saving} /></label>
     </div>
-    <p>Times use the server clock{timeZone ? ` (${timeZone})` : ''}.</p>
-    <button type="submit" disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save Update Schedule'}</button>
+    <p>Enter times in 24-hour HH:MM format using the server clock{timeZone ? ` (${timeZone})` : ''}.</p>
+    <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save Update Schedule'}</button>
     {status && <p role="status">{status}</p>}
   </form>;
 }
