@@ -42,3 +42,34 @@ func TestDiskPressureDistinguishesBackgroundReads(t *testing.T) {
 		t.Fatal("disk ownership bypassed memory protection", got)
 	}
 }
+
+func TestResponsiveSolidStateIsNotConsideredContended(t *testing.T) {
+	const mb = 1 << 20
+	d := sampleDisk("nvme0n1", 95, 0, 3*mb, 0)
+	d.SolidState = true
+	d.ReadLatencyMS = nil
+	depth, write, flush := 2.5, 2.1, 4.2
+	d.QueueDepth, d.WriteLatencyMS, d.FlushLatencyMS = &depth, &write, &flush
+	if relieved, own := diskRelief(Sample{DiskUtil: 95, Disks: []metrics.DiskSample{d}}, nil); !relieved || own {
+		t.Fatal("responsive SSD should permit cooperative work", relieved, own)
+	}
+	// A separate busy spinning disk still requires attribution or backoff.
+	if relieved, _ := diskRelief(Sample{DiskUtil: 95, Disks: []metrics.DiskSample{d, sampleDisk("sda", 91, 100*mb, 0, 20)}}, nil); relieved {
+		t.Fatal("responsive SSD hid unrelated HDD pressure")
+	}
+	if relieved, own := diskRelief(Sample{DiskUtil: 98, Disks: []metrics.DiskSample{d, sampleDisk("sda", 98, 100*mb, 0, 20)}}, []backgroundDiskRead{{"sda", 100 * mb}}); !relieved || !own {
+		t.Fatal("responsive SSD and attributable HDD should proceed", relieved, own)
+	}
+	depth = 5
+	if relieved, _ := diskRelief(Sample{DiskUtil: 95, Disks: []metrics.DiskSample{d}}, nil); relieved {
+		t.Fatal("deep SSD queue ignored")
+	}
+	depth, flush = 2.5, 20
+	if relieved, _ := diskRelief(Sample{DiskUtil: 95, Disks: []metrics.DiskSample{d}}, nil); relieved {
+		t.Fatal("slow SSD flush ignored")
+	}
+	d.QueueDepth = nil
+	if relieved, _ := diskRelief(Sample{DiskUtil: 95, Disks: []metrics.DiskSample{d}}, nil); relieved {
+		t.Fatal("missing SSD telemetry bypassed the gate")
+	}
+}

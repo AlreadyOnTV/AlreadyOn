@@ -18,12 +18,20 @@ type DiskSample struct {
 	// Windows and unreadable/reset samples leave them unavailable.
 	ReadBytes, WriteBytes *uint64  `json:"-"`
 	ReadLatencyMS         *float64 `json:"-"`
+	WriteLatencyMS        *float64 `json:"-"`
+	FlushLatencyMS        *float64 `json:"-"`
+	QueueDepth            *float64 `json:"-"`
+	SolidState            bool     `json:"-"`
 }
 type diskReading struct {
 	identity                  string
 	busy                      uint64
 	readSectors, writeSectors uint64
 	readOps, readTime         uint64
+	writeOps, writeTime       uint64
+	flushOps, flushTime       uint64
+	weightedTime              uint64
+	flushValid                bool
 	query                     uint64 // Windows elapsed counter time; unused on Linux
 	at                        time.Time
 }
@@ -78,13 +86,19 @@ func (d *diskCounter) sample(now time.Time, devices map[string]string, raw strin
 		for _, field := range []struct {
 			index int
 			value *uint64
-		}{{3, &c.readOps}, {5, &c.readSectors}, {6, &c.readTime}, {9, &c.writeSectors}, {12, &c.busy}} {
+		}{{3, &c.readOps}, {5, &c.readSectors}, {6, &c.readTime}, {7, &c.writeOps}, {9, &c.writeSectors}, {10, &c.writeTime}, {12, &c.busy}, {13, &c.weightedTime}} {
 			value, err := strconv.ParseUint(f[field.index], 10, 64)
 			if err != nil {
 				valid = false
 				break
 			}
 			*field.value = value
+		}
+		if len(f) >= 20 {
+			var opsErr, timeErr error
+			c.flushOps, opsErr = strconv.ParseUint(f[18], 10, 64)
+			c.flushTime, timeErr = strconv.ParseUint(f[19], 10, 64)
+			c.flushValid = opsErr == nil && timeErr == nil
 		}
 		if valid {
 			counters[f[2]] = c
@@ -105,6 +119,22 @@ func (d *diskCounter) sample(now time.Time, devices map[string]string, raw strin
 					if cur.readOps > prev.readOps {
 						latency := float64(cur.readTime-prev.readTime) / float64(cur.readOps-prev.readOps)
 						p.ReadLatencyMS = &latency
+					}
+				}
+				// Weighted I/O time divided by elapsed time is average in-flight
+				// request count, distinct from the single-device busy percentage.
+				if cur.weightedTime >= prev.weightedTime && cur.writeOps >= prev.writeOps && cur.writeTime >= prev.writeTime && cur.readOps >= prev.readOps && cur.readTime >= prev.readTime {
+					if cur.writeOps > prev.writeOps {
+						latency := float64(cur.writeTime-prev.writeTime) / float64(cur.writeOps-prev.writeOps)
+						p.WriteLatencyMS = &latency
+					}
+					if cur.flushValid && prev.flushValid && cur.flushOps >= prev.flushOps && cur.flushTime >= prev.flushTime {
+						if cur.flushOps > prev.flushOps {
+							latency := float64(cur.flushTime-prev.flushTime) / float64(cur.flushOps-prev.flushOps)
+							p.FlushLatencyMS = &latency
+						}
+						depth := float64(cur.weightedTime-prev.weightedTime) / (1000 * elapsed)
+						p.QueueDepth = &depth
 					}
 				}
 			}

@@ -14,6 +14,50 @@ type backgroundDiskRead struct {
 	bytes uint64
 }
 
+// Fast, lightly queued solid-state storage can report 100% busy while still
+// serving I/O promptly. Preserve the pressure gate if latency or queue data
+// is missing, if any measured operation is slow, or if requests accumulate.
+func responsiveSolidState(d metrics.DiskSample) bool {
+	if !d.SolidState || d.ReadBytes == nil || d.WriteBytes == nil || d.QueueDepth == nil || *d.QueueDepth > 4 {
+		return false
+	}
+	measured := false
+	for _, latency := range []*float64{d.ReadLatencyMS, d.WriteLatencyMS, d.FlushLatencyMS} {
+		if latency != nil {
+			measured = true
+			if *latency > 10 {
+				return false
+			}
+		}
+	}
+	return measured
+}
+
+func diskNeedsRelief(d metrics.DiskSample) bool {
+	return d.Utilization != nil && *d.Utilization >= HighPercent && !responsiveSolidState(d)
+}
+
+// Return whether high busy time can be relieved and whether that decision was
+// based on background read ownership. A platform without detailed samples
+// continues using its conservative device-busy threshold.
+func diskRelief(sample Sample, reads []backgroundDiskRead) (relieved, own bool) {
+	if sample.DiskUtil < HighPercent {
+		return false, false
+	}
+	busy := false
+	for _, d := range sample.Disks {
+		if d.Utilization == nil || *d.Utilization < HighPercent {
+			continue
+		}
+		busy = true
+		if diskNeedsRelief(d) {
+			own = backgroundOwnsBusyDisks(sample.Disks, reads)
+			return own, own
+		}
+	}
+	return busy, false
+}
+
 func (g *Governor) backgroundDiskReadsLocked() []backgroundDiskRead {
 	var reads []backgroundDiskRead
 	for t := range g.tickets {
@@ -52,7 +96,7 @@ func backgroundOwnsBusyDisks(disks []metrics.DiskSample, reads []backgroundDiskR
 	byName := map[string]metrics.DiskSample{}
 	for _, d := range disks {
 		byName[d.Name] = d
-		if d.Utilization != nil && *d.Utilization >= HighPercent {
+		if diskNeedsRelief(d) {
 			group := owners[d.Name]
 			if group == "" {
 				return false

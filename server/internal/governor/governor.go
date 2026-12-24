@@ -474,9 +474,9 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		protected, allowance := cpuHeadroom(util, own, hostCores, g.cores)
 		g.allowance = allowance
 		reads := g.backgroundDiskReadsLocked()
-		ownDisk := backgroundOwnsBusyDisks(cur.Disks, reads)
+		allowBusyDisk, ownDisk := diskRelief(cur, reads)
 		swapLimited := swapPressure.update(prevSample, cur, elapsed)
-		g.limit = pressureReason(prevSample, cur, protected, swapLimited, ownDisk)
+		g.limit = pressureReason(prevSample, cur, protected, swapLimited, allowBusyDisk)
 		next := g.target
 		if g.limit != "" {
 			next, g.quiet = 0, 0
@@ -509,20 +509,20 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		}
 		g.mu.Unlock()
 		if report {
-			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, ownDisk, cur.NetworkMbps, reasonLabel(reason))
+			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (busy disk allowed: %t, background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, allowBusyDisk, ownDisk, cur.NetworkMbps, reasonLabel(reason))
 		}
 	}
 }
 
 // pressureReason applies host-wide backoff. Existing swapped-out pages alone
 // are not activity: only newly paged-in/out pages prevent background recovery.
-func pressureReason(prev, cur Sample, cpu float64, swapLimited, ownDisk bool) string {
+func pressureReason(prev, cur Sample, cpu float64, swapLimited, allowBusyDisk bool) string {
 	switch {
 	case cur.MemTotal > 0 && cur.MemAvailable*100 < cur.MemTotal*MinMemoryAvailablePercent:
 		return LimitRAM
 	case swapLimited:
 		return LimitSwap
-	case cur.DiskUtil >= 80 && !ownDisk:
+	case cur.DiskUtil >= 80 && !allowBusyDisk:
 		return LimitDisk
 	case cur.NetworkMbps >= 750:
 		return LimitNetwork
