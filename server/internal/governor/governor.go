@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
+	"github.com/alreadyonapp/alreadyon/server/internal/metrics"
 )
 
 const (
@@ -26,8 +27,10 @@ const (
 // IOWait) plus the memory figures at the moment it was read.
 type Sample struct {
 	Busy, Total, IOWait    uint64
+	Cores                  int
 	MemAvailable, MemTotal uint64
 	DiskUtil, NetworkMbps  float64
+	Disks                  []metrics.DiskSample
 	SwapIn, SwapOut        uint64
 }
 
@@ -100,13 +103,16 @@ type Governor struct {
 // Ticket is one running job's claim on the pool. The job may pause with it
 // (SIGSTOP) when it ranks below the target.
 type Ticket struct {
-	task    string
-	g       *Governor
-	prio    int
-	seq     uint64
-	pgid    int
-	stopped bool
-	cpu     time.Duration
+	task      string
+	g         *Governor
+	prio      int
+	seq       uint64
+	pgid      int
+	stopped   bool
+	cpu       time.Duration
+	readBytes uint64
+	readValid bool
+	readGroup string
 }
 
 type swapPressureState struct {
@@ -141,11 +147,11 @@ func (s *swapPressureState) update(prev, cur Sample, interval time.Duration) boo
 	return s.limited
 }
 
-// New creates the shared multicore background pool. One logical CPU's worth
-// of capacity remains outside the pool; this is a capacity reservation, not pinning.
+// New creates the shared multicore background pool. Governed work may use
+// spare CPU time while low OS scheduling priority protects competing work.
 func New(most int) *Governor {
 	cores := min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
-	g := newGovernor(cores, min(most, max(1, cores-1)))
+	g := newGovernor(cores, min(most, max(1, cores)))
 	g.budget = true
 	g.serialAnalysis = true
 	g.allowance = cpuCapacity(cores)
@@ -153,7 +159,7 @@ func New(most int) *Governor {
 }
 
 func cpuCapacity(cores int) float64 {
-	return min(float64(max(1, cores))*HighPercent/100, float64(max(1, cores-1)))
+	return float64(max(1, cores))
 }
 
 func newGovernor(cores, most int) *Governor {
@@ -338,6 +344,7 @@ func (t *Ticket) Attach(pgid int) func() {
 	t.stopped = false
 	// Charge from process birth, including CPU used before Attach runs.
 	t.cpu = 0
+	t.readBytes, t.readValid, t.readGroup = 0, true, ""
 	t.g.applyLocked()
 	t.g.mu.Unlock()
 	return func() {
@@ -456,13 +463,20 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		g.mu.Lock()
 		g.cpu = util
 		previousLimit := g.limit
-		// Subtract our measured subprocess CPU from total load before finding
-		// remaining headroom. Go/SQLite work is conservatively counted as host load.
+		// Attribute measured subprocess CPU before checking the external-pressure
+		// threshold. Unclassified Go/SQLite work remains protected demand.
 		own := g.charged.Seconds() / max(elapsed.Seconds(), .001)
 		g.charged = 0
-		g.allowance = min(cpuCapacity(g.cores), max(0, .8*float64(g.cores)-(util*float64(g.cores)/100-own)))
+		hostCores := cur.Cores
+		if hostCores <= 0 {
+			hostCores = g.cores
+		}
+		protected, allowance := cpuHeadroom(util, own, hostCores, g.cores)
+		g.allowance = allowance
+		reads := g.backgroundDiskReadsLocked()
+		ownDisk := backgroundOwnsBusyDisks(cur.Disks, reads)
 		swapLimited := swapPressure.update(prevSample, cur, elapsed)
-		g.limit = pressureReason(prevSample, cur, util, swapLimited)
+		g.limit = pressureReason(prevSample, cur, protected, swapLimited, ownDisk)
 		next := g.target
 		if g.limit != "" {
 			next, g.quiet = 0, 0
@@ -495,20 +509,20 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		}
 		g.mu.Unlock()
 		if report {
-			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%%, disk %.0f%%, network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, cur.DiskUtil, cur.NetworkMbps, reasonLabel(reason))
+			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, ownDisk, cur.NetworkMbps, reasonLabel(reason))
 		}
 	}
 }
 
 // pressureReason applies host-wide backoff. Existing swapped-out pages alone
 // are not activity: only newly paged-in/out pages prevent background recovery.
-func pressureReason(prev, cur Sample, cpu float64, swapLimited bool) string {
+func pressureReason(prev, cur Sample, cpu float64, swapLimited, ownDisk bool) string {
 	switch {
 	case cur.MemTotal > 0 && cur.MemAvailable*100 < cur.MemTotal*MinMemoryAvailablePercent:
 		return LimitRAM
 	case swapLimited:
 		return LimitSwap
-	case cur.DiskUtil >= 80:
+	case cur.DiskUtil >= 80 && !ownDisk:
 		return LimitDisk
 	case cur.NetworkMbps >= 750:
 		return LimitNetwork
@@ -516,6 +530,16 @@ func pressureReason(prev, cur Sample, cpu float64, swapLimited bool) string {
 		return LimitCPU
 	}
 	return ""
+}
+
+// Host CPU utilization spans the whole host even when a container has fewer
+// available CPUs. Attribute CPU-seconds using host capacity before bounding
+// the background allowance by the server's own logical CPU capacity.
+func cpuHeadroom(util, own float64, hostCores, serverCores int) (protected, allowance float64) {
+	host := cpuCapacity(hostCores)
+	protected = max(0, util-100*own/host)
+	allowance = min(cpuCapacity(serverCores), max(0, host*(1-protected/100)))
+	return protected, allowance
 }
 
 func swapActivityBytesPerSecond(prev, cur Sample, interval time.Duration) float64 {

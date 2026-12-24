@@ -2,6 +2,7 @@ package governor
 
 import (
 	"context"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -23,12 +24,12 @@ func TestResourceBoundaries(t *testing.T) {
 		{"network Mbps ceiling", Sample{NetworkMbps: 750}, 5, LimitNetwork},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := pressureReason(Sample{}, tc.sample, tc.cpu, false); got != tc.want {
+			if got := pressureReason(Sample{}, tc.sample, tc.cpu, false, false); got != tc.want {
 				t.Fatalf("%q != %q", got, tc.want)
 			}
 		})
 	}
-	if got := pressureReason(Sample{SwapOut: 42}, Sample{SwapOut: 42}, 5, false); got != "" {
+	if got := pressureReason(Sample{SwapOut: 42}, Sample{SwapOut: 42}, 5, false, false); got != "" {
 		t.Fatal("historical swap blocks work")
 	}
 }
@@ -49,7 +50,7 @@ func TestSwapPressureRequiresSustainedPagingRate(t *testing.T) {
 			got := ""
 			for range swapPressureSamples {
 				limited := state.update(Sample{}, Sample{SwapOut: tc.pages}, tc.interval)
-				got = pressureReason(Sample{}, Sample{SwapOut: tc.pages}, 5, limited)
+				got = pressureReason(Sample{}, Sample{SwapOut: tc.pages}, 5, limited, false)
 			}
 			if got != tc.want {
 				t.Fatalf("pressure reason %q, want %q", got, tc.want)
@@ -70,14 +71,40 @@ func TestSwapPressureRequiresSustainedPagingRate(t *testing.T) {
 		t.Fatal("sustained quiet samples did not release swap pressure")
 	}
 }
-func TestCPUReservation(t *testing.T) {
+func TestFullIdleCPUCapacity(t *testing.T) {
 	for _, tc := range []struct {
 		cores int
 		want  float64
-	}{{1, .8}, {2, 1}, {4, 3}, {8, 6.4}, {32, 25.6}} {
+	}{{1, 1}, {2, 2}, {4, 4}, {8, 8}, {32, 32}} {
 		if got := cpuCapacity(tc.cores); got != tc.want {
 			t.Fatalf("%d CPUs: %f != %f", tc.cores, got, tc.want)
 		}
+	}
+}
+
+func TestCPUHeadroomProtectsExternalDemand(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		util, own            float64
+		host, server         int
+		protected, allowance float64
+		limit                string
+	}{
+		{"self-saturation", 100, 4, 4, 4, 0, 4, ""},
+		{"shared compute", 100, 2, 4, 4, 50, 2, ""},
+		{"external pressure", 100, .8, 4, 4, 80, .8, LimitCPU},
+		{"container CPU subset", 100, 2, 8, 2, 75, 2, ""},
+		{"unaligned counter clamp", 20, 2, 4, 4, 0, 4, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			protected, allowance := cpuHeadroom(tc.util, tc.own, tc.host, tc.server)
+			if math.Abs(protected-tc.protected) > .0001 || math.Abs(allowance-tc.allowance) > .0001 {
+				t.Fatalf("protected %.2f allowance %.2f", protected, allowance)
+			}
+			if got := pressureReason(Sample{}, Sample{}, protected, false, false); got != tc.limit {
+				t.Fatalf("limit %q, want %q", got, tc.limit)
+			}
+		})
 	}
 }
 func TestCheckpointCancellationAndRecovery(t *testing.T) {

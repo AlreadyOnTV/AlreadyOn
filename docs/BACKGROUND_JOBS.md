@@ -12,6 +12,8 @@ Keyframe and enabled loudness analysis have lowest priority. One analysis subpro
 
 Health, authentication, metrics, playback cleanup, DNS and certificate services continue independently. Resource-pressure and CPU-budget controls remain active; priority does not bypass them.
 
+The CPU budget uses idle capacity up to the server's available logical CPU count. Measured background subprocess CPU is excluded from protected demand; at 80% protected host CPU the pool yields. Unclassified server work remains protected. On Linux, when a busy disk is attributable to dominant background reads on its known physical backing devices, those reads may continue at idle I/O priority. Significant competing reads or writes, high read latency, unrelated busy disks and incomplete attribution retain the disk gate. Windows retains physical disk pressure gating until equivalent attribution is available. RAM and sustained swap protection, foreground reservations, benchmark ordering and the existing single analysis lane remain in effect.
+
 ## Loudness Detection
 
 When Loudness Detection is enabled, background analysis measures the complete stereo downmix of every source audio track using EBU R128. The selected track receives a fixed gain toward -16 LUFS and peak limiting with AAC headroom, including after seeks and quality changes. Measured audio is encoded as stereo AAC. Pending, failed and silent tracks play at their source level. Previously complete first-track measurements are reused; opening-sample results are queued for full analysis. Disabling normalization restores source levels at the next tune or programme transition. Commercial volume offsets apply after normalization.

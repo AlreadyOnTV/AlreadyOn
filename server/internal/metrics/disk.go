@@ -14,12 +14,18 @@ import (
 type DiskSample struct {
 	Name        string   `json:"name"`
 	Utilization *float64 `json:"utilization"`
+	// These interval counters are used internally for background read ownership.
+	// Windows and unreadable/reset samples leave them unavailable.
+	ReadBytes, WriteBytes *uint64  `json:"-"`
+	ReadLatencyMS         *float64 `json:"-"`
 }
 type diskReading struct {
-	identity string
-	busy     uint64
-	query    uint64 // Windows elapsed counter time; unused on Linux
-	at       time.Time
+	identity                  string
+	busy                      uint64
+	readSectors, writeSectors uint64
+	readOps, readTime         uint64
+	query                     uint64 // Windows elapsed counter time; unused on Linux
+	at                        time.Time
 }
 type diskCounter struct{ previous map[string]diskReading }
 
@@ -58,7 +64,7 @@ func physicalDisks(root string) map[string]string {
 	return out
 }
 func (d *diskCounter) sample(now time.Time, devices map[string]string, raw string) []DiskSample {
-	counters := map[string]uint64{}
+	counters := map[string]diskReading{}
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 14 {
@@ -67,22 +73,43 @@ func (d *diskCounter) sample(now time.Time, devices map[string]string, raw strin
 		if _, ok := devices[f[2]]; !ok {
 			continue
 		}
-		busy, err := strconv.ParseUint(f[12], 10, 64)
-		if err == nil {
-			counters[f[2]] = busy
+		var c diskReading
+		valid := true
+		for _, field := range []struct {
+			index int
+			value *uint64
+		}{{3, &c.readOps}, {5, &c.readSectors}, {6, &c.readTime}, {9, &c.writeSectors}, {12, &c.busy}} {
+			value, err := strconv.ParseUint(f[field.index], 10, 64)
+			if err != nil {
+				valid = false
+				break
+			}
+			*field.value = value
+		}
+		if valid {
+			counters[f[2]] = c
 		}
 	}
 	next := map[string]diskReading{}
 	out := make([]DiskSample, 0, len(devices))
 	for name, identity := range devices {
 		p := DiskSample{Name: name}
-		if busy, ok := counters[name]; ok {
+		if cur, ok := counters[name]; ok {
 			prev, exists := d.previous[name]
 			elapsed := now.Sub(prev.at).Seconds()
-			if exists && prev.identity == identity && elapsed > 0 && elapsed <= 30 && busy >= prev.busy {
-				p.Utilization = percent(float64(busy-prev.busy) / 10 / elapsed)
+			if exists && prev.identity == identity && elapsed > 0 && elapsed <= 30 && cur.busy >= prev.busy {
+				p.Utilization = percent(float64(cur.busy-prev.busy) / 10 / elapsed)
+				if cur.readSectors >= prev.readSectors && cur.writeSectors >= prev.writeSectors && cur.readOps >= prev.readOps && cur.readTime >= prev.readTime {
+					read, write := (cur.readSectors-prev.readSectors)*512, (cur.writeSectors-prev.writeSectors)*512
+					p.ReadBytes, p.WriteBytes = &read, &write
+					if cur.readOps > prev.readOps {
+						latency := float64(cur.readTime-prev.readTime) / float64(cur.readOps-prev.readOps)
+						p.ReadLatencyMS = &latency
+					}
+				}
 			}
-			next[name] = diskReading{identity: identity, busy: busy, at: now}
+			cur.identity, cur.at = identity, now
+			next[name] = cur
 		}
 		out = append(out, p)
 	}
@@ -99,8 +126,9 @@ type ResourceSampler struct {
 	network networkCounter
 }
 
-func (s *ResourceSampler) Read(now time.Time) (disk, network float64) {
-	for _, d := range s.disks.read(now) {
+func (s *ResourceSampler) Read(now time.Time) (disk, network float64, disks []DiskSample) {
+	disks = s.disks.read(now)
+	for _, d := range disks {
 		if d.Utilization != nil {
 			disk = max(disk, *d.Utilization)
 		}
