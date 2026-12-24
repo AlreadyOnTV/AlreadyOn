@@ -46,10 +46,36 @@ class AndroidReleaseTests(unittest.TestCase):
     def test_changelog_uses_nightly_or_stable_for_nightly_and_only_stable_for_stable(self):
         entries = [{'tag_name': tag, 'draft': False} for tag in
                    ('26.11.10-stable', '26.11.14-nightly', '26.11.15-nightly')]
-        self.assertEqual(release.changelog_baseline(entries, '26.11.15-stable'), '26.11.10-stable')
-        self.assertEqual(release.changelog_baseline(entries, '26.11.15-nightly'), '26.11.14-nightly')
-        entries.append({'tag_name': '26.11.14-stable', 'draft': False})
-        self.assertEqual(release.changelog_baseline(entries, '26.11.15-nightly'), '26.11.14-stable')
+        reachable = '\n'.join(entry['tag_name'] for entry in entries)
+        with patch.object(release, 'run', return_value=reachable) as git:
+            self.assertEqual(release.changelog_baseline(entries, '26.11.15-stable', SHA), '26.11.10-stable')
+            self.assertEqual(release.changelog_baseline(entries, '26.11.15-nightly', SHA), '26.11.14-nightly')
+            git.assert_called_with('git', 'tag', '--merged', SHA)
+            entries.append({'tag_name': '26.11.14-stable', 'draft': False})
+            git.return_value += '\n26.11.14-stable'
+            self.assertEqual(release.changelog_baseline(entries, '26.11.15-nightly', SHA), '26.11.14-stable')
+
+    def test_changelog_skips_a_dev_nightly_across_a_squash_merge(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args, **kwargs):
+                return subprocess.check_output(['git', '-C', repo, '-c', 'user.name=Fixture',
+                                                '-c', 'user.email=fixture@example.invalid', *args],
+                                               text=True, **kwargs).strip()
+
+            git('init', '--bare', '--quiet')
+            tree = git('mktree', input='')
+            prior_main = git('commit-tree', tree, '-m', 'Prior main release')
+            dev = git('commit-tree', tree, '-p', prior_main, '-m', 'Development Nightly')
+            main = git('commit-tree', tree, '-p', prior_main, '-m', 'Squash the development changes')
+            git('tag', '26.12.21-nightly', prior_main)
+            git('tag', '26.12.23-nightly', dev)
+            entries = [{'tag_name': tag, 'draft': False} for tag in ('26.12.21-nightly', '26.12.23-nightly')]
+
+            # The same published dev tag is a valid predecessor on dev only.
+            with patch.object(release, 'run', side_effect=lambda _, *args: git(*args)):
+                self.assertEqual(release.changelog_baseline(entries, '26.12.24-nightly', main), '26.12.21-nightly')
+                self.assertEqual(release.changelog_baseline(entries, '26.12.24-nightly', dev), '26.12.23-nightly')
+                self.assertEqual(release.changelog_baseline(entries, '26.12.24-stable', main), '26.12.21-nightly')
 
     def test_manifest_binds_exact_source_phone_tv_and_checksums(self):
         with tempfile.TemporaryDirectory() as temp:

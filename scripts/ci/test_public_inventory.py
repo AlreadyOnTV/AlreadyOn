@@ -41,7 +41,8 @@ class PublicInventory(unittest.TestCase):
             manifest['subjects'][name] = {'name': subject, 'sha256': checksum}
         (directory / 'sbom-manifest.json').write_text(json.dumps(manifest))
         with patch.object(release, 'publish'), patch.object(release, 'releases', return_value=[]), \
-            patch.object(release, 'require_tested_image'), \
+                patch.object(release, 'require_tested_image'), \
+                patch.object(release, 'changelog_baseline', return_value=None), \
                 patch.object(release, 'candidate_changes', return_value='# New Features\n\n- Synthetic feature.'):
             release.candidate('owner/repo', '26.10.11-nightly', SHA, 200000001, directory,
                       nightly=True)

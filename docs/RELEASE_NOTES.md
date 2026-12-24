@@ -16,7 +16,7 @@ PR validation checks the section. The trusted Dependabot router supplies a maint
 
 ## Generate a candidate
 
-The helper compares the predecessor tag and candidate SHA by Git ancestry. Nightly compares with the previous Nightly or Stable, whichever came last. Stable compares with the previous Stable, falling back to the prior dated release without a channel predecessor.
+The helper selects a published predecessor tag reachable from the exact candidate SHA. Nightly compares with the latest eligible Nightly or Stable from an earlier date. Stable compares with the latest eligible Stable from an earlier date, falling back to a prior dated release. A manual `dev` Nightly whose tag is outside `main` history after a squash merge is skipped when generating notes from `main`.
 
 A PR is included only when its merged commit is in the range. Notes are copied verbatim in ascending PR number and original bullet order. Missing or malformed sections fail generation with the PR number. Titles, labels, diffs and direct commits do not supply release bullets. Describe direct development commits in their promotion PR.
 

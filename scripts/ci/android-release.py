@@ -88,11 +88,15 @@ def tag_version_code(entry):
     return int(match[1])
 
 
-def changelog_baseline(entries, tag):
-    """Current channels compare against their own predecessor; retain legacy stage rules."""
+def changelog_baseline(entries, tag, sha):
+    """Choose a reachable predecessor according to channel and date rules."""
     current = stage_tag(tag)
     if current is None:
         raise ValueError("Invalid release stage tag")
+    # A manual dev Nightly can be published before its changes are squash-merged
+    # into main. Its tag is then valid, but cannot bound a changelog on main.
+    reachable = set(run("git", "tag", "--merged", sha).splitlines())
+    entries = [entry for entry in entries if entry["tag_name"] in reachable]
     if current[1] in {'nightly', 'stable'}:
         prior = [(parsed[0], parsed[1] == 'stable', entry['tag_name']) for entry in entries
                  if not entry.get('draft', False)
@@ -425,7 +429,7 @@ def candidate(repo, tag, sha, code, directory, *, direct_stable=False, predecess
         for name in (*ASSETS[0:1], ASSETS[2], ASSETS[3], *native_assets(directory), *windows_assets(directory))))
     verify_assets(directory, sha)
     entries = releases(repo)
-    baseline_tag = changelog_baseline(entries, tag)
+    baseline_tag = changelog_baseline(entries, tag, sha)
     changes = (promotion_changes(predecessor.get("body") or "", generated_changes(repo, sha, baseline_tag))
                if predecessor and release_source(predecessor) == sha
                else candidate_changes(repo, entries, tag, sha, baseline_tag,
