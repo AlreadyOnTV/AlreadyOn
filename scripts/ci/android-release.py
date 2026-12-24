@@ -430,11 +430,9 @@ def candidate(repo, tag, sha, code, directory, *, direct_stable=False, predecess
                if predecessor and release_source(predecessor) == sha
                else candidate_changes(repo, entries, tag, sha, baseline_tag,
                                       allow_source_replacement=nightly))
-    windows_source = next((name for name in windows_assets(directory) if name.endswith("-source.tar.xz")), None)
-    notes = (release_body(repo, tag, sha, code, changes, candidate_tag=predecessor["tag_name"],
-                          changelog_baseline=baseline_tag, windows_source=windows_source)
-             if predecessor else release_body(repo, tag, sha, code, changes, changelog_baseline=baseline_tag,
-                                               windows_source=windows_source))
+    notes = release_body(repo, tag, sha, code, changes,
+                         candidate_tag=predecessor["tag_name"] if predecessor else None,
+                         changelog_baseline=baseline_tag)
     publish_now = bool(predecessor) or parsed[1] in {"nightly", "stable"}
     publish(repo, tag, sha, directory, notes, not direct_stable, publish_now=publish_now,
             replace=nightly or direct_stable)

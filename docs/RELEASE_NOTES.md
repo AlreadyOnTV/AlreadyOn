@@ -4,7 +4,7 @@ Release descriptions live in GitHub Releases; PRs and issues supply content. Do 
 
 Titles are only `YY.MM.DD-nightly` or `YY.MM.DD-stable`. Preserve installed APK versions, exact signed artifacts and hidden provenance. Historical alpha/RC releases remain unchanged.
 
-Descriptions start with `# Download Now`, listing Windows Installer (explicitly unsigned), Linux .deb Installer, Linux .rpm Installer, Android Phone APK and Android TV APK in that order. Below the list, note that the installer includes FFmpeg/FFprobe; link their sources and build recipe as an optional download.
+Descriptions start with `# Download Now`, listing Windows Installer, Linux .deb Installer, Linux .rpm Installer, Android Phone APK and Android TV APK in that order. The matching Windows FFmpeg source archive and build recipe are available in the release’s Assets. The [Windows release guide](WINDOWS_RELEASES.md) covers installer signing status.
 
 Follow with `## Changes` and `# Known Issues`. Known issues link exact GitHub issue titles. Empty sections say “No changes in this release.” and “No known issues are currently listed for this release.”
 
