@@ -29,6 +29,7 @@ import { useUsers } from "../users/UsersContext";
 import { isBusy, useStartupStatus } from "../status/useStartupStatus";
 import StartupNotice from "../status/StartupNotice";
 import ProfileMenu from "./ProfileMenu";
+import GuideUpdateNotice from "./GuideUpdateNotice";
 import { Player } from "../playback/Player";
 import "./GuidePage.css";
 
@@ -834,7 +835,7 @@ export default function GuidePage() {
     // The profile menu own the keyboard while they are in use.
     if (
       target?.closest(
-        'select, input:not([type="range"]), textarea, dialog, .profile-menu',
+        'select, input:not([type="range"]), textarea, dialog, .profile-menu, .guide-update-notice',
       )
     )
       return;
@@ -983,12 +984,15 @@ export default function GuidePage() {
       }
       ref={pageRef}
     >
-      <div className="page-header" ref={pageHeaderRef}>
-        <div className="page-header-brand">
-          <Brand />
-        </div>
-        <div className="page-header-actions">
-          <ProfileMenu />
+      <div className="guide-header" ref={pageHeaderRef}>
+        <GuideUpdateNotice />
+        <div className="page-header">
+          <div className="page-header-brand">
+            <Brand />
+          </div>
+          <div className="page-header-actions">
+            <ProfileMenu />
+          </div>
         </div>
       </div>
 

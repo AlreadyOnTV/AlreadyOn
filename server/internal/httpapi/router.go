@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	httpSwagger "github.com/swaggo/http-swagger/v2"
@@ -60,6 +61,7 @@ func NewRouterWithSessionCookie(webDir, uploadDir string, db *sql.DB, cookieName
 	mux.HandleFunc("POST /api/settings/loudness/run", handleLoudness(db))
 	mux.HandleFunc("GET /api/server/details", handleServerDetails(db))
 	mux.HandleFunc("GET /api/admin/server-updates", handleServerUpdateIdentity())
+	registerGuideUpdateNotice(mux, db, sync.OnceValue(newGuideUpdateBackend), time.Now)
 	mux.HandleFunc("GET /api/server/metrics", handleServerMetrics(db))
 	for _, p := range playbackHandlers {
 		p.register(mux)

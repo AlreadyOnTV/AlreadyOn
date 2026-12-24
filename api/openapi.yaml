@@ -3385,6 +3385,76 @@ paths:
                     description: Installed native release channel when known; otherwise empty
         "401": { description: Authentication required }
         "403": { description: Server administrator required }
+  /api/admin/server-updates/notice:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Get the visible native server upgrade for the owner
+      responses:
+        "200":
+          description: The compatible actionable upgrade, or null when unavailable or dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [update]
+                properties:
+                  update:
+                    type: object
+                    nullable: true
+                    required: [id, version]
+                    properties:
+                      id: { type: string, description: Opaque candidate identity }
+                      version: { type: string }
+                      simulated: { type: boolean, description: Isolated test fixture }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "503": { description: Upgrade availability could not be checked }
+  /api/admin/server-updates/dismiss:
+    post:
+      x-alreadyon-roles: [owner]
+      summary: Dismiss a native upgrade or snooze notices for 30 days
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+                snooze: { type: boolean, default: false }
+      responses:
+        "204": { description: Preference saved for the owner across devices }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "409": { description: Candidate is stale or unavailable }
+  /api/admin/server-updates/apply:
+    post:
+      x-alreadyon-roles: [owner]
+      summary: Confirm the exact available native server upgrade
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+      responses:
+        "202":
+          description: Upgrade request accepted by the native updater or isolated simulator
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: { type: string }
+                  simulated: { type: boolean }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "409": { description: Candidate is stale, unavailable or could not be started }
   /api/server/details:
     get:
       x-alreadyon-roles: [owner, viewer]
