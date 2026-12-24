@@ -47,13 +47,12 @@ func visibleGuideUpdate(ctx context.Context, db *sql.DB, candidate *guideUpdateC
 	if candidate == nil {
 		return nil, nil
 	}
-	var dismissed string
 	var until int64
-	err := db.QueryRowContext(ctx, `SELECT dismissed_candidate, snoozed_until FROM server_update_notices WHERE user_id=?`, userID).Scan(&dismissed, &until)
+	err := db.QueryRowContext(ctx, `SELECT snoozed_until FROM server_update_notices WHERE user_id=?`, userID).Scan(&until)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if dismissed == candidate.ID || until > now.Unix() {
+	if until > now.Unix() {
 		return nil, nil
 	}
 	return candidate, nil
@@ -69,8 +68,7 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			var body struct {
-				ID     string `json:"id"`
-				Snooze bool   `json:"snooze,omitempty"`
+				ID string `json:"id"`
 			}
 			if operation != "notice" && !decodeStrict(w, r, &body) {
 				return
@@ -103,12 +101,8 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 				writeJSON(w, http.StatusAccepted, result)
 				return
 			}
-			if body.Snooze {
-				// Store an absolute interval so devices in different time zones agree.
-				_, err = db.ExecContext(r.Context(), `INSERT INTO server_update_notices (user_id, snoozed_until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET snoozed_until=excluded.snoozed_until`, owner.ID, now().Add(30*24*time.Hour).Unix())
-			} else {
-				_, err = db.ExecContext(r.Context(), `INSERT INTO server_update_notices (user_id, dismissed_candidate) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET dismissed_candidate=excluded.dismissed_candidate`, owner.ID, candidate.ID)
-			}
+			// Store an absolute interval so devices in different time zones agree.
+			_, err = db.ExecContext(r.Context(), `INSERT INTO server_update_notices (user_id, snoozed_until) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET snoozed_until=excluded.snoozed_until`, owner.ID, now().Add(30*24*time.Hour).Unix())
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, "could not save your update preference")
 				return
@@ -117,6 +111,6 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 		}
 	}
 	mux.HandleFunc("GET /api/admin/server-updates/notice", action("notice"))
-	mux.HandleFunc("POST /api/admin/server-updates/dismiss", action("dismiss"))
+	mux.HandleFunc("POST /api/admin/server-updates/snooze", action("snooze"))
 	mux.HandleFunc("POST /api/admin/server-updates/apply", action("apply"))
 }

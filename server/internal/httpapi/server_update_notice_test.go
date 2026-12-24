@@ -44,7 +44,7 @@ func TestGuideUpdateNoticeOwnerActions(t *testing.T) {
 	if w := request("GET", "notice", "", auth.RoleOwner); w.Code != 200 || !strings.Contains(w.Body.String(), source.candidate.ID) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	for _, op := range []string{"notice", "dismiss", "apply"} {
+	for _, op := range []string{"notice", "snooze", "apply"} {
 		method := "POST"
 		if op == "notice" {
 			method = "GET"
@@ -59,14 +59,7 @@ func TestGuideUpdateNoticeOwnerActions(t *testing.T) {
 	if w := request("POST", "apply", `{"id":"candidate-1"}`, auth.RoleOwner); w.Code != http.StatusAccepted || source.started != 1 {
 		t.Fatal(w.Code, source.started)
 	}
-	if w := request("POST", "dismiss", `{"id":"candidate-1"}`, auth.RoleOwner); w.Code != http.StatusNoContent {
-		t.Fatal(w.Code, w.Body.String())
-	}
-	if w := request("GET", "notice", "", auth.RoleOwner); !strings.Contains(w.Body.String(), `"update":null`) {
-		t.Fatal(w.Body.String())
-	}
-	source.candidate.ID = "candidate-2"
-	if w := request("GET", "notice", "", auth.RoleOwner); !strings.Contains(w.Body.String(), "candidate-2") {
+	if w := request("GET", "notice", "", auth.RoleOwner); !strings.Contains(w.Body.String(), "candidate-1") {
 		t.Fatal(w.Body.String())
 	}
 	// Even a configured candidate source cannot activate a Docker install.
@@ -74,7 +67,7 @@ func TestGuideUpdateNoticeOwnerActions(t *testing.T) {
 	if w := request("GET", "notice", "", auth.RoleOwner); !strings.Contains(w.Body.String(), `"update":null`) {
 		t.Fatal(w.Body.String())
 	}
-	if w := request("POST", "apply", `{"id":"candidate-2"}`, auth.RoleOwner); w.Code != http.StatusConflict || source.started != 1 {
+	if w := request("POST", "apply", `{"id":"candidate-1"}`, auth.RoleOwner); w.Code != http.StatusConflict || source.started != 1 {
 		t.Fatal(w.Code, source.started)
 	}
 }

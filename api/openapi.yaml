@@ -3391,7 +3391,7 @@ paths:
       summary: Get the visible native server upgrade for the owner
       responses:
         "200":
-          description: The compatible actionable upgrade, or null when unavailable or dismissed
+          description: The compatible actionable upgrade, or null when unavailable or snoozed
           content:
             application/json:
               schema:
@@ -3409,10 +3409,10 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Server owner required }
         "503": { description: Upgrade availability could not be checked }
-  /api/admin/server-updates/dismiss:
+  /api/admin/server-updates/snooze:
     post:
       x-alreadyon-roles: [owner]
-      summary: Dismiss a native upgrade or snooze notices for 30 days
+      summary: Snooze native upgrade notices for 30 days
       requestBody:
         required: true
         content:
@@ -3422,7 +3422,6 @@ paths:
               required: [id]
               properties:
                 id: { type: string }
-                snooze: { type: boolean, default: false }
       responses:
         "204": { description: Preference saved for the owner across devices }
         "401": { description: Authentication required }

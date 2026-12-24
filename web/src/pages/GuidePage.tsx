@@ -302,7 +302,10 @@ function elapsedGuideSlotMs(stamp: number) {
     local.getMilliseconds();
 }
 
-export default function GuidePage() {
+export default function GuidePage({ dismissedUpdateId, onDismissUpdate }: {
+  dismissedUpdateId: string | null;
+  onDismissUpdate: (id: string) => void;
+}) {
   const { timeFormat } = useGuideSettings();
   const { currentUser } = useUsers();
   const audienceTier = currentUser.audienceTier;
@@ -985,7 +988,7 @@ export default function GuidePage() {
       ref={pageRef}
     >
       <div className="guide-header" ref={pageHeaderRef}>
-        <GuideUpdateNotice />
+        <GuideUpdateNotice dismissedId={dismissedUpdateId} onDismiss={onDismissUpdate} />
         <div className="page-header">
           <div className="page-header-brand">
             <Brand />
