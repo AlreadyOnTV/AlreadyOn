@@ -14,7 +14,7 @@ The web UI, API, database schema and library behavior are the same everywhere. O
 
 Server administration shows the installation type detected from the running executable and host package or service registration, and the installed Stable or Nightly channel when recorded by the native build. Copied binaries and development previews may appear as unsupported installations. The owner-only `GET /api/admin/server-updates` endpoint returns this identity and the full running source revision when available. Native builds with discovery support can show a signed, compatible upgrade in the owner’s guide. See [native server update discovery](SERVER_UPDATES.md) for eligibility and release metadata.
 
-The WebUI guide has an owner-only notice for actionable native DEB, RPM and Windows upgrades. **Update Now** asks for confirmation because installation interrupts streams. **Dismiss** hides the offered candidate until the app or website reloads. **Dismiss for 30 Days** snoozes upgrade notices across the owner's devices. Docker and unsupported installations have no guide notice. The notice requires a trusted native update provider, which will be added with the package and installer workflows.
+The WebUI guide has an owner-only notice for signed native DEB, RPM and Windows upgrades. **Update Now** asks for confirmation because installation interrupts streams. **Dismiss** hides the offered candidate until the app or website reloads. **Dismiss for 30 Days** snoozes upgrade notices across the owner's devices. Docker and unsupported installations have no guide notice. The native update guide covers enabling installation and scheduling automatic updates on Windows.
 
 ## Where platform code lives
 
