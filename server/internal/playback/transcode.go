@@ -480,7 +480,7 @@ func (r Runner) run(ctx context.Context, j Job) error {
 				return errors.New("playback: FFmpeg produced no playlist")
 			}
 			if !originCaptured {
-				if _, err := captureHLSOrigin(j.OutputDir); err != nil {
+				if _, err := captureHLSOrigin(j.OutputDir, false); err != nil {
 					return err
 				}
 			}
@@ -507,7 +507,7 @@ func (r Runner) run(ctx context.Context, j Job) error {
 			}
 			if !originCaptured {
 				var err error
-				originCaptured, err = captureHLSOrigin(j.OutputDir)
+				originCaptured, err = captureHLSOrigin(j.OutputDir, true)
 				if err != nil {
 					return stop(err)
 				}

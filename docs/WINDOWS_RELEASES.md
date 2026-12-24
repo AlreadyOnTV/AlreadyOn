@@ -26,6 +26,8 @@ CI caches by recipe/dependency hash and verifies cached bytes and source content
 
 Read-only PR validation builds an installer from exact source, vets Windows code, scans the payload and tests counters plus installation, upgrade and data-preserving uninstall on disposable Windows runners. Synthetic media checks cover encoding, probing, thumbnails, HDR and AV1. The local Windows 11 VM complements hosted validation; never run destructive installer tests against its existing account or database.
 
+Playback validation checks that a temporary Windows sharing violation during playlist replacement delays HLS timing capture until the next poll or FFmpeg exit. A sharing violation on the final read still fails the worker.
+
 Both release channels require clean source, matching versions, explicit unsigned status, corresponding-source content verification and successful runtime/scanner gates. `windows-release.json` binds those identities; release `SHA256SUMS` includes the installer and source archive. Source materials are published alongside each installer, not left solely in expiring CI artifacts or a prunable base-image cache.
 
 Each uploading job exposes its attempt-specific artifact name as a job output, and callers consume that output. Re-running only failed publication jobs therefore reuses the validated Windows artifact instead of looking for an upload from the new attempt.
