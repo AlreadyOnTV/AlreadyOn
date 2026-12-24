@@ -93,6 +93,8 @@ def stage(root, version, revision, *, prebuilt, media_directory, update=None):
     document = stage_ffmpeg(media_directory, root)
     dirty = native.source_dirty()
     stamp = {"source_revision": revision, "version": version, "source_dirty": dirty, "ffmpeg": document["version"]}
+    if update:
+        stamp["update_build"] = update["update_build"]
     (root / "build.json").write_text(json.dumps(stamp, indent=2) + "\n")
     return stamp
 

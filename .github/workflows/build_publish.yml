@@ -196,8 +196,13 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.select.outputs.release_date }}-nightly
         run: |
+          # Pin the release public key and reuse the workflow number on retries.
+          update_args=()
+          if [ -n "${GITHUB_RUN_NUMBER:-}" ] && [ -s packaging/native-update-key.pub ]; then
+            update_args=(--update-build "$GITHUB_RUN_NUMBER" --update-public-key "$(cat packaging/native-update-key.pub)")
+          fi
           python3 scripts/package-native.py deb rpm --version "$VERSION_NAME" \
-            --output "$RUNNER_TEMP/candidate"
+            --output "$RUNNER_TEMP/candidate" "${update_args[@]}"
       - name: Refuse publication from an outdated source branch tip
         env:
           GH_TOKEN: ${{ github.token }}

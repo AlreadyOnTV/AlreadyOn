@@ -14,11 +14,21 @@ sudo systemctl enable --now alreadyon-update.socket
 
 Update Now asks the owner to confirm the interruption before starting. The systemd socket is accessible to the dedicated AlreadyOn service account. The worker rechecks the signed candidate against the installed build and checks the downloaded package's size, digest, package identity and version. It runs a single local-package transaction through APT or DNF and reports when the registered package and restarted service match. Package manager logs and verification failures are available in `journalctl -u alreadyon-update.service`. The package files include per-build package revisions so the package manager can apply a same-day upgrade.
 
-To turn off in-app installations, wait for any active transaction to finish and then run `sudo systemctl disable --now alreadyon-update.socket`. Windows discovery is read-only while its updater service is in development.
+To turn off in-app installations, wait for any active transaction to finish and then run `sudo systemctl disable --now alreadyon-update.socket`.
+
+## Enable installation on Windows
+
+After installing a discovery-capable release in the default Program Files directory, run this command in an administrator PowerShell:
+
+```powershell
+& "$env:ProgramFiles\AlreadyOn\alreadyon-server.exe" enable-native-updates
+```
+
+The owner can then select **Update Now**. The unprivileged AlreadyOn service can start a separate on-demand Windows service with the candidate ID. The updater checks the registered installation and its permissions, independently verifies the signed release and downloaded bytes, and runs the existing NSIS installer in silent mode. Success requires a matching installed build and a restarted service. The browser can reconnect while the updater records its result. Windows upgrade errors are recorded in `%ProgramFiles%\AlreadyOnUpdater\updater.log`. Use `disable-native-updates` from an administrator terminal after the transaction finishes to revoke opt-in. Custom install locations continue to support signed discovery and manual upgrades.
 
 ## Prepare a feed for release review
 
-The existing [product website](WEBSITE.md) is the destination for the two small metadata files at `https://alreadyontv.com/updates/server/stable.json` and `https://alreadyontv.com/updates/server/nightly.json`. The packages stay on [GitHub Releases](https://github.com/AlreadyOnTV/AlreadyOn/releases). Preparing a feed does not publish it. The standard release workflows currently build without discovery stamps.
+The existing [product website](WEBSITE.md) serves the metadata at `https://alreadyontv.com/updates/server/stable.json` and `https://alreadyontv.com/updates/server/nightly.json` after publication. The packages stay on [GitHub Releases](https://github.com/AlreadyOnTV/AlreadyOn/releases). The Build and Publish workflow stamps native releases whose source includes `packaging/native-update-key.pub`, using a shared workflow sequence number for Linux and Windows. It passes validation before publishing those packages.
 
 Use a maintainer-controlled Ed25519 PKCS#8 PEM signing key. Keep the private key out of build systems and repositories. Only the public key is needed to build packages. For a local fixture, use a disposable key.
 
@@ -27,7 +37,7 @@ cd server
 go run ./cmd/update-feed -key /path/to/signing.pem -public-key
 ```
 
-From the repository root, build both package sets with matching `--update-build` and `--update-public-key` values on the validated source commit. Use a strictly increasing positive integer per channel, including for same-day replacements. Reuse an allocated number only to refresh metadata for the exact same release assets and source. Use a new number when publishing new assets. The package manifests record the embedded values.
+For disposable tests, build both package sets from the repository root with matching `--update-build` and `--update-public-key` values. Use a strictly increasing positive integer per channel, including for same-day replacements. Reuse an allocated number only to refresh metadata for the exact same release assets and source. The package manifests record the embedded values.
 
 ```sh
 python3 scripts/package-native.py deb rpm --version "$tag" \
@@ -36,7 +46,7 @@ python3 scripts/package-windows.py installer --version "$tag" \
   --update-build "$build" --update-public-key "$public_key"
 ```
 
-After the packages and both provenance files reach the approved GitHub release, save the authenticated release API response. Pass the validated source commit and a directory containing the exact release packages and provenance retained from the build. The signer checks the files and their provenance against the published asset IDs and digests. Its standard output is the signed envelope, ready for review and separate publication to the corresponding website path.
+After the packages and both provenance files reach the approved GitHub release, save the authenticated release API response. Pass the validated source commit and a directory containing the exact release packages and provenance. For an existing channel, retrieve its currently published envelope and include it with `-previous` even if it has expired. The signer checks provenance against the uploaded asset IDs and digests and rejects rollback or reuse of a build number with different assets.
 
 ```sh
 gh api "repos/AlreadyOnTV/AlreadyOn/releases/tags/$tag" > release.json
@@ -45,4 +55,4 @@ go run ./cmd/update-feed -key /path/to/signing.pem -release ../release.json \
   -assets /path/to/validated-assets -source "$source_sha" > "$channel.json"
 ```
 
-For an approved website publication, place each envelope under `website/updates/server/` in the website repository. Each envelope expires after 30 days. Re-sign and republish the same current release before expiration if its channel has no new build.
+For an approved website publication, place the reviewed envelope under `website/updates/server/` in the website repository and verify the deployed bytes at the channel URL. Each envelope expires after 30 days. Re-sign and republish the same current release before expiration if its channel has no new build.

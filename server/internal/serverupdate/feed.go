@@ -128,6 +128,35 @@ func Sign(m Manifest, key ed25519.PrivateKey, now time.Time) ([]byte, error) {
 func signedBytes(payload []byte) []byte { return append([]byte(signatureDomain), payload...) }
 
 func Verify(data []byte, key ed25519.PublicKey, now time.Time) (Manifest, error) {
+	m, err := verifiedManifest(data, key)
+	if err != nil {
+		return m, err
+	}
+	return m, m.validate(now)
+}
+
+// CheckPublication keeps an expired predecessor useful for ordering without
+// allowing clients to accept that old document as an installable update.
+func CheckPublication(previous []byte, key ed25519.PublicKey, next Manifest) error {
+	m, err := verifiedManifest(previous, key)
+	if err != nil {
+		return err
+	}
+	if err := m.validate(m.IssuedAt); err != nil {
+		return err
+	}
+	oldDate, _ := versionDate(m.Channel, m.Version)
+	newDate, valid := versionDate(next.Channel, next.Version)
+	if !valid || m.Channel != next.Channel || newDate < oldDate || next.Build < m.Build || next.IssuedAt.Before(m.IssuedAt) {
+		return errors.New("native feed publication would roll back the channel")
+	}
+	if next.Build == m.Build && !sameBuild(next, m) {
+		return errors.New("native feed publication would change the identity of an existing build")
+	}
+	return nil
+}
+
+func verifiedManifest(data []byte, key ed25519.PublicKey) (Manifest, error) {
 	var m Manifest
 	if len(data) > MaxFeedBytes || len(key) != ed25519.PublicKeySize {
 		return m, errors.New("invalid update feed size or trust key")
@@ -142,7 +171,7 @@ func Verify(data []byte, key ed25519.PublicKey, now time.Time) (Manifest, error)
 	if err := decode(e.Payload, &m); err != nil {
 		return m, err
 	}
-	return m, m.validate(now)
+	return m, nil
 }
 
 func decode(data []byte, dest any) error {

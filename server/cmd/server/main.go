@@ -68,6 +68,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && (os.Args[1] == "enable-native-updates" || os.Args[1] == "disable-native-updates") {
+		if err := httpapi.ConfigureNativeUpdateWorker(os.Args[1] == "enable-native-updates"); err != nil {
+			logging.Fatal("native update worker: %v", err)
+		}
+		return
+	}
 
 	if err := platformStart(); err != nil {
 		logging.Fatal("platform startup: %v", err)

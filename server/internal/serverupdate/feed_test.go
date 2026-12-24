@@ -190,3 +190,31 @@ func TestFeedClientRejectsRollbackAndExpiresCache(t *testing.T) {
 		t.Fatal("expired cached feed still available")
 	}
 }
+
+func TestPublicationPreventsRollbackAfterExpiration(t *testing.T) {
+	publicKey, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := fixtureManifest("stable")
+	signed := signFixture(t, old, key)
+	next := fixtureManifest("stable")
+	next.IssuedAt = old.ExpiresAt.Add(time.Hour)
+	next.ExpiresAt = next.IssuedAt.Add(time.Hour)
+	// A dormant channel may refresh its exact release beyond the old expiry.
+	if err := CheckPublication(signed, publicKey, next); err != nil {
+		t.Fatal(err)
+	}
+	next.Artifacts[0].AssetID = 1000
+	if err := CheckPublication(signed, publicKey, next); err == nil {
+		t.Fatal("same build replaced with different assets")
+	}
+	next.Build++
+	if err := CheckPublication(signed, publicKey, next); err != nil {
+		t.Fatal(err)
+	}
+	next.Build = old.Build - 1
+	if err := CheckPublication(signed, publicKey, next); err == nil {
+		t.Fatal("older build accepted after predecessor expiration")
+	}
+}

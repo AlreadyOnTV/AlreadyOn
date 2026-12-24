@@ -190,6 +190,7 @@ func run() error {
 	snapshotPath := flag.String("release", "", "saved GitHub Releases API response for the published tag")
 	assets := flag.String("assets", "", "directory containing the validated packages and provenance")
 	revision := flag.String("source", "", "validated 40-character source commit")
+	previousPath := flag.String("previous", "", "currently published signed channel feed, including an expired feed")
 	flag.Parse()
 	if *keyPath == "" || flag.NArg() != 0 {
 		return errors.New("supply -key and use -help for usage")
@@ -198,7 +199,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	publicKey := base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	verificationKey := key.Public().(ed25519.PublicKey)
+	publicKey := base64.StdEncoding.EncodeToString(verificationKey)
 	if *showPublic {
 		_, err = fmt.Fprintln(os.Stdout, publicKey)
 		return err
@@ -214,6 +216,15 @@ func run() error {
 	m, err := buildManifest(release, *assets, *revision, publicKey, now)
 	if err != nil {
 		return err
+	}
+	if *previousPath != "" {
+		previous, err := os.ReadFile(*previousPath)
+		if err != nil {
+			return err
+		}
+		if err := serverupdate.CheckPublication(previous, verificationKey, m); err != nil {
+			return err
+		}
 	}
 	signed, err := serverupdate.Sign(m, key, now)
 	if err != nil {

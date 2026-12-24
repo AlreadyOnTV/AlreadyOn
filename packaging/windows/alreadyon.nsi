@@ -178,6 +178,12 @@ Section "AlreadyOn server"
 SectionEnd
 
 Section "Uninstall"
+  ; Remove the opted-in SCM activation before deleting its server payload.
+  ${If} ${FileExists} "$INSTDIR\alreadyon-server.exe"
+    nsExec::ExecToLog '"$INSTDIR\alreadyon-server.exe" disable-native-updates'
+    Pop $0
+    !insertmacro RequireSuccess "Could not disable the native updater"
+  ${EndIf}
   !insertmacro StopServer
   nsExec::ExecToLog 'sc.exe delete ${SERVICE}'
   Pop $0

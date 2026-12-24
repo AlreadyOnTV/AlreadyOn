@@ -1,11 +1,10 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package httpapi
 
 import "errors"
 
-// Windows and other platforms offer signed discovery until they have a
-// separately authorized installer process.
+// Hosts with no packaged installer can still use discovery.
 func nativeGuideUpdateSource(source signedGuideUpdates) guideUpdateSource { return source }
 
 func RunNativeUpdateWorker() error {
