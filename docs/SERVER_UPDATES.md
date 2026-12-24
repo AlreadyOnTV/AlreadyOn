@@ -1,8 +1,20 @@
 # Native server update discovery
 
-Server owners can see a compatible upgrade at the top of the WebUI guide on native DEB, RPM and Windows installations built with update discovery. The notice shows the release and build number with a link to GitHub Releases. Dismiss lasts until reload. Dismiss for 30 Days is stored on the server for that owner. Update Now is disabled for signed discoveries while in-app installation is pending. Docker deployments, non-owners and native builds without discovery stamps have no notice.
+Server owners can see a compatible upgrade at the top of the WebUI guide on native DEB, RPM and Windows installations built with update discovery. The notice shows the release and build number. Dismiss lasts until reload. Dismiss for 30 Days is stored on the server for that owner. With installation disabled, the notice links to GitHub Releases. Docker deployments, non-owners and native builds without discovery stamps have no notice.
 
 The server checks only its installed Stable or Nightly channel. It verifies a signed envelope with the Ed25519 public key built into the executable. The signed metadata records the release tag, exact source commit, increasing build number, validity window and each compatible GitHub release asset's ID, filename, size and SHA-256 digest. The server matches both package format and architecture and requires a newer build, including when the tag is reused on the same day. It does not show a candidate after the verified feed expires.
+
+## Enable installation on a Linux server
+
+The host administrator can opt in after installing a discovery-capable DEB or RPM:
+
+```sh
+sudo systemctl enable --now alreadyon-update.socket
+```
+
+Update Now asks the owner to confirm the interruption before starting. The systemd socket is accessible to the dedicated AlreadyOn service account. The worker rechecks the signed candidate against the installed build and checks the downloaded package's size, digest, package identity and version. It runs a single local-package transaction through APT or DNF and reports when the registered package and restarted service match. Package manager logs and verification failures are available in `journalctl -u alreadyon-update.service`. The package files include per-build package revisions so the package manager can apply a same-day upgrade.
+
+To turn off in-app installations, wait for any active transaction to finish and then run `sudo systemctl disable --now alreadyon-update.socket`. Windows discovery is read-only while its updater service is in development.
 
 ## Prepare a feed for release review
 

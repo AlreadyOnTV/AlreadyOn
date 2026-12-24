@@ -148,6 +148,8 @@ def stage_payload(root, version, revision, artifacts, *, dirty=False):
     shutil.copy2(ROOT / "api/openapi.yaml", root / "usr/share/alreadyon/openapi.yaml")
     shutil.copy2(ROOT / "LICENSE", root / "usr/share/doc/alreadyon/LICENSE")
     shutil.copy2(ROOT / "packaging/linux/alreadyon.service", root / "usr/lib/systemd/system/alreadyon.service")
+    for name in ("alreadyon-update.socket", "alreadyon-update.service"):
+        shutil.copy2(ROOT / "packaging/linux" / name, root / "usr/lib/systemd/system" / name)
     shutil.copy2(ROOT / "packaging/linux/alreadyon.env", root / "etc/alreadyon/alreadyon.env")
     firewall = root / "usr/libexec/alreadyon/firewall-19902"
     shutil.copy2(ROOT / "packaging/linux/firewall-19902.sh", firewall)
@@ -165,16 +167,18 @@ def file_digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_deb(stage, output, version, deb_arch):
+def build_deb(stage, output, version, deb_arch, update=None):
     """Build the staged payload into one installable Debian package."""
     root = stage / "deb-root"
     shutil.copytree(stage / "root", root, symlinks=True)
     control = root / "DEBIAN"
     control.mkdir()
+    # The release filename stays date-based while APT orders same-day builds.
+    package_version = f"{version}+build.{update['update_build']}" if update else version
     (control / "control").write_text(
         "\n".join((
             "Package: alreadyon",
-            f"Version: {version}",
+            f"Version: {package_version}",
             "Section: video",
             "Priority: optional",
             f"Architecture: {deb_arch}",
@@ -190,16 +194,20 @@ def build_deb(stage, output, version, deb_arch):
         target = control / name
         shutil.copy2(ROOT / f"packaging/linux/debian/{name}.sh", target)
         target.chmod(0o755)
+    # Preserve administrator port and environment settings during upgrades.
+    (control / "conffiles").write_text("/etc/alreadyon/alreadyon.env\n")
     (root / "etc/alreadyon/alreadyon.env").chmod(0o640)
     package = output / f"alreadyon_{version}_{deb_arch}.deb"
     run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(package)])
     return package
 
 
-def build_rpm(stage, output, version, rpm_arch):
+def build_rpm(stage, output, version, rpm_arch, update=None):
     """Build the staged payload into one installable RPM package."""
     rpm_version, separator, release = version.partition("-")
     rpm_release = release if separator else "1"
+    if update:
+        rpm_release = f"{rpm_release}.{update['update_build']}"
     top = stage / "rpmbuild"
     for directory in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
         (top / directory).mkdir(parents=True, exist_ok=True)
@@ -254,9 +262,9 @@ def main():
         packages = []
         for package_format in args.formats:
             packages.append(
-                build_deb(work, output, version, deb_arch)
+                build_deb(work, output, version, deb_arch, update)
                 if package_format == "deb"
-                else build_rpm(work, output, version, rpm_arch)
+                else build_rpm(work, output, version, rpm_arch, update)
             )
         manifest = {
             "source_revision": revision,

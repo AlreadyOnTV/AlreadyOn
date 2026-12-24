@@ -25,17 +25,28 @@ func serverInstallationType(executable, version string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	deb, err := exec.CommandContext(ctx, "/usr/bin/dpkg-query", "-W", "-f=${db:Status-Status}\t${Version}", "alreadyon").Output()
-	if err == nil && string(deb) == "installed\t"+version {
+	if err == nil && (string(deb) == "installed\t"+version || string(deb) == "installed\t"+linuxPackageVersion("deb", version, nativeUpdateBuild)) {
 		files, err := exec.CommandContext(ctx, "/usr/bin/dpkg-query", "-L", "alreadyon").Output()
 		if err == nil && slices.Contains(strings.Split(string(files), "\n"), executable) {
 			return "deb"
 		}
 	}
 	rpm, err := exec.CommandContext(ctx, "/usr/bin/rpm", "-qf", "--queryformat", "%{NAME}\t%{VERSION}-%{RELEASE}", executable).Output()
-	if err == nil && matchesInstalledRPM(version, string(rpm)) {
+	if err == nil && (matchesInstalledRPM(version, string(rpm)) || matchesInstalledRPM(linuxPackageVersion("rpm", version, nativeUpdateBuild), string(rpm))) {
 		return "rpm"
 	}
 	return "unsupported"
+}
+
+// Keep the executable's date tag separate from the native package revision.
+func linuxPackageVersion(format, version, build string) string {
+	if build == "" {
+		return version
+	}
+	if format == "deb" {
+		return version + "+build." + build
+	}
+	return version + "." + build
 }
 
 var rpmDistributionSuffix = regexp.MustCompile(`^\.(?:fc|el)[0-9]+$`)

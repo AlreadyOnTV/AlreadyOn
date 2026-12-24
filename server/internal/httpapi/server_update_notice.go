@@ -30,6 +30,17 @@ type guideUpdateInstaller interface {
 	Start(context.Context, string) (guideUpdateStart, error)
 }
 
+type guideUpdateProgress struct {
+	Phase       string `json:"phase"`
+	Message     string `json:"message"`
+	BuildNumber uint64 `json:"buildNumber"`
+}
+
+type guideUpdateReporter interface {
+	Available() bool
+	Status(context.Context) (*guideUpdateProgress, error)
+}
+
 type guideUpdateStart struct {
 	Message   string `json:"message"`
 	Simulated bool   `json:"simulated,omitempty"`
@@ -50,6 +61,9 @@ func (b guideUpdateBackend) pending(ctx context.Context) (*guideUpdateCandidate,
 			}
 			copy := *candidate
 			_, installs := b.source.(guideUpdateInstaller)
+			if reporter, ok := b.source.(guideUpdateReporter); ok {
+				installs = installs && reporter.Available()
+			}
 			copy.ReadOnly = !installs
 			return &copy, nil
 		}
@@ -84,10 +98,23 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 			var body struct {
 				ID string `json:"id"`
 			}
-			if operation != "notice" && !decodeStrict(w, r, &body) {
+			if r.Method == http.MethodPost && !decodeStrict(w, r, &body) {
 				return
 			}
 			b := backend()
+			if operation == "status" {
+				var progress *guideUpdateProgress
+				if reporter, ok := b.source.(guideUpdateReporter); ok && reporter.Available() {
+					var err error
+					progress, err = reporter.Status(r.Context())
+					if err != nil {
+						writeJSONError(w, http.StatusServiceUnavailable, "could not check the upgrade status")
+						return
+					}
+				}
+				writeJSON(w, http.StatusOK, progress)
+				return
+			}
 			candidate, err := b.pending(r.Context())
 			if err == nil {
 				candidate, err = visibleGuideUpdate(r.Context(), db, candidate, owner.ID, now())
@@ -108,13 +135,13 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 			}
 			if operation == "apply" {
 				installer, ok := b.source.(guideUpdateInstaller)
-				if !ok {
+				if !ok || candidate.ReadOnly {
 					writeJSONError(w, http.StatusConflict, "in-app installation is not available for this server upgrade")
 					return
 				}
 				result, err := installer.Start(r.Context(), candidate.ID)
 				if err != nil {
-					writeJSONError(w, http.StatusConflict, "could not start this server upgrade")
+					writeJSONError(w, http.StatusConflict, "could not start this server upgrade; check that the candidate is current and no upgrade is running")
 					return
 				}
 				writeJSON(w, http.StatusAccepted, result)
@@ -130,6 +157,7 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 		}
 	}
 	mux.HandleFunc("GET /api/admin/server-updates/notice", action("notice"))
+	mux.HandleFunc("GET /api/admin/server-updates/status", action("status"))
 	mux.HandleFunc("POST /api/admin/server-updates/snooze", action("snooze"))
 	mux.HandleFunc("POST /api/admin/server-updates/apply", action("apply"))
 }

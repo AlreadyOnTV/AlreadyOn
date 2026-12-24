@@ -4,6 +4,7 @@ import { useAccount } from "../users/AccountContext";
 import "./GuideUpdateNotice.css";
 
 type Update = { id: string; version: string; buildNumber?: number; releaseUrl?: string; readOnly?: boolean; simulated?: boolean };
+type UpgradeProgress = { phase: "running" | "failed" | "restarted"; message: string; buildNumber: number };
 const noticePath = "/api/admin/server-updates";
 
 function moveBetweenActions(event: KeyboardEvent<HTMLDivElement>) {
@@ -32,6 +33,7 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
+  const [progress, setProgress] = useState<UpgradeProgress | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const description = useId();
@@ -63,7 +65,32 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, []);
+  }, [progress?.phase]);
+
+  const monitoring = progress?.phase === "running";
+  useEffect(() => {
+    const controller = new AbortController();
+    // Keep polling through the service restart so a successful POST does not
+    // leave the guide on an outdated build or a permanent progress message.
+    async function refreshStatus() {
+      try {
+        const response = await apiFetch(`${noticePath}/status`, { signal: controller.signal });
+        if (!response.ok) return;
+        const status: UpgradeProgress | null = await response.json();
+        if (!controller.signal.aborted && status) {
+          // Keep a result for guides that observed the upgrade, without
+          // showing an old completion banner on unrelated later visits.
+          setProgress(previous => status.phase === "running" || previous?.buildNumber === status.buildNumber ? status : previous);
+        }
+      } catch { /* The web service can be offline briefly during installation. */ }
+    }
+    void refreshStatus();
+    const timer = monitoring ? window.setInterval(() => void refreshStatus(), 2000) : undefined;
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [monitoring]);
 
   async function submit(action: "apply" | "snooze") {
     if (!update || requestPending.current) return;
@@ -86,8 +113,12 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
         setResult("");
       } else {
         const data: { message: string; simulated?: boolean } = await response.json();
-        setResult(data.message);
-        if (!data.simulated) setCandidate(null);
+        if (data.simulated) {
+          setResult(data.message);
+        } else {
+          setProgress({ phase: "running", message: data.message, buildNumber: update.buildNumber ?? 0 });
+          setCandidate(null);
+        }
         dialog.current?.close();
       }
     } catch (failure) {
@@ -98,7 +129,8 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
     }
   }
 
-  if (!update && !result) return null;
+  const progressMessage = progress?.phase === "failed" && update?.buildNumber !== progress.buildNumber ? "" : progress?.message;
+  if (!update && !result && !progressMessage) return null;
   return (
     <section className="guide-update-notice" aria-label="Server upgrade notice">
       <div className="guide-update-notice-copy" role="status">
@@ -108,11 +140,12 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
           {update.readOnly && update.releaseUrl && <a href={update.releaseUrl} target="_blank" rel="noreferrer">View release</a>}
         </>}
         {result && <span>{result}</span>}
+        {progressMessage && <span>{progressMessage}</span>}
         {error && !confirming && <span className="guide-update-error">{error}</span>}
       </div>
       {update && <>
         <div className="guide-update-actions" onKeyDown={moveBetweenActions}>
-          <button type="button" className="guide-update-primary" disabled={busy || update.readOnly} title={update.readOnly ? "In-app installation is unavailable" : undefined} onClick={() => { setError(""); dialog.current?.showModal(); setConfirming(true); }}>Update Now</button>
+          <button type="button" className="guide-update-primary" disabled={busy || monitoring || update.readOnly} title={update.readOnly ? "In-app installation is unavailable" : undefined} onClick={() => { setError(""); dialog.current?.showModal(); setConfirming(true); }}>Update Now</button>
           <button type="button" disabled={busy} onClick={() => { onDismiss(update.id); setResult(""); setError(""); }}>Dismiss</button>
           <button type="button" disabled={busy} onClick={() => void submit("snooze")}>Dismiss for 30 Days</button>
         </div>

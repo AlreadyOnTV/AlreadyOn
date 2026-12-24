@@ -4,6 +4,7 @@ set -eu
 
 if command -v systemctl >/dev/null 2>&1; then
 	if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
+		systemctl disable --now alreadyon-update.socket || true
 		systemctl disable --now alreadyon.service || true
 	fi
 fi

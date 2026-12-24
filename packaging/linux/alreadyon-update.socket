@@ -1,0 +1,12 @@
+[Unit]
+Description=AlreadyOn owner-initiated native updater
+
+[Socket]
+# Only the packaged AlreadyOn service account may request a verified upgrade.
+ListenStream=/run/alreadyon-update.sock
+SocketGroup=alreadyon
+SocketMode=0660
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

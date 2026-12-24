@@ -3413,6 +3413,28 @@ paths:
         "401": { description: Authentication required }
         "403": { description: Server owner required }
         "503": { description: Upgrade availability could not be checked }
+  /api/admin/server-updates/status:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Read the last native upgrade transaction
+      responses:
+        "200":
+          description: Native upgrade status, or null if no transaction is available
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                required: [phase, message, buildNumber]
+                properties:
+                  phase:
+                    type: string
+                    enum: [running, failed, restarted]
+                  message: { type: string }
+                  buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        "401": { description: Authentication required }
+        "403": { description: Server owner required }
+        "503": { description: The native updater could not report status }
   /api/admin/server-updates/snooze:
     post:
       x-alreadyon-roles: [owner]
