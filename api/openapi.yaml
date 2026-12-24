@@ -3358,6 +3358,33 @@ paths:
             description: Run requested; complete measurements of unchanged audio tracks are reused,
           }
         "409": { description: Loudness Detection is disabled }
+  /api/admin/server-updates:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Get the installed server identity for native updates
+      responses:
+        "200":
+          description: Running server build and locally detected installation identity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [buildVersion, sourceRevision, architecture, installationType, releaseChannel]
+                properties:
+                  buildVersion: { type: string }
+                  sourceRevision:
+                    type: string
+                    description: Full source commit when available in the running executable; otherwise empty
+                  architecture: { type: string, description: Go executable architecture }
+                  installationType:
+                    type: string
+                    enum: [deb, rpm, windows, docker, unsupported]
+                  releaseChannel:
+                    type: string
+                    enum: [stable, nightly, ""]
+                    description: Installed native release channel when known; otherwise empty
+        "401": { description: Authentication required }
+        "403": { description: Server administrator required }
   /api/server/details:
     get:
       x-alreadyon-roles: [owner, viewer]

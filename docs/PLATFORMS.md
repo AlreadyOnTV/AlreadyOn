@@ -12,6 +12,8 @@ AlreadyOn maintains one server for three targets, intended to share a commit, ve
 
 The web UI, API, database schema and library behavior are the same everywhere. Only process control, host metrics, file locking, paths and installation differ by platform.
 
+Server administration shows the installation type detected from the running executable and host package or service registration, and the installed Stable or Nightly channel when recorded by the native build. Copied binaries and development previews may appear as unsupported installations. The owner-only `GET /api/admin/server-updates` endpoint returns this identity and the full running source revision when available. Native update availability will require a compatible package or installer from the selected channel; the installed identity alone does not establish availability.
+
 ## Where platform code lives
 
 Go selects files by suffix or build tag. New platform implementations carry a `// Platform:` comment; files without a platform suffix contain shared behavior.
