@@ -11,14 +11,16 @@ import (
 // Preserve the muxer's first date before HLS drops old playlist entries. Clients
 // can then map any later sliding-window fragment onto the persisted schedule,
 // including a worker prepared before its entry starts.
-func captureHLSOrigin(dir string) (bool, error) {
+func captureHLSOrigin(dir string, muxing bool) (bool, error) {
 	// A ladder's master playlist carries no dates; its low rung is the first to
 	// have a segment, so read that.
 	raw, err := os.ReadFile(filepath.Join(dir, "stream-0.m3u8"))
 	if errors.Is(err, os.ErrNotExist) {
 		raw, err = os.ReadFile(filepath.Join(dir, "index.m3u8"))
 	}
-	if errors.Is(err, os.ErrNotExist) {
+	// Windows may briefly refuse reads while FFmpeg replaces the playlist.
+	// Retry on the next supervisor tick, or once more after FFmpeg exits.
+	if errors.Is(err, os.ErrNotExist) || (muxing && playlistSharingViolation(err)) {
 		return false, nil
 	}
 	if err != nil {

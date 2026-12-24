@@ -34,7 +34,7 @@ try {
         '-c:v','libx264','-f','null','-')
     Invoke-Media @('-i',$Av1Fixture,'-c:v','libx264','-f','null','-')
     $env:PATH = "$Directory;$originalPath"
-    $output = & $PlaybackTests '-test.run=^(TestRunnerRealFFmpeg|TestHDRToneMappedConversionRealFFmpeg|TestHDRToneMapWithOnlyTheTransferTaggedRealFFmpeg|TestScheduledOffsetRealFFmpeg|TestReadBurstRealFFmpeg|TestExtractSubtitlesRealFFmpeg)$' '-test.v' '-test.timeout=5m'
+    $output = & $PlaybackTests '-test.run=^(TestRunnerRealFFmpeg|TestHDRToneMappedConversionRealFFmpeg|TestHDRToneMapWithOnlyTheTransferTaggedRealFFmpeg|TestScheduledOffsetRealFFmpeg|TestReadBurstRealFFmpeg|TestExtractSubtitlesRealFFmpeg|TestHLSOriginSharingViolation)$' '-test.v' '-test.timeout=5m'
     $result = $LASTEXITCODE
     Write-Output $output
     if ($result -ne 0 -or ($output -match '--- SKIP:')) {
