@@ -3358,6 +3358,85 @@ paths:
             description: Run requested; complete measurements of unchanged audio tracks are reused,
           }
         "409": { description: Loudness Detection is disabled }
+  /api/admin/background-governor:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Inspect host resource allowances and background workload admission
+      responses:
+        "200":
+          description: Latest governor diagnostics or null before the governor is configured
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                required: [resources, workloads]
+                properties:
+                  resources:
+                    type: object
+                    properties:
+                      available: { type: boolean }
+                      cpuPercent: { type: number }
+                      backgroundCpuCores: { type: number }
+                      protectedCpuPercent: { type: number }
+                      cpuAllowanceCores: { type: number }
+                      availableRamPercent: { type: number, nullable: true }
+                      pagingLimited: { type: boolean }
+                      diskBusyPercent: { type: number }
+                      diskMetricsAvailable: { type: boolean }
+                      diskLimited: { type: boolean }
+                      backgroundDiskReadsDominant: { type: boolean }
+                      networkMbps: { type: number }
+                      protectedNetworkMbps: { type: number }
+                      networkAllowanceMbps: { type: number }
+                  workloads:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, allowed, claimed, limit]
+                      properties:
+                        name: { type: string }
+                        allowed: { type: integer, minimum: 0 }
+                        claimed: { type: integer, minimum: 0 }
+                        limit: { type: string, description: Empty when the workload is eligible }
+        "403": { description: Server owner required }
+  /api/admin/server-updates/automation:
+    get:
+      x-alreadyon-roles: [owner]
+      summary: Read the native Windows automatic update schedule
+      responses:
+        "200":
+          description: Current schedule and whether OS administrator provisioning is available
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WindowsUpdateAutomation" }
+        "403": { description: Server owner required }
+        "404": { description: Native Windows automation is unavailable on this installation }
+    put:
+      x-alreadyon-roles: [owner]
+      summary: Set or disable the native Windows automatic update schedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled, windowStart, windowEnd]
+              properties:
+                enabled: { type: boolean }
+                windowStart: { type: string, example: "03:00" }
+                windowEnd: { type: string, example: "05:00" }
+      responses:
+        "200":
+          description: Saved schedule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WindowsUpdateAutomation" }
+        "400": { description: Invalid local time range }
+        "403": { description: Server owner required }
+        "404": { description: Native Windows automation is unavailable on this installation }
+        "409": { description: A Windows administrator must provision the native updater before enabling automation }
   /api/admin/server-updates:
     get:
       x-alreadyon-roles: [owner]
@@ -3827,6 +3906,14 @@ components:
         format: int64
 
   schemas:
+    WindowsUpdateAutomation:
+      type: object
+      required: [enabled, windowStart, windowEnd, available]
+      properties:
+        enabled: { type: boolean, default: false }
+        windowStart: { type: string, example: "03:00", description: Inclusive server-local time }
+        windowEnd: { type: string, example: "05:00", description: Exclusive server-local time }
+        available: { type: boolean, description: The native Windows updater service has been provisioned }
     TlsStatus:
       type: object
       required: [mode, names, fingerprint, issuedAt, expiresAt, trustExpiresAt]

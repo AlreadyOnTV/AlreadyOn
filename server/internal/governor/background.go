@@ -3,6 +3,7 @@ package governor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os/exec"
@@ -39,7 +40,11 @@ func Checkpoint(ctx context.Context) error {
 			return err
 		}
 		g.mu.Lock()
-		ready, wake := g.target > 0 && g.eligibleLocked(Priority(ctx)), g.changed
+		priority := Priority(ctx)
+		ready, wake := g.targetLocked(priority) > 0 && g.eligibleLocked(priority), g.changed
+		if ticket := TicketFrom(ctx); ticket != nil && ticket.g == g && priority == PriorityMetadata {
+			ready = ready && ticket.admitted
+		}
 		g.mu.Unlock()
 		if ready {
 			return nil
@@ -82,14 +87,14 @@ type bytePacer struct {
 	next time.Time
 }
 
-func (p *bytePacer) wait(ctx context.Context, n int) error {
+func (p *bytePacer) wait(ctx context.Context, n int, bytesPerSecond float64) error {
 	p.mu.Lock()
 	now := time.Now()
 	start := p.next
 	if start.Before(now) {
 		start = now
 	}
-	p.next = start.Add(time.Duration(float64(n) / NetworkBytesPerSecond * float64(time.Second)))
+	p.next = start.Add(time.Duration(float64(n) / bytesPerSecond * float64(time.Second)))
 	until := p.next
 	p.mu.Unlock()
 	timer := time.NewTimer(time.Until(until))
@@ -106,6 +111,7 @@ type pacedBody struct {
 	io.ReadCloser
 	ctx    context.Context
 	cancel context.CancelFunc
+	pool   *Governor
 }
 
 func (b *pacedBody) Close() error {
@@ -119,10 +125,22 @@ func (b *pacedBody) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	p = p[:min(len(p), 32*1024)]
-	if err := networkPacer.wait(b.ctx, len(p)); err != nil {
+	rate := float64(NetworkBytesPerSecond)
+	if b.pool != nil {
+		b.pool.mu.Lock()
+		if b.pool.host.Available {
+			rate = max(1e6/8, b.pool.host.NetworkAllowanceMbps*1e6/8)
+		}
+		b.pool.mu.Unlock()
+	}
+	if err := networkPacer.wait(b.ctx, len(p), rate); err != nil {
 		return 0, err
 	}
-	return b.ReadCloser.Read(p)
+	n, err := b.ReadCloser.Read(p)
+	if b.pool != nil {
+		b.pool.networkBytes.Add(uint64(n))
+	}
+	return n, err
 }
 
 // BackgroundTransport throttles metadata transfers without throttling streaming
@@ -133,18 +151,30 @@ type BackgroundTransport struct {
 }
 
 func (t BackgroundTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.WithContext(WithPriority(req.Context(), PriorityMetadata))
 	cancel := func() {}
 	if t.Timeout > 0 {
 		ctx, stop := WithTimeout(req.Context(), t.Timeout)
 		req, cancel = req.Clone(ctx), stop
 	}
-	if err := Checkpoint(req.Context()); err != nil {
-		cancel()
-		return nil, err
+	g := defaultPool.Load()
+	if g != nil {
+		ticket, err := g.Acquire(req.Context(), PriorityMetadata)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		ticket.SetTask("metadata transfer")
+		req = req.WithContext(WithTicket(req.Context(), ticket))
+		stop := cancel
+		cancel = func() {
+			ticket.Release()
+			stop()
+		}
 	}
 	clone := req.Clone(req.Context())
 	if clone.Body != nil {
-		clone.Body = &pacedBody{ReadCloser: clone.Body, ctx: req.Context()}
+		clone.Body = &pacedBody{ReadCloser: clone.Body, ctx: req.Context(), pool: g}
 	}
 	base := t.Base
 	if base == nil {
@@ -152,7 +182,7 @@ func (t BackgroundTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	resp, err := base.RoundTrip(clone)
 	if err == nil {
-		resp.Body = &pacedBody{ReadCloser: resp.Body, ctx: req.Context(), cancel: cancel}
+		resp.Body = &pacedBody{ReadCloser: resp.Body, ctx: req.Context(), cancel: cancel, pool: g}
 	} else {
 		cancel()
 	}
@@ -170,6 +200,17 @@ func BenchmarkCommand(ctx context.Context, cmd *exec.Cmd) error {
 		defer ticket.Release()
 		ticket.SetTask("calibration")
 		ctx = WithTicket(ctx, ticket)
+		g.mu.Lock()
+		epoch := g.contention
+		g.mu.Unlock()
+		err = RunCommand(ctx, cmd)
+		g.mu.Lock()
+		interrupted := epoch != g.contention
+		g.mu.Unlock()
+		if interrupted && err == nil {
+			return errors.New("calibration sample interrupted by host contention")
+		}
+		return err
 	}
 	return RunCommand(ctx, cmd)
 }

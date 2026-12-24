@@ -1,6 +1,7 @@
 // Build identity is server-owned; uptime refreshes while this card is visible.
 import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch } from '../../api/access';
+import WindowsUpdateSettings from './WindowsUpdateSettings';
 
 type Details = { uptimeSeconds: number; ipAddresses: string[]; appVersion: string; timeZone: string; ffmpegVersion: string };
 type InstalledBuild = { installationType: 'deb' | 'rpm' | 'windows' | 'docker' | 'unsupported'; releaseChannel: string };
@@ -50,5 +51,6 @@ export default function ServerDetails({ actions }: { actions?: ReactNode }) {
       <div><dt>Time Zone</dt><dd>{details.timeZone}</dd></div>
       <div><dt>FFmpeg Version</dt><dd>{details.ffmpegVersion}</dd></div>
     </dl>}
+    {installed?.installationType === 'windows' && <WindowsUpdateSettings timeZone={details?.timeZone} />}
   </>;
 }

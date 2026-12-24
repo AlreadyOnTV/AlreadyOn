@@ -33,21 +33,33 @@ func windowsUpdatePaths() (install, work string, err error) {
 }
 
 func registeredWindowsUpdate() (string, string, error) {
-	install, _, err := windowsUpdatePaths()
-	if err != nil {
-		return "", "", err
-	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `Software\Microsoft\Windows\CurrentVersion\Uninstall\AlreadyOn`, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
 		return "", "", err
 	}
 	defer key.Close()
 	location, _, err := key.GetStringValue("InstallLocation")
-	if err != nil || !strings.EqualFold(filepath.Clean(location), install) {
-		return "", "", errors.New("Windows Update Now requires the default Program Files installation")
+	if err != nil || !validWindowsInstallLocation(location) {
+		return "", "", errors.New("Windows Update Now requires a registered installation on a local drive")
 	}
 	version, _, err := key.GetStringValue("DisplayVersion")
-	return install, version, err
+	return location, version, err
+}
+
+// Require a canonical DOS path. Device namespaces, alternate streams and
+// ambiguous DOS path spellings must never reach the elevated installer.
+func validWindowsInstallLocation(path string) bool {
+	volume := filepath.VolumeName(path)
+	if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(path) ||
+		path != filepath.Clean(path) || len(path) <= 3 || strings.ContainsAny(path[2:], "/:\"<>|?*") {
+		return false
+	}
+	for _, part := range strings.Split(path[3:], `\`) {
+		if !filepath.IsLocal(part) || strings.TrimRight(part, ". ") != part || strings.ContainsFunc(part, func(r rune) bool { return r < 32 }) {
+			return false
+		}
+	}
+	return true
 }
 
 func trustedUpdateSID(sid *windows.SID) bool {
@@ -58,6 +70,12 @@ func trustedUpdateSID(sid *windows.SID) bool {
 // Refuse reparse points and paths that a non-administrator can alter. NSIS
 // replaces the web tree and launches server code from the registered directory.
 func protectedUpdatePath(path string) error {
+	const writeAccess = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
+		windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL | windows.GENERIC_WRITE | 0x40 // FILE_DELETE_CHILD
+	return checkUpdatePathAccess(path, writeAccess)
+}
+
+func checkUpdatePathAccess(path string, forbidden windows.ACCESS_MASK) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -81,8 +99,6 @@ func protectedUpdatePath(path string) error {
 	if err != nil || dacl == nil {
 		return fmt.Errorf("update path has no usable DACL: %s", path)
 	}
-	const writeAccess = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.FILE_WRITE_EA | windows.FILE_WRITE_ATTRIBUTES |
-		windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL | windows.GENERIC_WRITE | 0x40 // FILE_DELETE_CHILD
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
@@ -95,7 +111,7 @@ func protectedUpdatePath(path string) error {
 			return fmt.Errorf("unexpected update path permission: %s", path)
 		}
 		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if ace.Mask&writeAccess != 0 && !trustedUpdateSID(sid) {
+		if ace.Mask&forbidden != 0 && !trustedUpdateSID(sid) {
 			return fmt.Errorf("update path is writable by an unprivileged account: %s", path)
 		}
 	}
@@ -103,8 +119,25 @@ func protectedUpdatePath(path string) error {
 }
 
 func inspectWindowsInstall(root string) error {
-	if err := protectedUpdatePath(filepath.Dir(root)); err != nil {
+	drive := filepath.VolumeName(root) + `\`
+	driveName, err := windows.UTF16PtrFromString(drive)
+	if err != nil || windows.GetDriveType(driveName) != windows.DRIVE_FIXED {
+		return errors.New("Windows Update Now requires a fixed local drive")
+	}
+	// Creating a sibling at the volume root is harmless. Replacing or
+	// changing permissions on an existing, protected ancestor is not.
+	const replaceChild = windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_ALL | 0x40 // FILE_DELETE_CHILD
+	if err := checkUpdatePathAccess(drive, replaceChild); err != nil {
 		return err
+	}
+	var parents []string
+	for path := filepath.Dir(root); path != drive; path = filepath.Dir(path) {
+		parents = append(parents, path)
+	}
+	for i := len(parents) - 1; i >= 0; i-- {
+		if err := protectedUpdatePath(parents[i]); err != nil {
+			return err
+		}
 	}
 	return filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {

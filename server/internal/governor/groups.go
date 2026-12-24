@@ -11,6 +11,8 @@ import (
 const (
 	PriorityBenchmark = -2
 	PriorityLibrary   = -1
+	PrioritySchedule  = 2
+	PriorityMetadata  = 3
 )
 
 type priorityKey struct{}
@@ -25,13 +27,19 @@ func Priority(ctx context.Context) int {
 	return PriorityLow
 }
 func Library(ctx context.Context) (context.Context, func()) {
-	if Priority(ctx) == PriorityLibrary {
-		return ctx, func() {}
-	}
+	return reserveWorkload(ctx, PriorityLibrary)
+}
+
+// Schedule marks one bounded, cooperative refresh of channel schedules.
+func Schedule(ctx context.Context) (context.Context, func()) {
+	return reserveWorkload(ctx, PrioritySchedule)
+}
+
+func reserveWorkload(ctx context.Context, priority int) (context.Context, func()) {
 	if g := defaultPool.Load(); g != nil {
-		return WithPriority(ctx, PriorityLibrary), g.Reserve(PriorityLibrary)
+		return WithPriority(ctx, priority), g.Reserve(priority)
 	}
-	return WithPriority(ctx, PriorityLibrary), func() {}
+	return WithPriority(ctx, priority), func() {}
 }
 func (g *Governor) Reserve(priority int) func() {
 	g.mu.Lock()
@@ -55,9 +63,9 @@ func (g *Governor) Reserve(priority int) func() {
 }
 func (g *Governor) eligibleLocked(priority int) bool {
 	for p, n := range g.groups {
-		if n > 0 && p < priority {
+		if n > 0 && (p == PriorityBenchmark && p < priority || p == PriorityLibrary && isAnalysis(priority)) {
 			return false
 		}
 	}
-	return g.foreground == 0 || priority < PriorityHigh
+	return g.foreground == 0 || !isAnalysis(priority)
 }

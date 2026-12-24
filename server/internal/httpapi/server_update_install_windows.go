@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/serverupdate"
@@ -65,6 +66,16 @@ func (p windowsGuideUpdates) Start(_ context.Context, id string) (guideUpdateSta
 	return guideUpdateStart{Message: "Verifying the Windows upgrade."}, nil
 }
 
+func (p windowsGuideUpdates) Busy() (bool, error) {
+	service, err := openWindowsUpdater(windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return false, err
+	}
+	defer service.Close()
+	state, err := service.Query()
+	return state.State != svc.Stopped, err
+}
+
 func (p windowsGuideUpdates) Status(context.Context) (*guideUpdateProgress, error) {
 	_, dir, err := windowsUpdatePaths()
 	if err != nil {
@@ -78,16 +89,11 @@ func (p windowsGuideUpdates) Status(context.Context) (*guideUpdateProgress, erro
 		return nil, err
 	}
 	if progress.Phase == "running" {
-		service, err := openWindowsUpdater(windows.SERVICE_QUERY_STATUS)
+		busy, err := p.Busy()
 		if err != nil {
 			return nil, err
 		}
-		defer service.Close()
-		state, err := service.Query()
-		if err != nil {
-			return nil, err
-		}
-		if state.State == svc.Stopped {
+		if !busy {
 			progress.Phase = "failed"
 			progress.Message = "The Windows upgrade was interrupted. Check the updater log before retrying."
 		}
@@ -254,13 +260,16 @@ func installWindowsRelease(work, id string) error {
 		return err
 	}
 	// A concurrent manual installation or an expired feed invalidates the request.
-	_, currentVersion, err := registeredWindowsUpdate()
+	currentRoot, currentVersion, err := registeredWindowsUpdate()
 	if err != nil {
 		return err
 	}
 	current, err := readWindowsUpdateStamp(root, currentVersion)
-	if err != nil || stamp != current || !time.Now().Before(m.ExpiresAt) {
+	if err != nil || !strings.EqualFold(root, currentRoot) || stamp != current || !time.Now().Before(m.ExpiresAt) {
 		return errors.New("the installed Windows build or feed changed during download")
+	}
+	if err := inspectWindowsInstall(root); err != nil {
+		return err
 	}
 	manager, err := mgr.Connect()
 	if err != nil {
@@ -281,9 +290,12 @@ func installWindowsRelease(work, id string) error {
 		return err
 	}
 	defer windows.CloseHandle(pinnedData)
-	// Run the verified NSIS installer with its fixed silent switch. The
-	// registered installation directory is already the expected default.
-	cmd := exec.Command(path, "/S")
+	// NSIS consumes an unquoted /D value as the final part of the command
+	// line. Only the validated HKLM installation path is used here.
+	installCtx, stopInstall := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer stopInstall()
+	cmd := exec.CommandContext(installCtx, path, "/S")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: windows.ComposeCommandLine([]string{path, "/S"}) + " /D=" + root}
 	cmd.Dir = directory
 	cmd.Env = append(os.Environ(), "ProgramData="+programData)
 	if err := cmd.Run(); err != nil {
@@ -347,12 +359,12 @@ func pinWindowsUpdateDataDirectory() (string, windows.Handle, error) {
 }
 
 func verifyWindowsRestart(app *mgr.Service, previousPID uint32, root string, m serverupdate.Manifest) error {
-	_, version, err := registeredWindowsUpdate()
+	installedRoot, version, err := registeredWindowsUpdate()
 	if err != nil {
 		return err
 	}
 	stamp, err := readWindowsUpdateStamp(root, version)
-	if err != nil || stamp.Version != m.Version || stamp.Build != m.Build || stamp.Revision != m.Revision {
+	if err != nil || !strings.EqualFold(root, installedRoot) || stamp.Version != m.Version || stamp.Build != m.Build || stamp.Revision != m.Revision {
 		return errors.New("the registered Windows installation does not match the signed update")
 	}
 	deadline := time.Now().Add(45 * time.Second)

@@ -143,7 +143,7 @@ func TestSharedNetworkPacing(t *testing.T) {
 	// Two concurrent reservations share one 750-Mbps allowance, not one each.
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- p.wait(t.Context(), NetworkBytesPerSecond/20) }()
+		go func() { done <- p.wait(t.Context(), NetworkBytesPerSecond/20, NetworkBytesPerSecond) }()
 	}
 	for range 2 {
 		if err := <-done; err != nil {
@@ -155,7 +155,7 @@ func TestSharedNetworkPacing(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if p.wait(ctx, NetworkBytesPerSecond) == nil {
+	if p.wait(ctx, NetworkBytesPerSecond, NetworkBytesPerSecond) == nil {
 		t.Fatal("cancelled network wait succeeded")
 	}
 }

@@ -18,13 +18,17 @@ To turn off in-app installations, wait for any active transaction to finish and 
 
 ## Enable installation on Windows
 
-After installing a discovery-capable release in the default Program Files directory, run this command in an administrator PowerShell:
+After installing a discovery-capable release, run its installed executable in an administrator PowerShell. For the default path:
 
 ```powershell
 & "$env:ProgramFiles\AlreadyOn\alreadyon-server.exe" enable-native-updates
 ```
 
-The owner can then select **Update Now**. The unprivileged AlreadyOn service can start a separate on-demand Windows service with the candidate ID. The updater checks the registered installation and its permissions, independently verifies the signed release and downloaded bytes, and runs the existing NSIS installer in silent mode. Success requires a matching installed build and a restarted service. The browser can reconnect while the updater records its result. Windows upgrade errors are recorded in `%ProgramFiles%\AlreadyOnUpdater\updater.log`. Use `disable-native-updates` from an administrator terminal after the transaction finishes to revoke opt-in. Custom install locations continue to support signed discovery and manual upgrades.
+The owner can then select **Update Now**. The unprivileged AlreadyOn service starts a separate on-demand Windows service with the candidate ID. The updater validates the registered installation path on a fixed local drive. The installation and its ancestors must be protected from non-administrative writes and free of junctions or symbolic links. For example, use a dedicated directory under Program Files. The worker independently verifies the signed release and downloaded bytes before running the NSIS installer in place. Success requires a matching installed build and a service that has finished startup.
+
+Automatic upgrades are off by default. After provisioning, the owner can enable them in **Server → Automatic Windows Updates**. The maintenance window uses the server clock and can cross midnight. AlreadyOn waits for active viewers, new playback requests in progress, library maintenance and benchmarks to clear. After it commits to the upgrade, new tunes can retry after the restart. An automatic attempt starts at most once per maintenance window. A failed attempt can be retried manually.
+
+Older installations need one manual in-place upgrade to a discovery-capable build before provisioning. Back up `%ProgramData%\AlreadyOn` with the service stopped before enabling unattended upgrades. The update status survives a restart, and failures are logged in `%ProgramFiles%\AlreadyOnUpdater\updater.log`. After an interrupted upgrade, check the service and installer logs, then rerun the current trusted installer in its registered directory if needed. Restore the matching pre-upgrade data backup if recovery requires an older binary because database migrations may prevent downgrades. To revoke the helper, run `disable-native-updates` in an administrator terminal after any active transaction finishes.
 
 ## Prepare a feed for release review
 

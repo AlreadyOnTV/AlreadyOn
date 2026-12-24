@@ -105,7 +105,7 @@ func classifyPending(ctx context.Context, db *sql.DB, client genreClassifier, so
 	task, finish := activity.Default.Start("Metadata Classification", "items", len(items))
 	defer finish()
 	for i, p := range items {
-		if err := governor.Checkpoint(ctx); err != nil {
+		if err := governor.Checkpoint(governor.WithPriority(ctx, governor.PriorityMetadata)); err != nil {
 			return err
 		}
 		activity.Default.Progress(task, i, len(items))
@@ -233,7 +233,7 @@ func EnrichMetadata(ctx context.Context, db *sql.DB, client *metadata.Client) er
 	task, finish := activity.Default.Start("Metadata Enrichment", "items", len(items))
 	defer finish()
 	for i, p := range items {
-		if err := governor.Checkpoint(ctx); err != nil {
+		if err := governor.Checkpoint(governor.WithPriority(ctx, governor.PriorityMetadata)); err != nil {
 			return err
 		}
 		activity.Default.Progress(task, i, len(items))

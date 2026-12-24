@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alreadyonapp/alreadyon/server/internal/logging"
@@ -79,25 +80,30 @@ const (
 // Governor holds ranked background claims, CPU credit and host-pressure state.
 // All attached analysis processes share one CPU-time budget.
 type Governor struct {
-	serialAnalysis bool
-	groups         map[int]int
-	mu             sync.Mutex
-	cores          int
-	max            int
-	target         int
-	fixed          bool
-	cpu            float64
-	limit          string
-	next           uint64
-	tickets        map[*Ticket]struct{}
-	changed        chan struct{} // closed and replaced whenever a waiter might proceed
-	budget         bool
-	throttled      bool
-	credit         time.Duration
-	quiet          int
-	allowance      float64
-	charged        time.Duration
-	foreground     int
+	serialAnalysis   bool
+	groups           map[int]int
+	mu               sync.Mutex
+	cores            int
+	max              int
+	target           int
+	fixed            bool
+	cpu              float64
+	limit            string
+	next             uint64
+	tickets          map[*Ticket]struct{}
+	changed          chan struct{} // closed and replaced whenever a waiter might proceed
+	budget           bool
+	throttled        bool
+	credit           time.Duration
+	quiet            int
+	allowance        float64
+	charged          time.Duration
+	foreground       int
+	playbackRecovery bool
+	workloads        map[int]workloadBudget
+	host             ResourceUsage
+	networkBytes     atomic.Uint64
+	contention       uint64
 }
 
 // Ticket is one running job's claim on the pool. The job may pause with it
@@ -109,6 +115,7 @@ type Ticket struct {
 	seq       uint64
 	pgid      int
 	stopped   bool
+	admitted  bool
 	cpu       time.Duration
 	readBytes uint64
 	readValid bool
@@ -178,7 +185,7 @@ func Fixed(n int) *Governor {
 func (g *Governor) Target() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.target
+	return g.targetLocked(PriorityLow)
 }
 
 // Max is the most jobs the pool will ever allow, which sizes the worker count.
@@ -189,7 +196,7 @@ func (g *Governor) Max() int { return g.max }
 func (g *Governor) Limit() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.limit
+	return g.limitLocked(PriorityLow)
 }
 
 // ReserveForeground pauses low-priority analysis while a playback
@@ -199,7 +206,7 @@ func (g *Governor) Limit() string {
 func (g *Governor) ReserveForeground() func() {
 	g.mu.Lock()
 	g.foreground++
-	g.quiet, g.limit = 0, LimitPlayback
+	g.playbackRecovery = false
 	g.applyLocked()
 	g.signalLocked()
 	g.mu.Unlock()
@@ -209,7 +216,7 @@ func (g *Governor) ReserveForeground() func() {
 			g.mu.Lock()
 			g.foreground--
 			if g.foreground == 0 {
-				g.limit = LimitRecovery
+				g.playbackRecovery = true
 			}
 			g.signalLocked()
 			g.mu.Unlock()
@@ -232,14 +239,7 @@ func (g *Governor) Acquire(ctx context.Context, prio int) (*Ticket, error) {
 			return nil, err
 		}
 		g.mu.Lock()
-		limit := g.target
-		if prio == PriorityBenchmark && g.target > 0 {
-			limit = max(limit, 4)
-		}
-		if g.serialAnalysis && prio >= PriorityHigh {
-			limit = min(limit, 1)
-		}
-		if g.eligibleLocked(prio) && g.countAtOrAboveLocked(prio) < limit {
+		if g.eligibleLocked(prio) && g.canAdmitLocked(prio) {
 			g.next++
 			t := &Ticket{g: g, prio: prio, seq: g.next}
 			g.tickets[t] = struct{}{}
@@ -257,18 +257,30 @@ func (g *Governor) Acquire(ctx context.Context, prio int) (*Ticket, error) {
 	}
 }
 
-// countAtOrAboveLocked counts the tickets that outrank or equal prio. A job is
+// canAdmitLocked counts the runnable tickets that outrank or equal prio. A job is
 // admitted while fewer than the target of those are running, so higher
 // priority work gets in even when lower priority jobs fill the pool (they are
 // then paused by applyLocked).
-func (g *Governor) countAtOrAboveLocked(prio int) int {
-	n := 0
+func (g *Governor) canAdmitLocked(prio int) bool {
+	total, matching, analysis := 0, 0, 0
 	for t := range g.tickets {
-		if t.prio <= prio {
-			n++
+		if t.prio <= prio && g.targetLocked(t.prio) > 0 && g.eligibleLocked(t.prio) {
+			if t.prio != PriorityMetadata {
+				total++
+			}
+			if t.prio == prio {
+				matching++
+			}
+			if isAnalysis(t.prio) {
+				analysis++
+			}
 		}
 	}
-	return n
+	if prio == PriorityMetadata {
+		return matching < g.targetLocked(prio)
+	}
+	return matching < g.targetLocked(prio) && total < g.sharedTargetLocked(prio) &&
+		(!isAnalysis(prio) || !g.singleAnalysisLocked() || analysis == 0)
 }
 
 // SetTask names the actual claimed work, after the queue has supplied a job.
@@ -383,15 +395,25 @@ func (g *Governor) applyLocked() {
 		}
 		return ranked[i].seq < ranked[j].seq
 	})
-	analysis := 0
-	for i, t := range ranked {
-		want := i >= g.target || g.throttled || !g.eligibleLocked(t.prio)
-		if t.prio == PriorityBenchmark {
-			want = g.target == 0 || g.throttled || !g.eligibleLocked(t.prio)
+	analysis, total := 0, 0
+	var admitted [workloadCount]int
+	wakeMetadata := false
+	for _, t := range ranked {
+		slot := workloadIndex(t.prio)
+		want := admitted[slot] >= g.targetLocked(t.prio) || !g.eligibleLocked(t.prio)
+		if t.prio != PriorityMetadata {
+			want = want || total >= g.sharedTargetLocked(t.prio) || g.throttled ||
+				isAnalysis(t.prio) && g.singleAnalysisLocked() && analysis > 0
+		} else {
+			wakeMetadata = wakeMetadata || t.admitted == want
+			t.admitted = !want
 		}
-		if g.serialAnalysis && t.prio >= PriorityHigh {
-			want = want || analysis >= 1
-			if !want {
+		if !want {
+			admitted[slot]++
+			if t.prio != PriorityMetadata {
+				total++
+			}
+			if isAnalysis(t.prio) {
 				analysis++
 			}
 		}
@@ -404,6 +426,9 @@ func (g *Governor) applyLocked() {
 			resumeGroup(t.pgid)
 		}
 		t.stopped = want
+	}
+	if wakeMetadata {
+		g.signalLocked()
 	}
 }
 
@@ -421,9 +446,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 	var swapPressure swapPressureState
 	if err != nil {
 		g.mu.Lock()
-		g.target, g.limit = 0, LimitMetrics
-		g.applyLocked()
-		g.signalLocked()
+		g.unavailableLocked()
 		g.mu.Unlock()
 		logging.Warn("%s: host CPU is not readable (%v); analysis waits for metrics", poolName, err)
 	}
@@ -441,8 +464,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		sampledAt = now
 		if err != nil {
 			g.mu.Lock()
-			g.target, g.quiet, g.limit = 0, 0, LimitMetrics
-			g.applyLocked()
+			g.unavailableLocked()
 			g.mu.Unlock()
 			continue
 		}
@@ -451,8 +473,7 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		prev = cur
 		if !ok {
 			g.mu.Lock()
-			g.target, g.quiet, g.limit = 0, 0, LimitMetrics
-			g.applyLocked()
+			g.unavailableLocked()
 			g.mu.Unlock()
 			continue
 		}
@@ -462,7 +483,8 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		}
 		g.mu.Lock()
 		g.cpu = util
-		previousLimit := g.limit
+		previousLimit := g.limitLocked(PriorityLow)
+		previousTarget := g.targetLocked(PriorityLow)
 		// Attribute measured subprocess CPU before checking the external-pressure
 		// threshold. Unclassified Go/SQLite work remains protected demand.
 		own := g.charged.Seconds() / max(elapsed.Seconds(), .001)
@@ -476,33 +498,11 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		reads := g.backgroundDiskReadsLocked()
 		allowBusyDisk, ownDisk := diskRelief(cur, reads)
 		swapLimited := swapPressure.update(prevSample, cur, elapsed)
-		g.limit = pressureReason(prevSample, cur, protected, swapLimited, allowBusyDisk)
-		next := g.target
-		if g.limit != "" {
-			next, g.quiet = 0, 0
-		} else {
-			g.quiet++
-			if g.quiet >= 2 {
-				// Metering bounds multithreaded children even when a single job
-				// uses several CPUs. Parallel jobs can fill all reserved capacity.
-				next = min(g.max, max(1, g.target*2))
-				g.quiet = 0
-			}
-			if next == 0 {
-				g.limit = LimitRecovery
-			}
-		}
-		if g.foreground > 0 && g.limit == "" {
-			g.limit = LimitPlayback
-		}
-		changed := next != g.target
-		g.target = next
+		g.updateWorkloadsLocked(cur, protected, own, elapsed, swapLimited, allowBusyDisk, ownDisk)
 		g.applyLocked()
-		if changed {
-			g.signalLocked()
-		}
-		reason := g.limit
-		report := changed || previousLimit != reason
+		g.signalLocked()
+		next, reason := g.targetLocked(PriorityLow), g.limitLocked(PriorityLow)
+		report := next != previousTarget || previousLimit != reason
 		work := ""
 		if report {
 			work = g.workSummaryLocked()
@@ -518,14 +518,26 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 // are not activity: only newly paged-in/out pages prevent background recovery.
 func pressureReason(prev, cur Sample, cpu float64, swapLimited, allowBusyDisk bool) string {
 	switch {
+	case cur.DiskUtil >= 80 && !allowBusyDisk:
+		if hard := commonPressure(cur, 0, swapLimited); hard != "" {
+			return hard
+		}
+		return LimitDisk
+	case cur.NetworkMbps >= 750:
+		if hard := commonPressure(cur, 0, swapLimited); hard != "" {
+			return hard
+		}
+		return LimitNetwork
+	}
+	return commonPressure(cur, cpu, swapLimited)
+}
+
+func commonPressure(cur Sample, cpu float64, swapLimited bool) string {
+	switch {
 	case cur.MemTotal > 0 && cur.MemAvailable*100 < cur.MemTotal*MinMemoryAvailablePercent:
 		return LimitRAM
 	case swapLimited:
 		return LimitSwap
-	case cur.DiskUtil >= 80 && !allowBusyDisk:
-		return LimitDisk
-	case cur.NetworkMbps >= 750:
-		return LimitNetwork
 	case cpu >= HighPercent:
 		return LimitCPU
 	}

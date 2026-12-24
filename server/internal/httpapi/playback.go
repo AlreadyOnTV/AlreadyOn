@@ -23,17 +23,18 @@ import (
 // PlaybackHTTP keeps session issuance and scoped media authorization separate
 // on one HTTPS listener. Browser cookies never authorize media payloads.
 type PlaybackHTTP struct {
-	Benchmarks   *playback.Benchmarks
-	Calibration  *playback.Calibration
-	activityMu   sync.Mutex
-	activityRows map[string]viewerActivity
-	DB           *sql.DB
-	Sessions     *playback.Sessions
-	Manager      *playback.Manager
-	probe        []byte
-	Clock        schedule.Clock
-	tuneSlots    chan struct{}
-	Subtitles    *playback.Subtitles
+	Benchmarks        *playback.Benchmarks
+	Calibration       *playback.Calibration
+	activityMu        sync.Mutex
+	activityRows      map[string]viewerActivity
+	updateMaintenance sync.RWMutex
+	DB                *sql.DB
+	Sessions          *playback.Sessions
+	Manager           *playback.Manager
+	probe             []byte
+	Clock             schedule.Clock
+	tuneSlots         chan struct{}
+	Subtitles         *playback.Subtitles
 	// Hardware is nil when hardware transcoding is not set up (tests); streams then use software.
 	Hardware *playback.Hardware
 	// Tuner picks the CPU thread count for transcodes; nil uses the default.
@@ -404,11 +405,18 @@ func (w *mediaCounter) Write(b []byte) (int, error) {
 
 // Startup rejections are retryable and do not revoke authentication or issue tokens.
 func (p *PlaybackHTTP) admitPlayback(w http.ResponseWriter, r *http.Request) (func(), bool) {
+	if !p.updateMaintenance.TryRLock() {
+		w.Header().Set("Retry-After", "15")
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONError(w, http.StatusServiceUnavailable, "The server is installing an update. Retry playback shortly.")
+		return func() {}, false
+	}
 	if p.Benchmarks == nil {
-		return func() {}, true
+		return p.updateMaintenance.RUnlock, true
 	}
 	release, err := p.Benchmarks.Admit(r.Context())
 	if err != nil {
+		p.updateMaintenance.RUnlock()
 		w.Header().Set("Retry-After", "2")
 		w.Header().Set("Cache-Control", "no-store")
 		if errors.Is(err, playback.ErrServerStarting) {
@@ -420,7 +428,10 @@ func (p *PlaybackHTTP) admitPlayback(w http.ResponseWriter, r *http.Request) (fu
 		}
 		return func() {}, false
 	}
-	return release, true
+	return func() {
+		release()
+		p.updateMaintenance.RUnlock()
+	}, true
 }
 
 func (p *PlaybackHTTP) capacityStatus() playback.CapacityStatus {

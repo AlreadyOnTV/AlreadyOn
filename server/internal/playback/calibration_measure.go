@@ -164,9 +164,13 @@ func measureStreams(ctx context.Context, sample string, probe library.ProbeResul
 		initial[i], _, _ = p.snapshot()
 	}
 	before := readResources(progress)
+	stable := governor.BenchmarkSample()
 	started := time.Now()
 	if err := wait(window); err != nil {
 		return nil, err
+	}
+	if !stable() {
+		return nil, fmt.Errorf("calibration window interrupted by host contention")
 	}
 	elapsed := time.Since(started).Seconds()
 	speeds := make([]float64, count)

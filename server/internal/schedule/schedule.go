@@ -181,6 +181,8 @@ func queryOne(ctx context.Context, db *sql.DB, query string, args ...any) (Entry
 // internal/refresh.Run, which every one of those actually goes
 // through). Returns how many channels were (re)generated.
 func RegenerateAll(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
+	ctx, release := governor.Schedule(ctx)
+	defer release()
 	channels, err := channel.List(ctx, db)
 	if err != nil {
 		return 0, fmt.Errorf("schedule: regenerate all: %w", err)
