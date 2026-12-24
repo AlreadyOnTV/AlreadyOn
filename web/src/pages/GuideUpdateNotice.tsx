@@ -3,7 +3,7 @@ import { apiFetch } from "../api/access";
 import { useAccount } from "../users/AccountContext";
 import "./GuideUpdateNotice.css";
 
-type Update = { id: string; version: string; simulated?: boolean };
+type Update = { id: string; version: string; buildNumber?: number; releaseUrl?: string; readOnly?: boolean; simulated?: boolean };
 const noticePath = "/api/admin/server-updates";
 
 function moveBetweenActions(event: KeyboardEvent<HTMLDivElement>) {
@@ -45,7 +45,12 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
       const current = ++noticeRevision.current;
       try {
         const response = await apiFetch(`${noticePath}/notice`, { signal: controller.signal });
-        if (!response.ok) return;
+        if (!response.ok) {
+          // The server keeps a verified feed through brief outages. If it
+          // reports no usable feed, clear the previously displayed candidate.
+          if (response.status === 503 && !controller.signal.aborted && current === noticeRevision.current && !dialog.current?.open) setCandidate(null);
+          return;
+        }
         const data: { update: Update | null } = await response.json();
         if (!controller.signal.aborted && current === noticeRevision.current && !dialog.current?.open) setCandidate(data.update);
       } catch { /* A transient check failure must not interrupt guide playback. */ }
@@ -97,13 +102,17 @@ function OwnerUpdateNotice({ dismissedId, onDismiss }: Dismissal) {
   return (
     <section className="guide-update-notice" aria-label="Server upgrade notice">
       <div className="guide-update-notice-copy" role="status">
-        {update && <><strong>A server upgrade is available</strong><span>{update.version}{update.simulated ? " · Preview" : ""}</span></>}
+        {update && <>
+          <strong>A server upgrade is available</strong>
+          <span>{update.version}{update.buildNumber ? ` · Build ${update.buildNumber}` : ""}{update.simulated ? " · Preview" : ""}</span>
+          {update.readOnly && update.releaseUrl && <a href={update.releaseUrl} target="_blank" rel="noreferrer">View release</a>}
+        </>}
         {result && <span>{result}</span>}
         {error && !confirming && <span className="guide-update-error">{error}</span>}
       </div>
       {update && <>
         <div className="guide-update-actions" onKeyDown={moveBetweenActions}>
-          <button type="button" className="guide-update-primary" disabled={busy} onClick={() => { setError(""); dialog.current?.showModal(); setConfirming(true); }}>Update Now</button>
+          <button type="button" className="guide-update-primary" disabled={busy || update.readOnly} title={update.readOnly ? "In-app installation is unavailable" : undefined} onClick={() => { setError(""); dialog.current?.showModal(); setConfirming(true); }}>Update Now</button>
           <button type="button" disabled={busy} onClick={() => { onDismiss(update.id); setResult(""); setError(""); }}>Dismiss</button>
           <button type="button" disabled={busy} onClick={() => void submit("snooze")}>Dismiss for 30 Days</button>
         </div>

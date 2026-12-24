@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build identical native payloads as Debian and RPM packages."""
 import argparse
+import base64
+import binascii
 from datetime import datetime
 import hashlib
 import json
@@ -15,6 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?\Z")
+UPDATE_PACKAGE = "github.com/alreadyonapp/alreadyon/server/internal/httpapi"
 ALIASES = (
     "alreadyon-access-key",
     "alreadyon-clear-browser-sessions",
@@ -53,6 +56,36 @@ def architectures():
     return names[machine]
 
 
+def add_update_arguments(parser):
+    """Opt into the pinned feed only for explicitly prepared native builds."""
+    parser.add_argument("--update-build", type=int)
+    parser.add_argument("--update-public-key", help="base64-encoded raw Ed25519 public key")
+
+
+def update_stamp(parser, args, version):
+    """Validate both feed build identity and the public trust anchor together."""
+    build, key = args.update_build, args.update_public_key
+    if build is None and key is None:
+        return {}
+    try:
+        decoded = base64.b64decode(key or "", validate=True)
+    except (ValueError, binascii.Error):
+        decoded = b""
+    if (build is None or not 0 < build <= 2**53 - 1 or len(decoded) != 32
+            or base64.b64encode(decoded).decode() != key
+            or not re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{2}-(stable|nightly)", version)):
+        parser.error("update discovery requires a release version, positive --update-build and Ed25519 --update-public-key")
+    return {"update_build": build, "update_public_key": key}
+
+
+def update_link_flags(stamp):
+    """Embed only the public verification key and a monotonic build number."""
+    if not stamp:
+        return ()
+    return (f"-X {UPDATE_PACKAGE}.nativeUpdateBuild={stamp['update_build']}",
+            f"-X {UPDATE_PACKAGE}.nativeUpdatePublicKey={stamp['update_public_key']}")
+
+
 def source_dirty():
     """Report whether package contents include work outside the recorded commit."""
     return bool(subprocess.check_output(
@@ -67,7 +100,7 @@ def copy_tree(source, destination):
     shutil.copytree(source, destination, dirs_exist_ok=True)
 
 
-def build_artifacts(work, version, revision):
+def build_artifacts(work, version, revision, update=None):
     """Compile web, server, and synthetic calibration inputs for one package."""
     benchmark = work / "benchmark-inputs"
     binary = work / "alreadyon-server"
@@ -83,6 +116,7 @@ def build_artifacts(work, version, revision):
         "-X github.com/alreadyonapp/alreadyon/server/internal/config.webDir=/usr/share/alreadyon/web",
         "-X github.com/alreadyonapp/alreadyon/server/internal/httpapi.openAPISpecPath=/usr/share/alreadyon/openapi.yaml",
         f"-X github.com/alreadyonapp/alreadyon/server/internal/httpapi.nativeBuildVersion={version}_{revision[:7]}",
+        *update_link_flags(update),
     ))
     run(
         ["go", "build", "-trimpath", "-ldflags", ldflags, "-o", str(binary), "./cmd/server"],
@@ -190,6 +224,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("formats", nargs="+", choices=("deb", "rpm"))
     parser.add_argument("--version")
+    add_update_arguments(parser)
     parser.add_argument("--output", type=Path, default=ROOT / "dist/native")
     parser.add_argument(
         "--prebuilt",
@@ -198,6 +233,9 @@ def main():
     )
     args = parser.parse_args()
     version, revision = package_version(args.version)
+    update = update_stamp(parser, args, version)
+    if args.prebuilt and update:
+        parser.error("update discovery requires compiling the native executable")
     deb_arch, rpm_arch = architectures()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -210,7 +248,7 @@ def main():
                 ROOT / ".private/benchmark-inputs",
             )
         else:
-            artifacts = build_artifacts(work, version, revision)
+            artifacts = build_artifacts(work, version, revision, update)
         dirty = source_dirty()
         stage_payload(work / "root", version, revision, artifacts, dirty=dirty)
         packages = []
@@ -224,6 +262,7 @@ def main():
             "source_revision": revision,
             "version": version,
             "source_dirty": dirty,
+            **update,
             "artifacts": {
                 path.suffix.removeprefix("."): {
                     "file": path.name,

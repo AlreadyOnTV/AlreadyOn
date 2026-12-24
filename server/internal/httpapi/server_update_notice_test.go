@@ -17,6 +17,13 @@ type noticeTestSource struct {
 	started   int
 }
 
+// Expose discovery without adding the preview fixture's Start method.
+type noticeOnlySource struct{ source *noticeTestSource }
+
+func (s noticeOnlySource) Pending(ctx context.Context) (*guideUpdateCandidate, error) {
+	return s.source.Pending(ctx)
+}
+
 func (s *noticeTestSource) Pending(context.Context) (*guideUpdateCandidate, error) {
 	return &s.candidate, nil
 }
@@ -61,6 +68,13 @@ func TestGuideUpdateNoticeOwnerActions(t *testing.T) {
 	}
 	if w := request("GET", "notice", "", auth.RoleOwner); !strings.Contains(w.Body.String(), "candidate-1") {
 		t.Fatal(w.Body.String())
+	}
+	backend.source = noticeOnlySource{source}
+	if w := request("GET", "notice", "", auth.RoleOwner); w.Code != 200 || !strings.Contains(w.Body.String(), `"readOnly":true`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := request("POST", "apply", `{"id":"candidate-1"}`, auth.RoleOwner); w.Code != http.StatusConflict || source.started != 1 {
+		t.Fatal(w.Code, source.started)
 	}
 	// Even a configured candidate source cannot activate a Docker install.
 	backend.installed.InstallationType = "docker"

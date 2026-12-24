@@ -11,15 +11,22 @@ import (
 )
 
 type guideUpdateCandidate struct {
-	ID        string `json:"id"`
-	Version   string `json:"version"`
-	Simulated bool   `json:"simulated,omitempty"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	BuildNumber uint64 `json:"buildNumber,omitempty"`
+	ReleaseURL  string `json:"releaseUrl,omitempty"`
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	Simulated   bool   `json:"simulated,omitempty"`
 }
 
-// The source only reports candidates its native installation mechanism can
-// verify and apply. Start must revalidate the exact candidate before accepting it.
+// Discovery and installation are independent capabilities. A production
+// source authenticates the candidate even when installation is unavailable.
 type guideUpdateSource interface {
 	Pending(context.Context) (*guideUpdateCandidate, error)
+}
+
+type guideUpdateInstaller interface {
+	// Start must revalidate the exact candidate before accepting it.
 	Start(context.Context, string) (guideUpdateStart, error)
 }
 
@@ -37,7 +44,14 @@ func (b guideUpdateBackend) pending(ctx context.Context) (*guideUpdateCandidate,
 	switch b.installed.InstallationType {
 	case "deb", "rpm", "windows":
 		if b.installed.ReleaseChannel != "" && b.source != nil {
-			return b.source.Pending(ctx)
+			candidate, err := b.source.Pending(ctx)
+			if candidate == nil || err != nil {
+				return nil, err
+			}
+			copy := *candidate
+			_, installs := b.source.(guideUpdateInstaller)
+			copy.ReadOnly = !installs
+			return &copy, nil
 		}
 	}
 	return nil, nil
@@ -93,7 +107,12 @@ func registerGuideUpdateNotice(mux *http.ServeMux, db *sql.DB, backend func() gu
 				return
 			}
 			if operation == "apply" {
-				result, err := b.source.Start(r.Context(), candidate.ID)
+				installer, ok := b.source.(guideUpdateInstaller)
+				if !ok {
+					writeJSONError(w, http.StatusConflict, "in-app installation is not available for this server upgrade")
+					return
+				}
+				result, err := installer.Start(r.Context(), candidate.ID)
 				if err != nil {
 					writeJSONError(w, http.StatusConflict, "could not start this server upgrade")
 					return

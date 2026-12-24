@@ -3372,6 +3372,7 @@ paths:
                 required: [buildVersion, sourceRevision, architecture, installationType, releaseChannel]
                 properties:
                   buildVersion: { type: string }
+                  buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991, description: Installed build counter for native releases that support discovery }
                   sourceRevision:
                     type: string
                     description: Full source commit when available in the running executable; otherwise empty
@@ -3391,7 +3392,7 @@ paths:
       summary: Get the visible native server upgrade for the owner
       responses:
         "200":
-          description: The compatible actionable upgrade, or null when unavailable or snoozed
+          description: The compatible upgrade, or null when unavailable or snoozed
           content:
             application/json:
               schema:
@@ -3405,6 +3406,9 @@ paths:
                     properties:
                       id: { type: string, description: Opaque candidate identity }
                       version: { type: string }
+                      buildNumber: { type: integer, minimum: 1, maximum: 9007199254740991 }
+                      releaseUrl: { type: string, format: uri, description: Official GitHub release page }
+                      readOnly: { type: boolean, description: Candidate is available for discovery and cannot be installed through this endpoint }
                       simulated: { type: boolean, description: Isolated test fixture }
         "401": { description: Authentication required }
         "403": { description: Server owner required }

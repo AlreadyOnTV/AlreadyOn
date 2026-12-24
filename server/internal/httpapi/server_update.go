@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +15,16 @@ import (
 
 type installedServerBuild struct {
 	BuildVersion     string `json:"buildVersion"`
+	BuildNumber      uint64 `json:"buildNumber,omitempty"`
 	SourceRevision   string `json:"sourceRevision"`
 	Architecture     string `json:"architecture"`
 	InstallationType string `json:"installationType"`
 	ReleaseChannel   string `json:"releaseChannel"`
 }
+
+// These linker values are set together by an updater-capable native packager.
+// An unstamped build never makes an ordering or trust decision from a date alone.
+var nativeUpdateBuild, nativeUpdatePublicKey string
 
 var nativeVersionPattern = regexp.MustCompile(`^([0-9]{2}\.[0-9]{2}\.[0-9]{2})(?:-([A-Za-z0-9.]+))?_([0-9a-f]{7})$`)
 
@@ -75,6 +81,11 @@ func detectInstalledServerBuild() installedServerBuild {
 	switch build.InstallationType {
 	case "deb", "rpm", "windows":
 		build.ReleaseChannel = channel
+		if channel != "" {
+			if number, err := strconv.ParseUint(nativeUpdateBuild, 10, 53); err == nil {
+				build.BuildNumber = number
+			}
+		}
 	}
 	return build
 }
