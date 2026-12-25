@@ -14,7 +14,7 @@ Health, authentication, metrics, playback cleanup, DNS and certificate services 
 
 The CPU budget uses idle capacity up to the server's available logical CPU count. The governor subtracts measured background subprocess CPU from protected demand and pauses background work when protected host CPU reaches 80%. Unclassified server work remains protected. On Linux, background reads can continue at idle I/O priority when they account for most of the activity on known physical backing devices. An SSD can also stay eligible at high utilization if measured read, write and flush latency stay within 10 ms and average queue depth is at most four. Significant competing I/O, slower devices and incomplete attribution retain the disk gate. Windows uses physical disk utilization when read ownership is unavailable.
 
-Memory and sustained paging limits apply across workload groups. The governor paces metadata transfers from their own network allowance. Owners can inspect current demand and each workload's limiting reason under **Server → Background Processing**.
+Memory and sustained paging limits apply across workload groups. The governor paces metadata transfers from their own network allowance. The owner-only `GET /api/admin/background-governor` endpoint reports current resource allowances and each workload's limiting reason. For the response format, see [OpenAPI](../api/openapi.yaml).
 
 ## Loudness Detection
 

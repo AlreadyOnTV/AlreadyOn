@@ -1,5 +1,4 @@
 import ServerDetails from './ServerDetails';
-import BackgroundGovernor from './BackgroundGovernor';
 import LoudnessRow from './LoudnessRow';
 import TlsControls, { type TlsControlsHandle } from './TlsControls';
 import DdnsControls, { type DdnsControlsHandle } from './DdnsControls';
@@ -376,7 +375,6 @@ export default function ServerPage() {
   return (
     <div className="admin-section">
       <RestartCard />
-      <BackgroundGovernor />
       <div className="admin-card">
         <div className="settings-grid">
           <Row name="Server Name" control={<input aria-label="Server Name" type="text" value={draft.serverName} maxLength={64} required onChange={(e) => setDraft({ ...draft, serverName: e.target.value })} />} actions={<Button onClick={() => setInfo('name')}>More Info</Button>} />
