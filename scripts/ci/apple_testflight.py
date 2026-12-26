@@ -124,11 +124,17 @@ def verify_archive(archive, platform_sdk, profile, settings):
                 'AlreadyOnRevision': settings['ALREADYON_REVISION']}
     if any(info.get(key) != value for key, value in expected.items()):
         raise ValueError(f'{archive.name} identity, version or provenance does not match the release')
+    # The signed app records the actual SDK regardless of the runner label or deployment target.
+    sdk_name = info.get('DTSDKName')
+    sdk_version = re.fullmatch(rf'{platform_sdk.lower()}([0-9]+)(?:\.[0-9]+)*', str(sdk_name))
+    if not sdk_version or int(sdk_version[1]) < 27:
+        raise ValueError(f'{archive.name} requires {platform_sdk} SDK 27 or later (found {sdk_name!r})')
     if any(app.rglob('household.mp4')):
         raise ValueError(f'{archive.name} unexpectedly contains the synthetic simulator resource')
     embedded = plistlib.loads(command('security', 'cms', '-D', '-i', app / 'embedded.mobileprovision', capture=True))
     if embedded['UUID'] != profile['UUID']:
         raise ValueError(f'{archive.name} was signed with a different provisioning profile')
+    print(f'Verified {archive.name} SDK {sdk_name}.', flush=True)
 
 
 def sign_and_upload(project, directory, credentials, release, bundle, team, cert, key, before_upload):

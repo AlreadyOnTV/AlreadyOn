@@ -3781,13 +3781,12 @@ const noWorkers = async (unreleased = () => 0) => {
       has: page.getByRole("heading", { name: "Server Details", exact: true }),
     });
     await restartBox.getByText("Server Version", { exact: true }).waitFor();
-    const background = page.getByRole("region", {
-      name: "Background Processing",
-      exact: true,
-    });
-    // The diagnostics poll independently of server details and settings.
-    await background.getByText("Loudness analysis", { exact: true }).waitFor();
-    await background.getByText("Metadata transfers", { exact: true }).waitFor();
+    assert(
+      (await page
+        .getByRole("heading", { name: "Background Processing", exact: true })
+        .count()) === 0,
+      "Server Settings omits the Background Processing card",
+    );
     const details = await (
       await page.request.get(url + "/api/server/details")
     ).json();
@@ -3955,7 +3954,7 @@ const noWorkers = async (unreleased = () => 0) => {
     }
     await context.close();
     console.log(
-      "PASS: Admin Settings, Accounts navigation, governor diagnostics, and Server settings with More Info modals and a transcoding test",
+      "PASS: Admin Settings, Accounts navigation, and Server Settings layout, help, and transcoding controls",
     );
   }
 

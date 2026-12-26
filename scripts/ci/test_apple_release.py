@@ -157,11 +157,44 @@ class TestFlightTests(unittest.TestCase):
             self.assertIsNone(self.connect.stable_pair('app', note))
             lookup.assert_not_called()
 
+    def test_archive_requires_matching_platform_sdk_27_or_later(self):
+        settings = dict(PRODUCT_BUNDLE_IDENTIFIER='test.app', MARKETING_VERSION='1.0',
+                        CURRENT_PROJECT_VERSION='1', ALREADYON_SOURCE='dev', ALREADYON_REVISION=SHA)
+        cases = (
+            ('iPhoneOS', 'iphoneos27.0', True),
+            ('AppleTVOS', 'appletvos27.2', True),
+            ('iPhoneOS', 'iphoneos28.0', True),
+            ('iPhoneOS', 'iphoneos26.6', False),
+            ('AppleTVOS', 'appletvos26.6', False),
+            ('AppleTVOS', 'iphoneos27.2', False),
+            ('iPhoneOS', 'iphonesimulator27.2', False),
+            ('iPhoneOS', 'iphoneos27.beta', False),
+            ('iPhoneOS', None, False),
+        )
+        for platform, sdk_name, valid in cases:
+            with self.subTest(platform=platform, sdk=sdk_name), tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory)
+                app = archive / 'Products/Applications/Test.app'
+                app.mkdir(parents=True)
+                info = dict(CFBundleIdentifier='test.app', CFBundleShortVersionString='1.0', CFBundleVersion='1',
+                            CFBundleSupportedPlatforms=[platform], AlreadyOnSource='dev', AlreadyOnRevision=SHA)
+                if sdk_name is not None:
+                    info['DTSDKName'] = sdk_name
+                (app / 'Info.plist').write_bytes(plistlib.dumps(info))
+                profile = {'UUID': 'test-profile'}
+                with patch.object(apple_testflight, 'command', return_value=plistlib.dumps(profile)):
+                    if valid:
+                        apple_testflight.verify_archive(archive, platform, profile, settings)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'SDK 27 or later'):
+                            apple_testflight.verify_archive(archive, platform, profile, settings)
+
     def test_archive_rejects_nested_simulator_media_before_upload(self):
         settings = dict(PRODUCT_BUNDLE_IDENTIFIER='test.app', MARKETING_VERSION='1.0',
                         CURRENT_PROJECT_VERSION='1', ALREADYON_SOURCE='dev', ALREADYON_REVISION=SHA)
         info = dict(CFBundleIdentifier='test.app', CFBundleShortVersionString='1.0', CFBundleVersion='1',
-                    CFBundleSupportedPlatforms=['iPhoneOS'], AlreadyOnSource='dev', AlreadyOnRevision=SHA)
+                    CFBundleSupportedPlatforms=['iPhoneOS'], DTSDKName='iphoneos27.2',
+                    AlreadyOnSource='dev', AlreadyOnRevision=SHA)
         with tempfile.TemporaryDirectory() as directory, patch.object(apple_testflight, 'command') as command:
             archive = Path(directory)
             app = archive / 'Products/Applications/Test.app'
@@ -180,7 +213,11 @@ class TestFlightTests(unittest.TestCase):
         self.assertNotIn('  push:', workflow)
         self.assertIn('group: apple-internal-testflight', workflow)
         self.assertIn('queue: max', workflow)
-        simulator, distribution = workflow.split('  distribute:\n')
+        apple_jobs = workflow.split('  simulator:\n', 1)[1].split('  summary:\n', 1)[0]
+        simulator, distribution = apple_jobs.split('  distribute:\n', 1)
+        self.assertIn('DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer', workflow)
+        self.assertIn('    runs-on: xcode-27\n', simulator)
+        self.assertIn('    runs-on: xcode-27\n', distribution)
         self.assertIn('AlreadyOnPhone', simulator)
         self.assertIn('AlreadyOnTV', simulator)
         self.assertIn('apple_simulator.py "$PLATFORM"', simulator)

@@ -32,7 +32,7 @@ Windows system calls live in [`server/internal/winsys`](../server/internal/winsy
 
 - `governor`: low-priority FFmpeg, workload-specific admission, and shared CPU and network pacing
 
-Owners can inspect the background governor under **Server → Background Processing**. CPU and hard memory/paging limits apply to all groups. Storage pressure limits probes, indexing, loudness, scheduling, and calibration. Metadata transfers have their own concurrency and network allowance, with observed background transfer bytes used to estimate protected demand. Library scans retain priority over media analysis, and calibration reserves the background pool. Measurements interrupted by host contention are discarded.
+CPU and hard memory/paging limits apply to all background workload groups. Storage pressure limits probes, indexing, loudness, scheduling, and calibration. Metadata transfers have their own concurrency and network allowance, with observed background transfer bytes used to estimate protected demand. Library scans retain priority over media analysis, and calibration reserves the background pool. Measurements interrupted by host contention are discarded. For governor diagnostics, see [background work](BACKGROUND_JOBS.md).
 
 Storage ownership is conservative with incomplete device or process data. Native Windows can report physical disk busy time and enforce child pause/resume, but may fall back to a busy-time threshold when the process cannot be attributed to a physical device. Background reads may fill a known device when latency and throughput still indicate room for them.
 - `metrics`: host CPU, memory, disk and network samples

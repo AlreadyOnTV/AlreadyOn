@@ -29,7 +29,7 @@ Create the protected environment `apple-testflight`. Limit deployment branches t
 | `APPLE_ASC_ISSUER_ID` | API issuer UUID |
 | `APPLE_ASC_PRIVATE_KEY` | Original multiline API private key text |
 
-Resolve the app’s export compliance requirements with Apple before distribution. The workflow stops if Apple requests more information. Record a reviewed declaration only after the maintainer has confirmed it.
+Both apps declare `ITSAppUsesNonExemptEncryption` as `false` with maintainer approval for their use of Apple's system encryption. Review the declaration with the maintainer if the apps or their dependencies change how they use encryption. Resolve any compliance request in App Store Connect before distribution. [Apple's export compliance guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
 
 Never put credentials in the repository, workflow inputs or issue tracker. After owner review, set the **repository variable** `APPLE_DISTRIBUTION_ENABLED` to `true`. This enables both automatic and manual publication. Validate [both paths](APPLE_RELEASES.md) before expanding household use.
 
