@@ -38,6 +38,8 @@ targetTemplates:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AlreadyOnSource: $(ALREADYON_SOURCE)
         AlreadyOnRevision: $(ALREADYON_REVISION)
+        # Review this declaration if how the apps or their dependencies use encryption changes.
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Connect to your household AlreadyOn server to sign in and watch your channels.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
