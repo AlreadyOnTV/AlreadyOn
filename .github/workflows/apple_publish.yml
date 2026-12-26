@@ -16,7 +16,8 @@ on:
 permissions:
   contents: read
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  # Use the same stable Xcode and SDKs for both validation and delivery.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 # A shared queue prevents manual and Stable runs racing on a single Apple app.
 concurrency:
@@ -55,7 +56,7 @@ jobs:
   simulator:
     name: ${{ matrix.platform }} simulator tests
     needs: select
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -110,7 +111,7 @@ jobs:
     name: Sign and deliver both apps to internal TestFlight
     needs: [select, simulator]
     if: vars.APPLE_DISTRIBUTION_ENABLED == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 100
     environment: apple-testflight
     steps:

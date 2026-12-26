@@ -7,5 +7,7 @@ paths:
       - '^label "ubuntu-26\.04" is unknown\.'
   .github/workflows/apple_publish.yml:
     ignore:
+      # GitHub's hosted Xcode 27 image is newer than the pinned label catalog.
+      - '^label "xcode-27" is unknown\.'
       # GitHub Actions supports queue: max, added after actionlint v1.7.12.
       - '^unexpected key "queue" for "concurrency" section\.'

@@ -12,12 +12,13 @@ tool_dir=$(mktemp -d "$RUNNER_TEMP/alreadyon-xcodegen.XXXXXX")
 archive="$tool_dir/xcodegen.zip"
 # The digest is published on the corresponding GitHub release asset.
 curl --fail --silent --show-error --location --retry 3 \
-  https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip \
+  https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
   -o "$archive"
-printf '%s  %s\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 "$archive" |
+printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$archive" |
   shasum -a 256 -c -
 unzip -q "$archive" -d "$tool_dir"
 xcodebuild -version
+xcodebuild -showsdks
 cd "$project_dir"
 generator="$tool_dir/xcodegen/bin/xcodegen"
 generated_project=AlreadyOn.xcodeproj/project.pbxproj
