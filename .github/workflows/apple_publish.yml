@@ -201,7 +201,7 @@ jobs:
             elif .started_at < .created_at then
               "- \(.name): result retained from an earlier attempt"
             else
-              ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)) as $queue |
-              ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) as $execution |
-              "- \(.name): \($queue)s queued, \($execution)s running (\(.conclusion))"
+              ["- \(.name): ",
+               "\((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601))s queued, ",
+               "\((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601))s running (\(.conclusion))"] | add
             end' >> "$GITHUB_STEP_SUMMARY"
