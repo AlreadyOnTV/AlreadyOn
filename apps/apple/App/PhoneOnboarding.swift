@@ -196,7 +196,7 @@ private struct PhoneSignIn: View {
             Text("Sign in to \(model.serverName)")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text("Use your account username and the 6–12 digit TV PIN from AlreadyOn web settings.")
+            Text("Use your account username and its 6–12 digit TV PIN from AlreadyOn web settings.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Username", text: $username)
                 .textInputAutocapitalization(.never)
@@ -208,9 +208,14 @@ private struct PhoneSignIn: View {
                 .accessibilityIdentifier("username")
             SecureField("TV PIN", text: $pin)
                 .keyboardType(.numberPad)
-                .submitLabel(.go)
+                .submitLabel(.done)
                 .focused($focus, equals: .pin)
-                .onSubmit(signIn)
+                // Completing the keyboard only dismisses it. The viewer chooses when to sign in.
+                .onSubmit { focus = nil }
+                .onChange(of: pin) { _, value in
+                    let normalized = ServerClient.normalizedTVPIN(value)
+                    if normalized != value { pin = normalized }
+                }
                 .phoneField()
                 .accessibilityIdentifier("tvPIN")
             Button("Sign In", action: signIn)

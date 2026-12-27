@@ -308,6 +308,17 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	}
 }
 
+func TestActivityLabelsNativeAppleClients(t *testing.T) {
+	for ua, want := range map[string]string{
+		"AlreadyOn-Apple/1.0 (iPhone; iOS)":    "Mobile · AlreadyOn iOS",
+		"AlreadyOn-Apple/1.0 (Apple TV; tvOS)": "TV · AlreadyOn tvOS",
+	} {
+		if got := deviceLabel(ua); got != want {
+			t.Errorf("label for %q = %q, want %q", ua, got, want)
+		}
+	}
+}
+
 func TestBackgroundActivityIsCountedAndRemoved(t *testing.T) {
 	tracker := &activity.Tracker{}
 	id, finish := tracker.Start("Channel Schedule Maintenance", "channels", 4)

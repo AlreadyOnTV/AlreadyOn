@@ -132,7 +132,7 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
 internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer>? = null,
     tv: Boolean = false, tvActive: Boolean = true, controlsSignal: Int = 0, onControlsVisibility: (Boolean) -> Unit = {},
     remoteActions: ReceiveChannel<PlayerRemoteAction>? = null, onMenuVisibility: (Boolean) -> Unit = {},
-    onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
+    onPictureInPicture: (() -> Unit)? = null, onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
     var visible by remember { mutableStateOf(!tv) }
     val transportFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
@@ -394,6 +394,10 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                                 }
                                 }
                         }
+                    }
+                    if (onPictureInPicture != null && state.playback != null && !state.paused) {
+                        WebControl("Picture in Picture", "M3 5h18v14H3V5zm2 2v10h14V7H5zm7 4h6v5h-6v-5z",
+                            modifier = controlModifier) { interact(onPictureInPicture) }
                     }
                     WebControl(if (fullscreen) "Exit fullscreen" else "Fullscreen", "M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z", modifier = controlModifier.then(if (tv) Modifier.focusProperties { right = FocusRequester.Cancel }.focusRequester(fullscreenFocus).onFocusChanged { if (it.isFocused) controlCursor = 2 } else Modifier)) { interact(onFullscreen) }
                 }

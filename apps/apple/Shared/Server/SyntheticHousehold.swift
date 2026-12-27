@@ -222,7 +222,8 @@ final class SyntheticHousehold: URLProtocol {
                 return
             }
             _ = Self.checkedGuide(profiles: true)
-            var family: [String: Any] = ["id": 1, "name": "Family", "audienceTier": Self.familyTier(), "hasPin": false]
+            var family: [String: Any] = ["id": 1, "name": "Family", "role": "admin",
+                                         "audienceTier": Self.familyTier(), "hasPin": false]
             if Self.trackJourney {
                 family["subtitleMode"] = "other_audio"
                 family["subtitleLanguage"] = "en"
@@ -230,7 +231,7 @@ final class SyntheticHousehold: URLProtocol {
             if Self.longGuide { family["lastWatchedChannelId"] = 130 }
             if sparseGuide { family["lastWatchedChannelId"] = 102 }
             send([family,
-                  ["id": 2, "name": "Guest", "audienceTier": "teen", "hasPin": true,
+                  ["id": 2, "name": "Guest", "role": "viewer", "audienceTier": "teen", "hasPin": true,
                    "guideTimeFormat": "24h", "audioLanguage": "es", "lastWatchedChannelId": 101]])
         case "/api/profiles/2/verify-pin":
             let valid = body()["pin"] as? String == "1234"
@@ -309,6 +310,13 @@ final class SyntheticHousehold: URLProtocol {
             else if Self.consumeCapacityFailure() {
                 send(["code": "stream_limit"], status: 429)
             } else { send(["token": "fixture-token"]) }
+        case "/api/playback/activity":
+            let activity = body()
+            guard let viewer = activity["viewerId"] as? String, UUID(uuidString: viewer) != nil,
+                  request.httpMethod == "DELETE" || activity["token"] as? String == "fixture-token" else {
+                return send(["error": "Invalid activity"], status: 400)
+            }
+            send([String: String](), status: 204)
         case "/api/channels/101/tune", "/api/channels/102/tune", "/api/channels/103/tune", "/api/playback/status",
              "/api/channels/130/tune" where Self.longGuide, "/api/channels/148/tune" where Self.longGuide:
             let tune = body()

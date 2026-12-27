@@ -23,6 +23,7 @@ public struct AuthStatus: Decodable, Sendable {
 public struct Profile: Decodable, Identifiable, Sendable {
     public let id: Int64
     public let name: String
+    public let role: String?
     public let audienceTier: String
     public let hasPin: Bool
     public let icon: String?

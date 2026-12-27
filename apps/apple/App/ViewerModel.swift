@@ -27,6 +27,7 @@ final class ViewerModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var isPaused = false
     @Published private(set) var isMuted = false
+    @Published private(set) var isPictureInPictureActive = false
     @Published var addressInput = ""
     @Published var showPlayer = false
 
@@ -194,7 +195,7 @@ final class ViewerModel: ObservableObject {
             selectedChannelID = channel.id
             isPaused = false
             playback.tune(channel: channel, profile: profile, client: client)
-            if isBackgrounded {
+            if isBackgrounded && !isPictureInPictureActive {
                 playback.suspend()
                 resumeState = .checking
             }
@@ -219,10 +220,28 @@ final class ViewerModel: ObservableObject {
 
     private func applyMute() {
         #if os(iOS)
-        playback.player.isMuted = isMuted || !showPlayer
+        playback.player.isMuted = isMuted || (!showPlayer && !isPictureInPictureActive)
         #else
         playback.player.isMuted = isMuted
         #endif
+    }
+
+    func pictureInPictureChanged(_ active: Bool) {
+        guard stage == .guide, active != isPictureInPictureActive else { return }
+        isPictureInPictureActive = active
+        playback.pictureInPictureActive = active
+        if !active {
+            // System PiP can pause AVPlayer without pressing the in-app button.
+            if playback.state == .playing && playback.player.timeControlStatus == .paused {
+                isPaused = true
+                playback.suspend()
+            }
+            if isBackgrounded {
+                playback.suspend()
+                resumeState = .checking
+            }
+        }
+        applyMute()
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -232,6 +251,7 @@ final class ViewerModel: ObservableObject {
             guard stage == .guide else { return }
             // A request started before suspension cannot authorize a new tune.
             invalidateRefresh()
+            guard !isPictureInPictureActive else { return }
             playback.suspend()
             resumeState = .checking
         case .active:
@@ -342,6 +362,8 @@ final class ViewerModel: ObservableObject {
     private func leaveGuide() {
         invalidateRefresh()
         resumeState = .ready
+        isPictureInPictureActive = false
+        playback.pictureInPictureActive = false
         playback.stop()
         showPlayer = false
         isPaused = false
@@ -364,6 +386,49 @@ final class ViewerModel: ObservableObject {
         await perform {
             if let client { profiles = try await client.profiles() }
         }
+    }
+
+    func profileIconData(_ path: String) async throws -> Data {
+        guard let client else { throw ViewerError.profileUnavailable }
+        let data = try await client.profileIconData(path)
+        guard self.client === client else { throw CancellationError() }
+        return data
+    }
+
+    func saveCurrentProfile(_ patch: ProfilePreferencesPatch) async throws -> Profile {
+        try await updateCurrentProfile { client, id in try await client.updateProfile(id, patch: patch) }
+    }
+
+    func saveCurrentProfilePIN(_ pin: String?) async throws -> Profile {
+        try await updateCurrentProfile(allowsPINChange: true) { client, id in
+            try await client.updateProfilePIN(id, pin: pin)
+        }
+    }
+
+    func saveCurrentProfileIcon(_ data: Data) async throws -> Profile {
+        try await updateCurrentProfile { client, id in try await client.uploadProfileIcon(id, data: data) }
+    }
+
+    private func updateCurrentProfile(allowsPINChange: Bool = false,
+                                      _ update: (ServerClient, Int64) async throws -> Profile) async throws -> Profile {
+        guard !isBusy, stage == .guide, let client, let profile else { throw ViewerError.profileUnavailable }
+        let generation = guideGeneration
+        let updated = try await update(client, profile.id)
+        guard stage == .guide, self.client === client, guideGeneration == generation,
+              let current = self.profile, current.id == profile.id else { throw CancellationError() }
+        guard updated.id == current.id, updated.guideAudienceTier == current.guideAudienceTier,
+              allowsPINChange || updated.hasPin == current.hasPin else {
+            leaveGuide()
+            forgetProfile()
+            stage = .profiles
+            throw ViewerError.profileUnavailable
+        }
+        // An in-flight periodic refresh may still contain the pre-save preferences.
+        invalidateRefresh()
+        self.profile = updated
+        profiles = profiles.map { $0.id == updated.id ? updated : $0 }
+        playback.updatePreferences(updated)
+        return updated
     }
 
     // Stop using the active viewer without discarding its saved pin or cookie.

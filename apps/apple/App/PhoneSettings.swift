@@ -91,7 +91,7 @@ struct PhoneSettings: View {
                     } header: {
                         Text("Profile preferences")
                     } footer: {
-                        Text("Edit these preferences in AlreadyOn on the web.")
+                        Text("Edit these preferences from Profile in the guide’s profile menu.")
                     }
                     .listRowBackground(ViewerPalette.surface)
                 }

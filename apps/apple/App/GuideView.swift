@@ -23,6 +23,13 @@ struct GuideView: View {
     @State private var appliedInitialFocus = false
     #endif
     @State private var showingSettings = false
+    #if os(iOS)
+    @State private var timelineStart: Date?
+    @State private var profileMenuPresented = false
+    @State private var guideIsWide = false
+    @State private var playerPresentationActive = false
+    @State private var waitForPortrait = false
+    #endif
 
     private struct ClockInputs: Equatable {
         let revision: Int
@@ -84,6 +91,12 @@ struct GuideView: View {
                 model.playerDidClose()
                 #if os(tvOS)
                 restoreFocus(in: scroll)
+                #else
+                playerPresentationActive = false
+                waitForPortrait = guideIsWide
+                guideDate = Date()
+                timelineStart = GuideTimeline.alignedStart(at: guideDate, in: timeZone)
+                if let id = model.selectedChannelID { scroll.scrollTo(id, anchor: .top) }
                 #endif
             }) {
                 PlayerView(model: model, playback: playback)
@@ -91,6 +104,9 @@ struct GuideView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             clockChanges += 1
+            #if os(iOS)
+            timelineStart = GuideTimeline.alignedStart(at: Date(), in: timeZone)
+            #endif
         }
         .task(id: ClockInputs(revision: model.scheduleRevision, clockChanges: clockChanges,
                               visible: scenePhase == .active && !model.showPlayer)) {
@@ -138,79 +154,189 @@ struct GuideView: View {
     }
 
     #if os(iOS)
-    // Keep the preview reachable when browsing deep into a lineup. Let the
-    // entire page scroll instead when large text needs the extra space.
     private func phoneGuide(_ proxy: ScrollViewProxy) -> some View {
         GeometryReader { bounds in
             let wide = bounds.size.width > bounds.size.height
-            let flowing = typeSize >= .xxLarge || bounds.size.height < (wide ? 320 : 620)
-            VStack(alignment: .leading, spacing: 12) {
-                if !flowing { header }
+            let flowing = stackedRows || bounds.size.height < 300
+            VStack(alignment: .leading, spacing: 4) {
                 if flowing {
                     phoneRows(proxy, includeHeader: true)
-                } else if wide {
-                    HStack(alignment: .top, spacing: 18) {
+                } else {
+                    header
+                    if wide, let channel = model.selectedChannel {
+                        HStack(alignment: .top, spacing: 8) {
+                            phonePreview(channel).frame(width: bounds.size.width * 0.36)
+                            phoneRows(proxy, includeHeader: false)
+                        }
+                    } else {
                         if let channel = model.selectedChannel {
-                            ScrollView {
-                                preview(on: channel, at: guideDate)
-                                programDetails(for: channel, at: guideDate)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .frame(width: bounds.size.width * 0.39)
+                            phonePreview(channel)
+                                .frame(maxHeight: bounds.size.height * 0.35)
                         }
                         phoneRows(proxy, includeHeader: false)
                     }
-                } else {
-                    if let channel = model.selectedChannel {
-                        preview(on: channel, at: guideDate)
-                            .frame(maxHeight: bounds.size.height * 0.28)
-                        programDetails(for: channel, at: guideDate)
-                    }
-                    phoneRows(proxy, includeHeader: false)
                 }
             }
-            .padding(.horizontal, Self.inset)
-            .padding(.top, 8)
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .onChange(of: model.showPlayer) { _, showing in
+                if showing { playerPresentationActive = true }
+            }
+            .onChange(of: wide, initial: true) { wasLandscape, landscape in
+                let rotatedIntoLandscape = landscape && !wasLandscape
+                guideIsWide = landscape
+                if !landscape {
+                    waitForPortrait = false
+                    return
+                }
+                // Fullscreen can rotate the underlying guide. Handle only an
+                // uncovered guide's own portrait-to-landscape transition.
+                guard rotatedIntoLandscape, !waitForPortrait, !playerPresentationActive,
+                      !model.showPlayer, !showingSettings, !profileMenuPresented,
+                      scenePhase == .active, model.stage == .guide, !model.isBusy,
+                      model.resumeState == .ready, let channel = model.selectedChannel
+                else { return }
+                model.watch(channel)
+            }
         }
+    }
+
+    private func phonePreview(_ channel: GuideChannel) -> some View {
+        preview(on: channel, at: guideDate)
+            .overlay(alignment: .bottomLeading) {
+                Text(channel.currentAiring(at: guideDate)?.displayTitle ?? "No program airing")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .padding(6)
+                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(8)
+                    .padding(.trailing, 42)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier(!model.showPlayer && playback.state == .playing ? "playbackReady" : "currentProgram")
+            }
     }
 
     private func phoneRows(_ proxy: ScrollViewProxy, includeHeader: Bool) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 if includeHeader {
                     header
                     if let channel = model.selectedChannel { featured(channel, at: guideDate) }
                 }
-                guideTitle
-                lineup(proxy)
+                if model.channels.isEmpty || stackedRows {
+                    guideTitle
+                    lineup(proxy)
+                } else {
+                    phoneTimeline
+                }
             }
             .padding(.bottom, 16)
         }
         .refreshable { await model.refreshGuide() }
-        // Reveal the selected ID on entry and return only. Background
-        // guide updates must never drag a browsing viewer back to it.
+        // Restore the selected row on entry and fullscreen return. Ordinary
+        // schedule updates must not drag a browsing viewer out of position.
         .task(id: model.showPlayer) {
             guard !model.showPlayer, let id = model.selectedChannelID else { return }
             await Task.yield()
             guard !Task.isCancelled, id == model.selectedChannelID else { return }
-            proxy.scrollTo(id, anchor: .center)
+            proxy.scrollTo(id, anchor: .top)
         }
+    }
+
+    private var phoneTimeline: some View {
+        let timeline = GuideTimeline(start: timelineStart ?? GuideTimeline.alignedStart(at: guideDate, in: timeZone))
+        let width = CGFloat(timeline.duration) * Self.phonePointsPerSecond
+        return HStack(alignment: .top, spacing: Self.guideGap) {
+            VStack(alignment: .leading, spacing: Self.guideGap) {
+                Text(clockLabel(guideDate))
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .frame(height: Self.rulerHeight)
+                    .background(ViewerPalette.raised)
+                    .accessibilityIdentifier("guideClock")
+                ForEach(model.channels) { channel in
+                    phoneChannelLabel(channel).id(channel.id)
+                }
+            }
+            .frame(width: Self.channelWidth)
+
+            ScrollViewReader { timelineScroll in
+                ScrollView(.horizontal) {
+                    VStack(alignment: .leading, spacing: Self.guideGap) {
+                        timelineRuler(timeline, width: width, scale: Self.phonePointsPerSecond)
+                            .overlay(alignment: .leading) {
+                                Color.clear.frame(width: 1).id("guide-origin")
+                            }
+                        ForEach(model.channels) { channel in
+                            timelineTrack(channel, timeline: timeline, width: width,
+                                          scale: Self.phonePointsPerSecond)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if model.resumeState == .ready && channel.currentAiring(at: guideDate) != nil {
+                                        model.watch(channel)
+                                    }
+                                }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+                .task(id: model.showPlayer) {
+                    guard !model.showPlayer else { return }
+                    if timelineStart == nil { timelineStart = GuideTimeline.alignedStart(at: guideDate, in: timeZone) }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    timelineScroll.scrollTo("guide-origin", anchor: .leading)
+                }
+            }
+        }
+    }
+
+    private func phoneChannelLabel(_ channel: GuideChannel) -> some View {
+        let current = channel.currentAiring(at: guideDate)
+        let upcoming = channel.upcomingAirings(after: guideDate).first
+        let selected = model.selectedChannelID == channel.id
+        return Button { model.watch(channel) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(channel.number.formatted(.number.grouping(.never)))
+                    .font(.title3.monospacedDigit())
+                Text(channel.name)
+                    .font(.caption)
+                    .foregroundStyle(ViewerPalette.quiet)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 6)
+            .frame(height: Self.rowHeight, alignment: .leading)
+            .background(selected ? ViewerPalette.raised : ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("channel-\(channel.id)")
+        .accessibilityLabel(rowLabel(channel, current: current, upcoming: upcoming))
+        .disabled(model.resumeState != .ready || current == nil)
     }
     #endif
 
     private var header: some View {
         #if os(iOS)
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 BrandHeader()
                 Spacer(minLength: 0)
-                profileControls.fixedSize(horizontal: true, vertical: false)
+                phoneProfileMenu
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 BrandHeader()
-                profileControls
+                phoneProfileMenu
             }
         }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 12))
         #else
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
@@ -223,39 +349,37 @@ struct GuideView: View {
         #endif
     }
 
+    #if os(iOS)
+    private var phoneProfileMenu: some View {
+        PhoneProfileMenu(model: model, onSettings: { showingSettings = true },
+                         onPresentationChange: { profileMenuPresented = $0 })
+    }
+    #endif
+
+    #if os(tvOS)
     private var profileControls: some View {
         HStack(spacing: 8) {
             Button { Task { await model.changeProfile() } } label: {
                 Label(model.profile?.name ?? "Profiles", systemImage: "person.crop.circle")
-                    .lineLimit(stackedRows ? 2 : 1)
-                    #if os(iOS)
-                    .frame(minHeight: 32)
-                    #endif
+                    .lineLimit(1)
             }
             .buttonStyle(.bordered)
             .accessibilityLabel("Change profile")
             .accessibilityValue(Text(model.profile?.name ?? ""))
             .accessibilityIdentifier("changeProfile")
-            #if os(tvOS)
             .focused($profileFocused)
-            #endif
+
             Button { showingSettings = true } label: {
-                Image(systemName: "gearshape")
-                    .font(.title3)
-                    #if os(iOS)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-                    #endif
+                Image(systemName: "gearshape").font(.title3)
             }
-            #if os(tvOS)
             .buttonStyle(.bordered)
             .padding(.leading, 20)
             .focused($settingsFocused)
-            #endif
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("viewerSettings")
         }
     }
+    #endif
 
     @ViewBuilder
     private func featured(_ channel: GuideChannel, at date: Date) -> some View {
@@ -361,19 +485,22 @@ struct GuideView: View {
 
     @ViewBuilder
     private func guideRows(at date: Date, in scroll: ScrollViewProxy) -> some View {
-        if !stackedRows {
+        #if os(tvOS)
+        GeometryReader { bounds in
+            let width = max(1, bounds.size.width - Self.channelWidth - 14)
+            let timeline = tvTimeline(at: date)
             HStack(spacing: 14) {
-                Text("Channel").frame(width: Self.channelWidth, alignment: .leading)
-                Text("On Now").frame(maxWidth: .infinity, alignment: .leading)
-                #if os(tvOS)
-                Text("Up Next").frame(maxWidth: .infinity, alignment: .leading)
-                #endif
+                Text("Channel")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ViewerPalette.quiet)
+                    .frame(width: Self.channelWidth, alignment: .leading)
+                timelineRuler(timeline, width: width, scale: width / CGFloat(timeline.duration))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(ViewerPalette.quiet)
-            .padding(.horizontal, Self.rowPadding)
-            .accessibilityHidden(true)
         }
+        .frame(height: Self.rulerHeight)
+        .padding(.horizontal, Self.rowPadding)
+        .accessibilityHidden(true)
+        #endif
 
         ForEach(model.channels) { channel in
             channelRow(channel, at: date)
@@ -389,7 +516,6 @@ struct GuideView: View {
     private func channelRow(_ channel: GuideChannel, at date: Date) -> some View {
         let current = channel.currentAiring(at: date)
         let upcoming = channel.upcomingAirings(after: date).first
-        let label = "\(channel.number), \(channel.name), \(current?.displayTitle ?? "Off air")"
         let focused = focusedChannel == channel.id
         let selected = model.selectedChannelID == channel.id
         let layout = stackedRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -403,9 +529,16 @@ struct GuideView: View {
                     Text(channel.name).font(.caption).lineLimit(stackedRows ? nil : 1)
                 }
                 .frame(width: stackedRows ? nil : Self.channelWidth, alignment: .leading)
+                #if os(tvOS)
+                GeometryReader { bounds in
+                    let timeline = tvTimeline(at: date)
+                    timelineTrack(channel, timeline: timeline, width: bounds.size.width,
+                                  scale: bounds.size.width / CGFloat(timeline.duration))
+                }
+                .frame(height: Self.rowHeight)
+                #else
                 VStack(alignment: .leading, spacing: 3) {
                     Text(current?.displayTitle ?? "Off air").font(.headline).lineLimit(stackedRows ? nil : 1)
-                    #if os(iOS)
                     if let current {
                         let elapsed = date.timeIntervalSince(current.startsAt)
                         let duration = current.endsAt.timeIntervalSince(current.startsAt)
@@ -418,27 +551,14 @@ struct GuideView: View {
                             .lineLimit(stackedRows ? nil : 1)
                             .foregroundStyle(ViewerPalette.quiet)
                     }
-                    #else
-                    if let current {
-                        Text("\(clockLabel(current.startsAt)) – \(clockLabel(current.endsAt))")
-                            .font(.caption)
-                            .foregroundStyle(ViewerPalette.quiet)
-                    }
-                    #endif
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                #if os(tvOS)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(upcoming?.displayTitle ?? "—").font(.headline).lineLimit(stackedRows ? nil : 1)
-                    if let upcoming {
-                        Text(clockLabel(upcoming.startsAt)).font(.caption).foregroundStyle(ViewerPalette.quiet)
-                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 #endif
             }
             .padding(.horizontal, Self.rowPadding)
+            #if os(iOS)
             .padding(.vertical, Self.rowPadding / 2)
+            #endif
             .frame(minHeight: Self.rowHeight)
             .background(focused ? ViewerPalette.raised : ViewerPalette.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
@@ -453,8 +573,86 @@ struct GuideView: View {
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("channel-\(channel.id)")
-        .accessibilityLabel(label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? ""))
+        .accessibilityLabel(rowLabel(channel, current: current, upcoming: upcoming))
         .disabled(model.resumeState != .ready || current == nil)
+    }
+
+    private func rowLabel(_ channel: GuideChannel, current: GuideAiring?, upcoming: GuideAiring?) -> String {
+        let label = "\(channel.number), \(channel.name), \(current?.displayTitle ?? "Off air")"
+        return label + (upcoming.map { ", up next, \($0.displayTitle)" } ?? "")
+    }
+
+    private func timelineRuler(_ timeline: GuideTimeline, width: CGFloat, scale: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ViewerPalette.raised
+            ForEach(timeline.ticks(in: timeZone), id: \.self) { time in
+                Text(clockLabel(time))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(ViewerPalette.quiet)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .offset(x: CGFloat(timeline.offset(of: time)) * scale + 4, y: 6)
+            }
+        }
+        .frame(width: width, height: Self.rulerHeight)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(ViewerPalette.blue)
+                .frame(width: 1, height: 9)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .offset(x: CGFloat(timeline.offset(of: guideDate)) * scale)
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+
+    private func timelineTrack(_ channel: GuideChannel, timeline: GuideTimeline,
+                               width: CGFloat, scale: CGFloat) -> some View {
+        let live = channel.currentAiring(at: guideDate)
+        let selected = model.selectedChannelID == channel.id
+        return ZStack(alignment: .topLeading) {
+            ViewerPalette.raised.opacity(0.42)
+            ForEach(timeline.segments(for: channel), id: \.airing.id) { segment in
+                let current = live?.id == segment.airing.id
+                let offset = CGFloat(segment.offset) * scale
+                let cellWidth = min(width - offset, CGFloat(segment.duration) * scale)
+                if cellWidth > 0 {
+                    programCell(segment.airing, current: current, selected: current && selected)
+                        .frame(width: cellWidth - min(Self.guideGap, cellWidth * 0.12),
+                               height: Self.rowHeight, alignment: .leading)
+                        .clipped()
+                        .offset(x: offset)
+                }
+            }
+        }
+        .frame(width: width, height: Self.rowHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityHidden(true)
+    }
+
+    private func programCell(_ airing: GuideAiring, current: Bool, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(clockLabel(airing.startsAt)) – \(clockLabel(airing.endsAt))")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(current ? .primary : ViewerPalette.quiet)
+            Text(airing.displayTitle)
+                .font(.subheadline.weight(.medium))
+            if airing.title != airing.displayTitle {
+                Text(airing.title)
+                    .font(.caption2)
+                    .foregroundStyle(ViewerPalette.quiet)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(current ? ViewerPalette.blue.opacity(0.29) : ViewerPalette.surface,
+                    in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            if selected {
+                RoundedRectangle(cornerRadius: 8).strokeBorder(ViewerPalette.blue, lineWidth: 2)
+            }
+        }
     }
 
     private func clockLabel(_ date: Date) -> String {
@@ -462,6 +660,10 @@ struct GuideView: View {
     }
 
     #if os(tvOS)
+    private func tvTimeline(at date: Date) -> GuideTimeline {
+        GuideTimeline(start: GuideTimeline.alignedStart(at: date, in: timeZone), duration: 2 * 60 * 60)
+    }
+
     private func restoreFocus(in scroll: ScrollViewProxy) {
         guard !model.showPlayer, !showingSettings, model.resumeState == .ready else { return }
         if case .failed = playback.state { return }
@@ -511,8 +713,10 @@ struct GuideView: View {
         #endif
     }
 
+    private static let guideGap: CGFloat = 3
+    private static let rulerHeight: CGFloat = 32
     #if os(iOS)
-    private static let inset: CGFloat = 20
+    private static let phonePointsPerSecond: CGFloat = 0.1
     #endif
 
     private static var rowPadding: CGFloat {
