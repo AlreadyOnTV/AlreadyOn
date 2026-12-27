@@ -44,7 +44,9 @@ final class HouseholdJourney: XCTestCase {
 
     private func find(_ id: String) -> XCUIElement {
         let element = app.descendants(matching: .any)[id]
-        XCTAssertTrue(element.waitForExistence(timeout: 15), "Expected \(id)")
+        if !element.exists {
+            XCTAssertTrue(element.waitForExistence(timeout: 15), "Expected \(id)")
+        }
         return element
     }
 
@@ -396,15 +398,15 @@ final class HouseholdJourney: XCTestCase {
         waitForChannel(101)
         activateTVPlayerControl("previousChannel")
         #else
-        phonePlayerControl("nextChannel").tap()
+        tapPhonePlayerControl("nextChannel")
         waitForChannel(103)
-        phonePlayerControl("nextChannel").tap()
+        tapPhonePlayerControl("nextChannel")
         waitForChannel(101)
-        phonePlayerControl("previousChannel").tap()
+        tapPhonePlayerControl("previousChannel")
         #endif
         waitForChannel(103)
         #if os(iOS)
-        phonePlayerControl("closePlayer").tap()
+        tapPhonePlayerControl("closePlayer")
         _ = find("channel-103")
         #else
         XCUIRemote.shared.press(.menu)
@@ -417,7 +419,7 @@ final class HouseholdJourney: XCTestCase {
         activateTVPlayerControl("playbackOptions")
         _ = find("quality-0")
         #else
-        phonePlayerControl("playbackOptions").tap()
+        tapPhonePlayerControl("playbackOptions")
         _ = find("playbackQualityHeading")
         #endif
     }
@@ -537,7 +539,17 @@ final class HouseholdJourney: XCTestCase {
     }
 
     private func openPhoneFullscreen() {
-        phonePlayerControl("openPlayer", preview: true).tap()
+        tapPhonePlayerControl("openPlayer", preview: true)
+    }
+
+    private func tapPhonePlayerControl(_ id: String, preview: Bool = false) {
+        // If an earlier action left the timed overlay visible, let it finish
+        // fading so XCTest has a fresh interval to resolve and tap the button.
+        if app.staticTexts["playbackReady"].exists {
+            let toggle = preview ? "togglePreviewControls" : "togglePlayerControls"
+            waitForPhoneControlsToHide(toggle)
+        }
+        phonePlayerControl(id, preview: preview).tap()
     }
 
     private func waitForPhoneControlsToHide(_ toggle: String) {
@@ -596,9 +608,9 @@ final class HouseholdJourney: XCTestCase {
         _ = selectedGuideRow(130, timeout: 40)
         openPhoneFullscreen()
         waitForChannel(130)
-        phonePlayerControl("nextChannel").tap()
+        tapPhonePlayerControl("nextChannel")
         waitForChannel(148)
-        phonePlayerControl("closePlayer").tap()
+        tapPhonePlayerControl("closePlayer")
         XCTAssertTrue(preview.waitForExistence(timeout: 30), "Expected the guide preview after leaving fullscreen")
         _ = selectedGuideRow(148, timeout: 40)
         let previous = app.buttons["channel-130"]
@@ -632,7 +644,7 @@ final class HouseholdJourney: XCTestCase {
         waitForGuidePlayback()
         activate("togglePreviewControls")
         XCTAssertFalse(app.buttons["closePlayer"].exists)
-        phonePlayerControl("previewToggleMute", preview: true).tap()
+        tapPhonePlayerControl("previewToggleMute", preview: true)
         XCTAssertEqual(phonePlayerControl("previewToggleMute", preview: true).label, "Unmute")
         openPhoneFullscreen()
         waitForChannel(101)
@@ -643,14 +655,14 @@ final class HouseholdJourney: XCTestCase {
         waitForChannel(101)
 
         XCTAssertEqual(phonePlayerControl("toggleMute").label, "Unmute")
-        phonePlayerControl("playPause").tap()
+        tapPhonePlayerControl("playPause")
         XCTAssertEqual(find("playPause").label, "Rejoin live")
         XCTAssertFalse(find("playbackOptions").isEnabled)
-        phonePlayerControl("playPause").tap()
+        tapPhonePlayerControl("playPause")
         waitForChannel(101)
         XCTAssertEqual(phonePlayerControl("playPause").label, "Pause")
         XCTAssertEqual(phonePlayerControl("toggleMute").label, "Unmute")
-        phonePlayerControl("toggleMute").tap()
+        tapPhonePlayerControl("toggleMute")
         XCTAssertEqual(phonePlayerControl("toggleMute").label, "Mute")
         rotatePhone(landscape: false)
         _ = selectedGuideRow(101)
@@ -746,7 +758,7 @@ final class HouseholdJourney: XCTestCase {
         #if os(tvOS)
         XCUIRemote.shared.press(.playPause)
         #else
-        phonePlayerControl("playPause").tap()
+        tapPhonePlayerControl("playPause")
         #endif
     }
 
@@ -777,7 +789,7 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.menu)
         waitForFocus("channel-101")
         #else
-        phonePlayerControl("closePlayer").tap()
+        tapPhonePlayerControl("closePlayer")
         _ = selectedGuideRow(101)
         #endif
     }
