@@ -473,7 +473,8 @@ final class HouseholdJourney: XCTestCase {
     }
 
     #if os(iOS)
-    private func selectedGuideRow(_ number: Int) -> XCUIElement {
+    private func selectedGuideRow(_ number: Int, timeout: TimeInterval = 20,
+                                  file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let row = app.buttons["channel-\(number)"]
         // Tapping can scroll an offscreen element automatically. Require the
         // selected row to be reachable before any input can move the guide.
@@ -482,18 +483,23 @@ final class HouseholdJourney: XCTestCase {
             return row.exists && row.isSelected && row.isHittable
         }
         let ready = XCTNSPredicateExpectation(predicate: visible, object: row)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed,
-                       "Expected the guide to reveal selected channel \(number)")
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
+                       "Expected channel \(number) to be selected and hittable without scrolling",
+                       file: file, line: line)
         return row
     }
 
     func testSavedSessionLongGuideRestoresSelectionAfterChannelChange() {
-        selectedGuideRow(130).tap()
+        let preview = app.buttons["togglePreviewControls"]
+        // Wait for the guide to mount before asking XCTest to resolve a distant row's hit point.
+        XCTAssertTrue(preview.waitForExistence(timeout: 30), "Expected the guide preview on saved-session launch")
+        selectedGuideRow(130, timeout: 40).tap()
         waitForChannel(130)
         activate("nextChannel")
         waitForChannel(148)
         activate("closePlayer")
-        _ = selectedGuideRow(148)
+        XCTAssertTrue(preview.waitForExistence(timeout: 30), "Expected the guide preview after leaving fullscreen")
+        _ = selectedGuideRow(148, timeout: 40)
         let previous = app.buttons["channel-130"]
         XCTAssertFalse(previous.exists && previous.isSelected)
     }

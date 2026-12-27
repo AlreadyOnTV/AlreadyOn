@@ -1,7 +1,13 @@
-"""Exercise simulator destination selection using synthetic simctl inventories."""
+"""Exercise simulator selection and boot readiness with synthetic simctl responses."""
+from contextlib import redirect_stdout
+import io
+import json
+import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
-from apple_simulator import select_destination
+from apple_simulator import main, select_destination
 
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.'
@@ -77,3 +83,31 @@ class AppleSimulatorTests(unittest.TestCase):
         for platform in ('iOS', 'tvOS'):
             with self.subTest(platform=platform), self.assertRaises(ValueError):
                 select_destination(platform, devices)
+
+    def test_cli_boots_selected_simulator_before_printing_destination(self):
+        devices = {f'{RUNTIME}iOS-27-2': [OTHER_PHONE, PHONE], f'{RUNTIME}tvOS-27-2': [TV]}
+        boot = ['xcrun', 'simctl', 'bootstatus', PHONE_ID, '-b']
+        stdout = io.StringIO()
+
+        def check_output_at_boot(*args, **kwargs):
+            self.assertEqual(stdout.getvalue(), '')
+
+        with patch('sys.argv', ['apple_simulator.py', 'iOS']), redirect_stdout(stdout), \
+                patch('apple_simulator.subprocess.check_output', return_value=json.dumps({'devices': devices})), \
+                patch('apple_simulator.subprocess.run', side_effect=check_output_at_boot) as run:
+            main()
+
+        run.assert_called_once_with(boot, check=True, timeout=360, stdout=sys.stderr)
+        self.assertEqual(stdout.getvalue(), f'platform=iOS Simulator,id={PHONE_ID}\n')
+
+    def test_cli_fails_without_issuing_destination_when_boot_times_out(self):
+        devices = {f'{RUNTIME}tvOS-27-2': [TV]}
+        boot = ['xcrun', 'simctl', 'bootstatus', TV_ID, '-b']
+        stdout = io.StringIO()
+        with patch('sys.argv', ['apple_simulator.py', 'tvOS']), redirect_stdout(stdout), \
+                patch('apple_simulator.subprocess.check_output', return_value=json.dumps({'devices': devices})), \
+                patch('apple_simulator.subprocess.run', side_effect=subprocess.TimeoutExpired(boot, 360)):
+            with self.assertRaisesRegex(SystemExit, 'Simulator boot readiness failed for tvOS .*timed out'):
+                main()
+
+        self.assertEqual(stdout.getvalue(), '')
