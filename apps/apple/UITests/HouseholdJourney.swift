@@ -429,29 +429,28 @@ final class HouseholdJourney: XCTestCase {
         openPlaybackOptions()
         XCTAssertEqual(find("playbackQualityHeading").label, "Quality (Auto 240p)")
         #if os(tvOS)
+        let manualChoice = "quality-360"
         moveRemoteThroughQualityOptions("quality")
         #else
         activate("playbackQualityHeading")
-        assertDefaultQualityOrder("quality")
-        let row = app.buttons["quality-360"]
-        if !row.isHittable {
-            let menu = app.scrollViews.containing(.button, identifier: "playbackOptionsBack").firstMatch
-            menu.swipeUp()
-        }
+        // Check every row in accessibility order, then select the first manual
+        // option, which is visible without scrolling the compact popover.
+        let manualChoice = assertDefaultQualityOrder("quality")[1]
         #endif
-        activate("quality-360")
+        let manualLabel = find(manualChoice).label
+        activate(manualChoice)
         let heading = app.descendants(matching: .any)["playbackQualityHeading"]
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: heading)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
         waitForChannel(101)
         openPlaybackOptions()
-        XCTAssertEqual(find("playbackQualityHeading").label, "Quality (360p)")
+        XCTAssertEqual(find("playbackQualityHeading").label, "Quality (\(manualLabel))")
         #if os(iOS)
         activate("playbackQualityHeading")
         #else
-        waitForFocus("quality-360")
+        waitForFocus(manualChoice)
         #endif
-        XCTAssertTrue(find("quality-360").isSelected)
+        XCTAssertTrue(find(manualChoice).isSelected)
     }
 
     func testSavedSessionTracksFollowAudioAndAllowManualSubtitles() {
