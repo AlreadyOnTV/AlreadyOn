@@ -140,6 +140,10 @@ public final class ServerClient: Sendable {
             (6...12).contains(pin.utf8.count) && pin.utf8.allSatisfy { (48...57).contains($0) }
     }
 
+    public static func normalizedTVPIN(_ value: String) -> String {
+        String(decoding: value.utf8.filter { (48...57).contains($0) }.prefix(12), as: UTF8.self)
+    }
+
     public func signIn(username: String, pin: String) async throws -> AuthStatus {
         let previous = try await store.read(origin)
         let (data, response) = try await exchange(path: "/api/auth/tv-login", method: "POST",
@@ -169,6 +173,56 @@ public final class ServerClient: Sendable {
 
     public func profiles() async throws -> [Profile] {
         try await request([Profile].self, path: "/api/profiles")
+    }
+
+    public func updateProfile(_ profileID: Int64, patch: ProfilePreferencesPatch) async throws -> Profile {
+        try await request(Profile.self, path: "/api/profiles/\(profileID)", method: "PATCH", body: patch)
+    }
+
+    public func updateProfilePIN(_ profileID: Int64, pin: String?) async throws -> Profile {
+        let cookie = try await store.read(origin)
+        let path = "/api/profiles/\(profileID)"
+        // Use the same account for the mutation and its readback even if the session changes in flight.
+        if let pin {
+            _ = try await exchange(path: "\(path)/pin", method: "PUT", body: PIN(pin: pin), cookie: cookie)
+        } else {
+            _ = try await exchange(path: "\(path)/pin", method: "DELETE", cookie: cookie)
+        }
+        let (data, _) = try await exchange(path: path, cookie: cookie)
+        return try Self.decode(Profile.self, data: data)
+    }
+
+    public func uploadProfileIcon(_ profileID: Int64, data: Data) async throws -> Profile {
+        let pngHeader: [UInt8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+        guard data.starts(with: pngHeader) else { throw ServerConnectionError.invalidResponse }
+        let boundary = "AlreadyOn-\(UUID().uuidString)"
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"avatar.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
+        // The server limits the whole form, including its multipart framing, to one MiB.
+        let ending = Data("\r\n--\(boundary)--\r\n".utf8)
+        guard data.count <= 1_048_576 - body.count - ending.count else {
+            throw ServerConnectionError.invalidResponse
+        }
+        body.append(data)
+        body.append(ending)
+        let cookie = try await store.read(origin)
+        let path = "/api/profiles/\(profileID)/icon"
+        var request = try apiRequest(path: path, method: "POST", accountCookie: cookie)
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (response, _) = try await exchange(request, path: path, accountCookie: cookie)
+        return try Self.decode(Profile.self, data: response)
+    }
+
+    public func profileIconData(_ path: String) async throws -> Data {
+        guard Self.isUploadedProfileIcon(path) else { throw ServerConnectionError.invalidAddress }
+        let data = try await requestData(path: path, timeout: 8)
+        guard !data.isEmpty, data.count <= 1_048_576 else { throw ServerConnectionError.invalidResponse }
+        return data
+    }
+
+    private static func isUploadedProfileIcon(_ path: String) -> Bool {
+        // Accept only a server-generated filename on the connected origin.
+        path.wholeMatch(of: #/\/profile-icons\/[1-9][0-9]*-[1-9][0-9]*\.(png|jpg|gif|webp)/#) != nil
     }
 
     public func unlock(_ profile: Profile, pin: String) async throws -> Bool {
@@ -215,7 +269,7 @@ public final class ServerClient: Sendable {
 
     func apiRequest(path: String, method: String, body: (any Encodable)? = nil,
                     query: [URLQueryItem] = [], accountCookie: SessionCookie?, timeout: TimeInterval? = nil) throws -> URLRequest {
-        guard path.hasPrefix("/api/") || path == "/healthz",
+        guard path.hasPrefix("/api/") || path == "/healthz" || (method == "GET" && Self.isUploadedProfileIcon(path)),
               let url = makeURL(path: path, query: query), address.contains(url)
         else { throw ServerConnectionError.invalidAddress }
 
@@ -242,6 +296,11 @@ public final class ServerClient: Sendable {
                           timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let request = try apiRequest(path: path, method: method, body: body, query: query,
                                      accountCookie: accountCookie, timeout: timeout)
+        return try await exchange(request, path: path, accountCookie: accountCookie)
+    }
+
+    private func exchange(_ request: URLRequest, path: String,
+                          accountCookie: SessionCookie?) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await send(request)
         if !(200..<300).contains(response.statusCode) {
             let error = Self.failure(response, path: path, data: data)
@@ -348,7 +407,8 @@ public final class ServerClient: Sendable {
         case (_, "playback_session_invalid"): message = "This playback session has ended. Try tuning again."
         case (_, "password_change_required"): message = "Change your password in the server’s web interface before signing in."
         case (401, _) where expires: message = "Your session expired. Sign in again."
-        case (401, _) where path == "/api/auth/tv-login": message = "Username or TV PIN was not accepted."
+        case (401, _) where path == "/api/auth/tv-login":
+            message = "Check your username and this account’s TV PIN. Complete any required password change on the web."
         case (401, _) where path.hasSuffix("/verify-pin"): message = "Profile PIN was not accepted."
         case (403, _) where ["/api/tv/server", "/api/auth/tv-login"].contains(path):
             message = "TV pairing requires access from a local network approved by the server owner."

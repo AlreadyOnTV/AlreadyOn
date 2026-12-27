@@ -28,9 +28,7 @@ struct PhoneProfiles: View {
                         Task { await model.chooseProfile(profile) }
                     } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: "person.crop.circle.fill")
-                                .font(.title)
-                                .foregroundStyle(ViewerPalette.blue)
+                            PhoneProfileAvatar(model: model, name: profile.name, icon: profile.icon)
                             Text(profile.name)
                                 .font(.headline)
                                 .multilineTextAlignment(.leading)

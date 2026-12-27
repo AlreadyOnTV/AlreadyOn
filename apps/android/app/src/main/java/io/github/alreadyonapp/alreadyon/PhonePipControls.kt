@@ -64,7 +64,12 @@ internal class PhonePipControls(private val activity: Activity, private val mode
     }
 
     fun enterOnOlderAndroid() {
-        if (Build.VERSION.SDK_INT < 31 && canEnter) {
+        if (Build.VERSION.SDK_INT < 31) enter()
+    }
+
+    fun enter() {
+        // Explicit entry uses the same playback actions as Home gesture entry.
+        if (canEnter && !activity.isInPictureInPictureMode) {
             params?.let { activity.enterPictureInPictureMode(it) }
         }
     }

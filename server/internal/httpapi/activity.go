@@ -346,6 +346,15 @@ func activityProgramTitle(ctx context.Context, db *sql.DB, mediaFileID int64, fa
 }
 
 func deviceLabel(ua string) string {
+	// Native Apple players report their platform even without a browser identifier.
+	if strings.HasPrefix(ua, "AlreadyOn-Apple/") {
+		switch {
+		case strings.HasSuffix(ua, "(Apple TV; tvOS)"):
+			return "TV · AlreadyOn tvOS"
+		case strings.HasSuffix(ua, "(iPhone; iOS)"):
+			return "Mobile · AlreadyOn iOS"
+		}
+	}
 	device := "Desktop"
 	switch {
 	case strings.Contains(ua, "TV") || strings.Contains(ua, "CrKey"):

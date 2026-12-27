@@ -14,7 +14,7 @@ struct TVSignIn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Sign in to \(model.serverName)").font(.largeTitle.bold())
-            Text("Use your account username and the TV PIN set in the server’s web settings.")
+            Text("Use your account username and its 6–12 digit TV PIN from AlreadyOn web settings.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Username", text: $username)
                 .textInputAutocapitalization(.never)
@@ -26,7 +26,12 @@ struct TVSignIn: View {
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
                 .accessibilityHint(Text(model.error ?? ""))
-                .onSubmit(signIn)
+                // Finishing remote keyboard entry returns focus to the explicit sign-in action.
+                .onSubmit { focus = .signIn }
+                .onChange(of: pin) { _, value in
+                    let normalized = ServerClient.normalizedTVPIN(value)
+                    if normalized != value { pin = normalized }
+                }
             VStack(alignment: .leading, spacing: 18) {
                 Button("Sign In", action: signIn)
                     .buttonStyle(.borderedProminent)

@@ -2,13 +2,17 @@ import AlreadyOnCore
 import AVKit
 import SwiftUI
 
-// Fullscreen AVKit and the passive guide surface attach to the same live
-// player, preserving the airing position when the viewer returns to the guide.
+// Fullscreen and the passive guide surface attach to the same live player,
+// preserving the airing position when the viewer returns to the guide.
 struct PlayerView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var playback: PlaybackController
     @State private var options = false
     @State private var showingControls = true
+    #if os(iOS)
+    @StateObject private var pictureInPicture = PhonePictureInPicture()
+    @State private var reachedLandscape = false
+    #endif
     #if os(tvOS)
     @FocusState private var focused: Control?
     private enum Control { case back, previous, next, playPause, mute, options, hide, reveal }
@@ -17,14 +21,12 @@ struct PlayerView: View {
     var body: some View {
         playerSurface
             .background(Color.black.ignoresSafeArea())
+            #if os(tvOS)
             .sheet(isPresented: $options, onDismiss: {
-                #if os(tvOS)
                 if model.resumeState == .ready { focused = .options }
-                #endif
             }) {
                 PlayerOptions(playback: playback)
             }
-            #if os(tvOS)
             .defaultFocus($focused, .back)
             .onExitCommand { model.showPlayer = false }
             .onPlayPauseCommand(perform: model.togglePause)
@@ -40,9 +42,33 @@ struct PlayerView: View {
             #else
             .statusBarHidden(!showingControls)
             .persistentSystemOverlays(showingControls ? .automatic : .hidden)
-            .accessibilityAction(.escape) { model.showPlayer = false }
+            .accessibilityAction(.escape) { closePlayer() }
+            .onAppear {
+                pictureInPicture.changed = { [weak model] in model?.pictureInPictureChanged($0) }
+                pictureInPicture.restore = { [weak model] in
+                    guard let model, model.stage == .guide, model.selectedChannel != nil else { return false }
+                    model.showPlayer = true
+                    Self.requestOrientation(.landscape)
+                    return true
+                }
+                Self.requestOrientation(.landscape)
+            }
+            .onDisappear { pictureInPicture.stop() }
+            .alert("Picture in Picture couldn’t start", isPresented: $pictureInPicture.startFailed) {
+                Button("OK", role: .cancel) {}
+            }
+            .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape in
+                if landscape {
+                    reachedLandscape = true
+                } else if reachedLandscape && !model.isPictureInPictureActive {
+                    closePlayer()
+                }
+            }
             .onChange(of: playback.state) { _, state in
-                if case .failed = state { showingControls = true }
+                if case .failed = state {
+                    showingControls = true
+                    pictureInPicture.stop()
+                }
             }
             #endif
     }
@@ -60,9 +86,12 @@ struct PlayerView: View {
             // over Retry. Leave only Retry focusable until the check resumes.
             // The remote Back command still exits to the guide.
             if showingControls && model.resumeState != .offline {
-                VStack {
+                VStack(alignment: .leading, spacing: 14) {
+                    Spacer()
+                    PlaybackCaption(text: playback.caption).frame(maxWidth: .infinity)
+                    playbackDetails
                     HStack(spacing: 20) {
-                        channelHeader
+                        closeButton
                         Spacer(minLength: 0)
                         previous
                         next
@@ -79,11 +108,10 @@ struct PlayerView: View {
                         .disabled(model.resumeState != .ready || playback.state != .playing)
                     }
                     .buttonStyle(.bordered)
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 24)
-                    .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 24))
-                    Spacer()
                 }
+                .padding(.horizontal, 40)
+                .padding(.bottom, 24)
+                .background(alignment: .bottom) { controlsScrim }
             } else if !showingControls && model.resumeState == .ready {
                 Button { showingControls = true } label: {
                     Color.clear.contentShape(Rectangle())
@@ -94,11 +122,13 @@ struct PlayerView: View {
                 .focused($focused, equals: .reveal)
             }
             ViewerFeedback(model: model, playback: playback)
-            VStack {
-                Spacer()
-                PlaybackCaption(text: playback.caption)
+            if !showingControls || model.resumeState == .offline {
+                VStack {
+                    Spacer()
+                    PlaybackCaption(text: playback.caption)
+                }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
         }
         .onChange(of: showingControls) { _, visible in
             // Focus only when swapping controls. Dismissing the options
@@ -115,7 +145,7 @@ struct PlayerView: View {
         // Keep the controller in one place across rotation and controls changes
         // so neither operation detaches the live item or acquires another lease.
         ZStack {
-            FullscreenVideo(player: playback.player)
+            PhoneFullscreenVideo(player: playback.player, pictureInPicture: pictureInPicture)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -127,54 +157,79 @@ struct PlayerView: View {
             .accessibilityLabel(showingControls ? "Hide controls" : "Show controls")
             .accessibilityIdentifier("togglePlayerControls")
             ViewerFeedback(model: model, playback: playback)
-            VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                PlaybackCaption(text: playback.caption)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
                 if showingControls {
-                    HStack(spacing: 8) {
-                        channelHeader
+                    playbackDetails
+                    HStack(spacing: 2) {
+                        playPause
+                        previous
+                        next
                         Spacer(minLength: 0)
                         mute
                         settings
+                        if AVPictureInPictureController.isPictureInPictureSupported() {
+                            Button(action: pictureInPicture.start) { Image(systemName: "pip.enter") }
+                                .accessibilityLabel("Picture in Picture")
+                                .accessibilityIdentifier("pictureInPicture")
+                                .disabled(!pictureInPicture.canStart || model.isPictureInPictureActive
+                                          || playback.state != .playing || model.resumeState != .ready)
+                        }
+                        closeButton
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.76))
-                }
-                Spacer(minLength: 0)
-                PlaybackCaption(text: playback.caption)
-                    .allowsHitTesting(false)
-                if showingControls {
-                    HStack(spacing: 20) {
-                        previous
-                        playPause
-                        next
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(.black.opacity(0.8), in: Capsule())
-                    .padding(.bottom, 8)
+                    .buttonStyle(PhonePlayerButtonStyle())
                 }
             }
-            .buttonStyle(PhonePlayerButtonStyle())
+            .padding(.horizontal, 12)
+            .background(alignment: .bottom) {
+                if showingControls { controlsScrim }
+            }
         }
         #endif
     }
 
-    @ViewBuilder private var channelHeader: some View {
-        Button { model.showPlayer = false } label: {
-            Image(systemName: "chevron.backward")
+    private var controlsScrim: some View {
+        LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 220)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var playbackDetails: some View {
+        if let channel = model.selectedChannel {
+            LivePlaybackDetails(channel: channel, playing: playback.state == .playing)
+                .allowsHitTesting(false)
         }
+    }
+
+    private var closeButton: some View {
+        Button(action: closePlayer) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
         .accessibilityLabel("Return to guide")
         .accessibilityIdentifier("closePlayer")
         #if os(tvOS)
         .focused($focused, equals: .back)
         #endif
-        if let channel = model.selectedChannel {
-            Text("\(channel.number)  \(channel.name)")
-                .font(.headline)
-                .lineLimit(1)
-                .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "playingChannel")
+    }
+
+    private func closePlayer() {
+        #if os(iOS)
+        Self.requestOrientation(.portrait)
+        #endif
+        model.showPlayer = false
+    }
+
+    #if os(iOS)
+    private static func requestOrientation(_ orientations: UIInterfaceOrientationMask) {
+        // Use the foreground phone scene so rotation changes presentation only.
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow) }) {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
         }
     }
+    #endif
 
     private var previous: some View {
         Button { model.stepChannel(-1) } label: {
@@ -225,14 +280,80 @@ struct PlayerView: View {
 
     private var settings: some View {
         Button { options = true } label: {
-            Image(systemName: "gearshape")
+            Image(systemName: "ellipsis")
         }
         .disabled(model.isPaused || model.resumeState != .ready)
         .accessibilityLabel("Playback options")
         .accessibilityIdentifier("playbackOptions")
         #if os(tvOS)
         .focused($focused, equals: .options)
+        #else
+        .popover(isPresented: $options, arrowEdge: .bottom) {
+            PlayerOptions(playback: playback)
+                .presentationCompactAdaptation(.popover)
+        }
         #endif
+    }
+}
+
+private struct LivePlaybackDetails: View {
+    let channel: GuideChannel
+    let playing: Bool
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let airing = channel.currentAiring(at: context.date)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.number.formatted(.number.grouping(.never))).font(.title2.bold())
+                            .accessibilityLabel("\(channel.number)  \(channel.name)")
+                            .accessibilityIdentifier(playing ? "playbackReady" : "playingChannel")
+                        Text(channel.name).font(.caption).lineLimit(1).accessibilityHidden(true)
+                    }
+                    if let airing {
+                        Rectangle()
+                            .fill(.white.opacity(0.45))
+                            .frame(width: 1, height: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(airing.displayTitle).font(.headline).lineLimit(1)
+                            if let episode = episodeLabel(airing) {
+                                Text(episode).font(.subheadline).lineLimit(1)
+                            }
+                        }
+                    }
+                }
+                if let airing {
+                    let duration = airing.endsAt.timeIntervalSince(airing.startsAt)
+                    let elapsed = min(duration, max(0, context.date.timeIntervalSince(airing.startsAt)))
+                    ProgressView(value: elapsed, total: duration)
+                        .tint(ViewerPalette.blue)
+                        .accessibilityLabel("Live program progress")
+                    Text("\(timeLabel(elapsed)) / \(timeLabel(duration))")
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("liveProgramTime")
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func episodeLabel(_ airing: GuideAiring) -> String? {
+        if let season = airing.seasonNumber, let episode = airing.episodeNumber, episode > 0 {
+            let number = String(format: "S%02dE%02d", season, episode)
+            return airing.title == airing.displayTitle ? number : "\(number) - \(airing.title)"
+        }
+        return airing.title == airing.displayTitle ? nil : airing.title
+    }
+
+    private func timeLabel(_ seconds: TimeInterval) -> String {
+        let rounded = Int(seconds)
+        let hours = rounded / 3600
+        let minutes = rounded / 60 % 60
+        let seconds = rounded % 60
+        if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, seconds) }
+        return String(format: "%d:%02d", minutes, seconds)
     }
 }
 
@@ -371,6 +492,20 @@ struct PlaybackCaption: View {
 private struct PlayerOptions: View {
     @ObservedObject var playback: PlaybackController
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @State private var page: Page?
+    private enum Page { case quality, audio, subtitles }
+
+    private var audioHeading: String {
+        let track = playback.audioTracks.first { $0.id == playback.selectedAudio }
+        return track.map { "Audio Tracks (\($0.label))" } ?? "Audio Tracks"
+    }
+
+    private var subtitleHeading: String {
+        let track = playback.subtitleTracks.first { $0.id == playback.selectedSubtitle }
+        return "Subtitles (\(track?.label ?? "Off"))"
+    }
+    #endif
 
     private func trackLabel(_ title: String, selected: Bool) -> some View {
         HStack {
@@ -378,6 +513,10 @@ private struct PlayerOptions: View {
             Spacer()
             if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
         }
+        #if os(iOS)
+        .frame(minHeight: 42)
+        .contentShape(Rectangle())
+        #endif
     }
 
     @ViewBuilder private var quality: some View {
@@ -397,9 +536,11 @@ private struct PlayerOptions: View {
     }
 
     @ViewBuilder private var audio: some View {
-        Button("Profile Language") {
+        Button {
             playback.selectAudio(index: nil)
             dismiss()
+        } label: {
+            trackLabel("Profile Language", selected: false)
         }
         .accessibilityIdentifier("profileAudio")
         ForEach(playback.audioTracks, id: \.id) { track in
@@ -440,8 +581,8 @@ private struct PlayerOptions: View {
     #endif
 
     var body: some View {
+        #if os(tvOS)
         NavigationStack {
-            #if os(tvOS)
             // Keep focus on the actual button as rows scroll into view.
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -465,28 +606,49 @@ private struct PlayerOptions: View {
                 if !Task.isCancelled { focusedQuality = 0 }
             }
             .onExitCommand { dismiss() }
-            #else
-            List {
-                Section {
-                    quality
-                } header: {
-                    Text(playback.qualityHeading)
-                        .textCase(nil)
-                        .accessibilityIdentifier("playbackQualityHeading")
-                }
-                Section("Audio") { audio }
-                Section("Subtitles") { subtitles }
-            }
-            .navigationTitle("Playback Options")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("playbackOptionsDone")
-                }
-            }
-            #endif
         }
+        #else
+        ViewThatFits(in: .vertical) {
+            phoneMenu
+            ScrollView { phoneMenu }
+        }
+        .buttonStyle(.plain)
+        .frame(width: 240)
+        .frame(maxHeight: 230)
+        #endif
     }
+
+    #if os(iOS)
+    private var phoneMenu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let page {
+                Button {
+                    self.page = nil
+                } label: {
+                    Label("Playback Options", systemImage: "chevron.left")
+                        .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("playbackOptionsBack")
+                .padding(.bottom, 10)
+                Divider()
+                switch page {
+                case .quality: quality
+                case .audio: audio
+                case .subtitles: subtitles
+                }
+            } else {
+                Button { page = .quality } label: { trackLabel(playback.qualityHeading, selected: false) }
+                    .accessibilityIdentifier("playbackQualityHeading")
+                Button { page = .audio } label: { trackLabel(audioHeading, selected: false) }
+                    .accessibilityIdentifier("playbackAudioHeading")
+                Button { page = .subtitles } label: { trackLabel(subtitleHeading, selected: false) }
+                    .accessibilityIdentifier("playbackSubtitleHeading")
+            }
+        }
+        .padding(12)
+    }
+    #endif
 }
 
 struct VideoSurface: UIViewRepresentable {

@@ -11,6 +11,9 @@ final class AccountRequestTests: XCTestCase {
         for pin in ["", "1234", "12345", "1234567890123", "12345a", "１２３４５６", " 123456"] {
             XCTAssertFalse(ServerClient.validTVLogin(username: "viewer", pin: pin))
         }
+        XCTAssertEqual(ServerClient.normalizedTVPIN("00-12 34"), "001234")
+        XCTAssertEqual(ServerClient.normalizedTVPIN("1234567890123"), "123456789012")
+        XCTAssertEqual(ServerClient.normalizedTVPIN("１２٣٤56"), "56")
     }
 
     private let cookieName = "alreadyon_0123456789abcdef0123456789abcdef"

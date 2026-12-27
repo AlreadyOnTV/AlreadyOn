@@ -91,6 +91,96 @@ final class ProfileContractTests: XCTestCase {
         }
     }
 
+    func testProfilePatchOmitsUntouchedFieldsAndExplicitlyClearsAnIcon() async throws {
+        let (store, cookie) = try await signedInStore()
+        var patch = ProfilePreferencesPatch()
+        XCTAssertTrue(patch.isEmpty)
+        patch.icon = .clear
+        patch.audioLanguage = "es"
+        let client = ServerClient(syntheticStore: store, syntheticSend: { request in
+            XCTAssertEqual(request.url?.path, "/api/profiles/2")
+            XCTAssertEqual(request.httpMethod, "PATCH")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), SyntheticHousehold.origin.absoluteString)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), cookie.headerValue)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(Set(body.keys), ["icon", "audioLanguage"])
+            XCTAssertTrue(body["icon"] is NSNull)
+            XCTAssertEqual(body["audioLanguage"] as? String, "es")
+            let profile = Data(#"{"id":2,"name":"Guest","role":"viewer","audienceTier":"teen","hasPin":false,"audioLanguage":"es","icon":null}"#.utf8)
+            return (profile, try Self.response(request, status: 200))
+        })
+        let saved = try await client.updateProfile(2, patch: patch)
+        XCTAssertNil(saved.icon)
+        XCTAssertEqual(saved.role, "viewer")
+        XCTAssertEqual(saved.preferredAudioLanguage, "es")
+    }
+
+    func testProfilePINWriteReadsBackUsingTheSameAccount() async throws {
+        let (store, cookie) = try await signedInStore()
+        for pin in ["0123", nil] {
+            let client = ServerClient(syntheticStore: store, syntheticSend: { request in
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), cookie.headerValue)
+                if request.httpMethod == "GET" {
+                    XCTAssertEqual(request.url?.path, "/api/profiles/2")
+                    let body = Data("""
+                    {"id":2,"name":"Guest","audienceTier":"teen","hasPin":\(pin != nil)}
+                    """.utf8)
+                    return (body, try Self.response(request, status: 200))
+                }
+                XCTAssertEqual(request.url?.path, "/api/profiles/2/pin")
+                XCTAssertEqual(request.httpMethod, pin == nil ? "DELETE" : "PUT")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), SyntheticHousehold.origin.absoluteString)
+                if let pin {
+                    let payload = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+                    XCTAssertEqual(payload, ["pin": pin])
+                } else {
+                    XCTAssertNil(request.httpBody)
+                }
+                return (Data(), try Self.response(request, status: 204))
+            })
+            let updated = try await client.updateProfilePIN(2, pin: pin)
+            XCTAssertEqual(updated.hasPin, pin != nil)
+        }
+    }
+
+    func testAvatarRequestsStayOnTheAccountOrigin() async throws {
+        let (store, cookie) = try await signedInStore()
+        let path = "/profile-icons/2-1770000000000000000.png"
+        let icon = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01])
+        let client = ServerClient(syntheticStore: store, syntheticSend: { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), cookie.headerValue)
+            switch request.httpMethod {
+            case "GET":
+                XCTAssertEqual(request.url?.path, path)
+                XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
+                return (icon, try Self.response(request, status: 200))
+            case "POST":
+                XCTAssertEqual(request.url?.path, "/api/profiles/2/icon")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), SyntheticHousehold.origin.absoluteString)
+                XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+                let body = try XCTUnwrap(request.httpBody)
+                XCTAssertNotNil(body.range(of: Data("name=\"file\"; filename=\"avatar.png\"".utf8)))
+                XCTAssertNotNil(body.range(of: icon))
+                let response = Data("""
+                {"id":2,"name":"Guest","audienceTier":"teen","hasPin":false,"icon":"\(path)"}
+                """.utf8)
+                return (response, try Self.response(request, status: 200))
+            default:
+                throw ServerConnectionError.invalidResponse
+            }
+        })
+        let updated = try await client.uploadProfileIcon(2, data: icon)
+        XCTAssertEqual(updated.icon, path)
+        let fetched = try await client.profileIconData(path)
+        XCTAssertEqual(fetched, icon)
+        for invalid in ["https://example.invalid\(path)", "\(path)?ignored=1", "/profile-icons/../2.png"] {
+            do {
+                _ = try await client.profileIconData(invalid)
+                XCTFail("Accepted an avatar outside the uploaded icon route")
+            } catch ServerConnectionError.invalidAddress {}
+        }
+    }
+
     func testGuideClockUsesProfileFormatAndRequestedTimeZone() throws {
         let time = Date(timeIntervalSince1970: 13 * 3_600 + 5 * 60)
         let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))

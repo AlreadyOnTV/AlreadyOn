@@ -248,6 +248,7 @@ class MainActivity : ComponentActivity() {
                                         val playerModifier = if (expanded) Modifier.fillMaxWidth().weight(1f)
                                             else Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                                         PhonePlayer(state, model, playerModifier, expanded, pictureInPicture = pip, phonePlayers = phonePlayers,
+                                            onPictureInPicture = controls?.let { it::enter },
                                             onFullscreen = {
                                                 if (fullscreen) exitFullscreen()
                                                 else {

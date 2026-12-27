@@ -145,13 +145,18 @@ final class MediaPlaybackTests: XCTestCase {
         XCTAssertEqual(controller.qualityHeading, "Quality (Auto)")
         let cleanup = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < cleanup {
-            if await api.released { break }
+            if await api.cleanedUp { break }
             try await Task.sleep(for: .milliseconds(50))
         }
         let released = await api.released
         XCTAssertTrue(released)
         let tokens = await api.releasedTokens
         XCTAssertEqual(tokens, handoff ? ["opening", "fixture"] : ["fixture"])
+        let reports = await api.activityReports
+        XCTAssertEqual(Set(reports.map { $0.token }), Set(tokens))
+        XCTAssertEqual(Set(reports.map { $0.viewerID }).count, 1)
+        let ended = await api.endedViewers
+        XCTAssertEqual(ended, reports.first.map { [$0.viewerID] } ?? [])
         XCTAssertNil(controller.player.currentItem)
     }
 
@@ -186,7 +191,10 @@ private actor MediaAPI {
     private var active: String?
     private(set) var releasedTokens = [String]()
     var released: Bool { active == nil && !releasedTokens.isEmpty }
+    var cleanedUp: Bool { released && !endedViewers.isEmpty }
     private(set) var readyAt: ContinuousClock.Instant?
+    private(set) var activityReports: [(token: String, viewerID: String)] = []
+    private(set) var endedViewers: [String] = []
 
     let address: ServerAddress
 
@@ -198,6 +206,21 @@ private actor MediaAPI {
 
     func respond(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let url = try XCTUnwrap(request.url)
+        if url.path == "/api/playback/activity" {
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+            let viewer = try XCTUnwrap(fields["viewerId"] as? String)
+            XCTAssertNotNil(UUID(uuidString: viewer))
+            if request.httpMethod == "POST" {
+                XCTAssertEqual(fields["channelId"] as? Int, 101)
+                XCTAssertEqual(fields["profileId"] as? Int, 1)
+                XCTAssertEqual(fields["paused"] as? Bool, false)
+                activityReports.append((try XCTUnwrap(fields["token"] as? String), viewer))
+            } else {
+                XCTAssertEqual(request.httpMethod, "DELETE")
+                endedViewers.append(viewer)
+            }
+            return (Data(), try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
+        }
         let data: Data
         let opening = handoff && releasedTokens.isEmpty
         let following = handoff && !opening

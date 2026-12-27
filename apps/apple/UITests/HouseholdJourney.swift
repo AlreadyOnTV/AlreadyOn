@@ -350,7 +350,11 @@ final class HouseholdJourney: XCTestCase {
         }
         #endif
         activate("playbackOptions")
+        #if os(tvOS)
         _ = find("quality-0")
+        #else
+        _ = find("playbackQualityHeading")
+        #endif
     }
 
     private func chooseTrack(_ id: String) {
@@ -363,6 +367,7 @@ final class HouseholdJourney: XCTestCase {
             XCUIRemote.shared.press(.down)
         }
         #else
+        activate(id.hasPrefix("audio-") || id == "profileAudio" ? "playbackAudioHeading" : "playbackSubtitleHeading")
         for _ in 0..<3 {
             if target.exists && target.isHittable { break }
             app.swipeUp()
@@ -381,6 +386,8 @@ final class HouseholdJourney: XCTestCase {
         #if os(tvOS)
         waitForFocus("quality-0")
         XCUIRemote.shared.press(.down)
+        #else
+        activate("playbackQualityHeading")
         #endif
         activate("quality-360")
         let heading = app.descendants(matching: .any)["playbackQualityHeading"]
@@ -389,6 +396,9 @@ final class HouseholdJourney: XCTestCase {
         waitForChannel(101)
         openPlaybackOptions()
         XCTAssertEqual(find("playbackQualityHeading").label, "Quality (360p)")
+        #if os(iOS)
+        activate("playbackQualityHeading")
+        #endif
         XCTAssertTrue(find("quality-360").isSelected)
     }
 
@@ -468,13 +478,11 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(find("playbackOptions").isEnabled)
         activate("playPause")
         waitForChannel(101)
-        rotatePhone(landscape: false)
-        waitForChannel(101)
         XCTAssertEqual(find("playPause").label, "Pause")
         XCTAssertEqual(find("toggleMute").label, "Unmute")
         activate("toggleMute")
         XCTAssertEqual(find("toggleMute").label, "Mute")
-        activate("closePlayer")
+        rotatePhone(landscape: false)
         _ = selectedGuideRow(101)
     }
     #endif
@@ -497,7 +505,8 @@ final class HouseholdJourney: XCTestCase {
 
     func testSavedSessionViewerSettingsAndReconnect() {
         _ = find("playbackReady")
-        XCTAssertEqual(find("viewerSettings").label, "Settings")
+        activate("profileMenu")
+        XCTAssertTrue(find("viewerSettings").label.contains("Settings"))
         activate("viewerSettings")
         XCTAssertEqual(find("settingsServer").label, "Household")
         XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
@@ -507,12 +516,14 @@ final class HouseholdJourney: XCTestCase {
         // The navigation bar also gives its wrapper this identifier.
         app.buttons["settingsDone"].tap()
         _ = find("playbackReady")
+        activate("profileMenu")
         activate("viewerSettings")
         tapSettingsRow("settingsReconnect")
         // This title is available only after revalidating the saved session.
         waitForPlayingTitle("Reconnected")
         _ = selectedGuideRow(101)
         XCTAssertFalse(app.buttons["signIn"].exists)
+        activate("profileMenu")
         activate("viewerSettings")
         tapSettingsRow("settingsSignOut")
         _ = find("signIn")
@@ -645,6 +656,8 @@ final class HouseholdJourney: XCTestCase {
         accountPIN.typeText("12345")
         XCTAssertFalse(find("signIn").isEnabled)
         accountPIN.typeText("0")
+        XCTAssertTrue(find("signIn").isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["viewerError"].exists)
         dismissKeypadIfPresent()
         activate("signIn")
         _ = find("viewerError")
@@ -653,11 +666,14 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.buttons["profile-1"].exists)
         accountPIN.tap()
         accountPIN.typeText("123456")
+        XCTAssertTrue(find("signIn").isEnabled)
+        XCTAssertFalse(app.buttons["profile-1"].exists)
         dismissKeypadIfPresent()
         activate("signIn")
         activate("profile-1")
         _ = find("channel-101")
         _ = find("playbackReady")
+        activate("profileMenu")
         activate("changeProfile")
         activate("profile-2")
         let profilePIN = find("profilePIN")
@@ -672,6 +688,7 @@ final class HouseholdJourney: XCTestCase {
         _ = find("channel-103")
         _ = find("playbackReady")
         XCTAssertFalse(app.buttons["channel-101"].exists)
+        activate("profileMenu")
         activate("changeProfile")
         activate("signOut")
         XCTAssertFalse(find("signIn").isEnabled)

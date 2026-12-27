@@ -50,6 +50,8 @@ public final class PlaybackController: ObservableObject {
     private var sharedRaisedFor: Int?
     private var selection: Selection?
     private var task: Task<Void, Never>?
+    private var activity: PlaybackActivity?
+    public var pictureInPictureActive = false
     private var tracks = TrackSelection()
     private var file: Int64?
     private var captionTask: Task<Void, Never>?
@@ -192,6 +194,7 @@ public final class PlaybackController: ObservableObject {
 
     public func tune(channel: GuideChannel, profile: Profile, client: ServerClient) {
         loadQualityPreferences(origin: client.origin)
+        endActivity()
         tracks = TrackSelection()
         selection = Selection(channel: channel, profile: profile, client: client)
         retry()
@@ -219,12 +222,16 @@ public final class PlaybackController: ObservableObject {
     public func suspend() {
         clearTracks()
         task?.cancel()
+        endActivity()
         clearCurrentItem()
         state = .idle
     }
 
     public func retry() {
         guard let selection else { return }
+        let activity = self.activity ?? PlaybackActivity(client: selection.client, channelID: selection.channel.id,
+                                                         profileID: selection.profile.id)
+        self.activity = activity
         let previous = task
         clearTracks()
         previous?.cancel()
@@ -237,6 +244,9 @@ public final class PlaybackController: ObservableObject {
         // with a one-stream limit, including rapid changes from the TV remote.
         task = Task {
             await previous?.value
+            defer {
+                if !Task.isCancelled, self.activity === activity { endActivity() }
+            }
             var failures = 0
             var capacitySince: ContinuousClock.Instant?
             var makingRoomSeen = false
@@ -325,6 +335,11 @@ public final class PlaybackController: ObservableObject {
         }
     }
 
+    private func endActivity() {
+        activity?.end()
+        activity = nil
+    }
+
     private func playEntry(_ s: Selection, forceEncode: Bool, report: ViewerCapabilities, replacing: Lease? = nil) async throws {
         let id = s.channel.id, client = s.client
         var previous = replacing?.channelId == id ? replacing : nil
@@ -386,7 +401,9 @@ public final class PlaybackController: ObservableObject {
         if !Task.isCancelled {
             clearTracks()
             state = .tuning
-            clearCurrentItem()
+            // AVKit keeps the PiP layer during an airing handoff. Leave the
+            // previous frame attached until the next item replaces it.
+            if !pictureInPictureActive { clearCurrentItem() }
         }
         await release(client, lease)
         try result.get()
@@ -451,6 +468,7 @@ public final class PlaybackController: ObservableObject {
                       start: ContinuousClock.Instant, deadline: ContinuousClock.Instant,
                       timing: (offset: Double, remaining: Double, date: Date?), requested: Int) async throws {
         var end = deadline
+        let activity = self.activity
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         while item.status == .unknown {
@@ -510,12 +528,19 @@ public final class PlaybackController: ObservableObject {
         updateCurrentQuality(item)
         learnQuality(item, stream: stream, origin: client.origin, requested: requested)
         state = .playing
+        activity?.report(token: lease.token, paused: false)
         var nextRenewal = start + .seconds(10)
+        var pausedInPictureInPicture = false
         while ContinuousClock.now < end {
             try await Task.sleep(until: min(end, ContinuousClock.now + .milliseconds(250)), clock: .continuous)
             guard ContinuousClock.now < end else { break }
             guard item.status != .failed else { throw PlaybackProblem.player }
+            let mediaRemaining = item.duration.seconds - item.currentTime().seconds
+            pausedInPictureInPicture = pictureInPictureActive && player.timeControlStatus == .paused &&
+                (!mediaRemaining.isFinite || mediaRemaining > 0.5)
+            if pausedInPictureInPicture { progress = PlaybackProgress(now: .now) }
             let advanced = try progress.observe(item.currentTime().seconds, now: .now)
+            activity?.report(token: lease.token, paused: pausedInPictureInPicture)
             updateCurrentQuality(item)
             if advanced { learnQuality(item, stream: stream, origin: client.origin, requested: requested) }
             if let cues {
@@ -550,6 +575,11 @@ public final class PlaybackController: ObservableObject {
                     throw Boundary.shared
                 }
             }
+        }
+        // Leave the paused frame available to system PiP controls. Once resumed,
+        // the next tune joins the current airing instead of renewing an old lease.
+        while pausedInPictureInPicture && pictureInPictureActive && player.timeControlStatus == .paused && item.status != .failed {
+            try await Task.sleep(for: .milliseconds(250))
         }
     }
 }
