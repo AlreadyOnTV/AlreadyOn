@@ -382,6 +382,9 @@ final class HouseholdJourney: XCTestCase {
         openPhoneFullscreen()
         #else
         openFirstChannel()
+        // Wait for fullscreen playback before Back. The Close button can be
+        // in the accessibility tree while the cover is still presenting.
+        waitForChannel(101)
         XCUIRemote.shared.press(.menu)
         waitForFocus("channel-101")
         XCUIRemote.shared.press(.down)
