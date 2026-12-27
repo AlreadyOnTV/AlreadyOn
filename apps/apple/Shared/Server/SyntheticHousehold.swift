@@ -71,11 +71,21 @@ final class SyntheticHousehold: URLProtocol {
     }
 
     private static let settingsJourney = ProcessInfo.processInfo.arguments.contains("-SyntheticSettings")
+    private nonisolated(unsafe) static var hasManagedProfile = false
     private nonisolated(unsafe) static var validations = 0
     private nonisolated(unsafe) static var profileCheck = 0
     private nonisolated(unsafe) static var guideCheck = 0
     private nonisolated(unsafe) static var grants = 0
     private nonisolated(unsafe) static var activeLease = false
+
+    // Spare profile for the Settings journey, reset with the fixture process.
+    private static func managedProfile(present: Bool? = nil) -> [String: Any]? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let present { hasManagedProfile = present }
+        guard hasManagedProfile else { return nil }
+        return ["id": 3, "name": "Patio", "role": "viewer", "audienceTier": "adult", "hasPin": false]
+    }
 
     // Expose a new title only after a fresh session, profile and guide.
     // Simulate one outage during the first return from the background.
@@ -217,6 +227,16 @@ final class SyntheticHousehold: URLProtocol {
         }
         switch path {
         case "/api/profiles":
+            if request.httpMethod == "POST", Self.settingsJourney {
+                let fields = body()
+                guard fields["name"] as? String == "Patio", fields["role"] as? String == "viewer",
+                      fields["audienceTier"] as? String == "adult",
+                      let created = Self.managedProfile(present: true) else {
+                    return send(["error": "Unexpected profile details"], status: 400)
+                }
+                return send(created, status: 201)
+            }
+            guard request.httpMethod == "GET" else { return send(["error": "Unsupported method"], status: 405) }
             if ProcessInfo.processInfo.arguments.contains("-SyntheticCertificateFailure") {
                 client?.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
                 return
@@ -230,9 +250,14 @@ final class SyntheticHousehold: URLProtocol {
             }
             if Self.longGuide { family["lastWatchedChannelId"] = 130 }
             if sparseGuide { family["lastWatchedChannelId"] = 102 }
-            send([family,
-                  ["id": 2, "name": "Guest", "role": "viewer", "audienceTier": "teen", "hasPin": true,
-                   "guideTimeFormat": "24h", "audioLanguage": "es", "lastWatchedChannelId": 101]])
+            var profiles = [family,
+                            ["id": 2, "name": "Guest", "role": "viewer", "audienceTier": "teen", "hasPin": true,
+                             "guideTimeFormat": "24h", "audioLanguage": "es", "lastWatchedChannelId": 101]]
+            if let created = Self.managedProfile() { profiles.append(created) }
+            send(profiles)
+        case "/api/profiles/3" where Self.settingsJourney && request.httpMethod == "DELETE":
+            _ = Self.managedProfile(present: false)
+            send([String: String](), status: 204)
         case "/api/profiles/2/verify-pin":
             let valid = body()["pin"] as? String == "1234"
             send(["valid": valid], status: valid ? 200 : 401)

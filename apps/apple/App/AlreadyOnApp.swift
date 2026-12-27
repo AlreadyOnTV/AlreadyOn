@@ -8,6 +8,9 @@ import SwiftUI
 struct AlreadyOnApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = ViewerModel()
+    #if os(iOS)
+    @StateObject private var pictureInPicture = PhonePictureInPicture()
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -28,8 +31,39 @@ struct AlreadyOnApp: App {
             }
             .preferredColorScheme(.dark)
             .tint(ViewerPalette.blue)
-            .task { await model.start() }
-            .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(phase) }
+            .task {
+                #if os(iOS)
+                pictureInPicture.changed = { [weak model] active, stoppedAfterStarting in
+                    model?.pictureInPictureChanged(active, stoppedAfterStarting: stoppedAfterStarting)
+                }
+                // The guide and the fullscreen cover remain in their original
+                // presentation while AVKit owns the floating video.
+                pictureInPicture.restore = { [weak model] in
+                    guard let model, model.stage == .guide, model.selectedChannel != nil else { return false }
+                    if model.showPlayer { PlayerView.requestOrientation(.landscape) }
+                    return true
+                }
+                #endif
+                await model.start()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                #if os(iOS)
+                pictureInPicture.scenePhaseChanged(phase)
+                #endif
+                model.scenePhaseChanged(phase)
+            }
+            #if os(iOS)
+            .environmentObject(pictureInPicture)
+            .onChange(of: model.stage) { _, stage in
+                if stage != .guide { pictureInPicture.stop() }
+            }
+            .onChange(of: model.selectedChannelID) { _, channel in
+                if channel == nil { pictureInPicture.stop() }
+            }
+            .alert("Picture in Picture couldn’t start", isPresented: $pictureInPicture.startFailed) {
+                Button("OK", role: .cancel) {}
+            }
+            #endif
         }
     }
 }

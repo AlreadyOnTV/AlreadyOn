@@ -346,51 +346,38 @@ func activityProgramTitle(ctx context.Context, db *sql.DB, mediaFileID int64, fa
 }
 
 func deviceLabel(ua string) string {
-	// Native Apple players report their platform even without a browser identifier.
+	// Native apps identify their platform even when the agent has no browser OS token.
 	if strings.HasPrefix(ua, "AlreadyOn-Apple/") {
 		switch {
-		case strings.HasSuffix(ua, "(Apple TV; tvOS)"):
-			return "TV · AlreadyOn tvOS"
-		case strings.HasSuffix(ua, "(iPhone; iOS)"):
-			return "Mobile · AlreadyOn iOS"
+		case strings.HasSuffix(ua, " (Apple TV; tvOS)"):
+			return "TV - TVOS"
+		case strings.HasSuffix(ua, " (iPhone; iOS)"):
+			return "Mobile - iOS"
 		}
+		return ""
 	}
-	device := "Desktop"
 	switch {
-	case strings.Contains(ua, "TV") || strings.Contains(ua, "CrKey"):
-		device = "TV"
-	case strings.Contains(ua, "iPad") || strings.Contains(ua, "Tablet"):
-		device = "Tablet"
-	case strings.Contains(ua, "Mobile") || strings.Contains(ua, "Android"):
-		device = "Mobile"
-	case ua == "":
-		return "Unknown"
-	}
-	browser := "Browser"
-	switch {
-	case strings.Contains(ua, "Edg/"):
-		browser = "Edge"
-	case strings.Contains(ua, "Firefox/"):
-		browser = "Firefox"
-	case strings.Contains(ua, "Chrome/"):
-		browser = "Chrome"
-	case strings.Contains(ua, "Safari/"):
-		browser = "Safari"
-	}
-	os := ""
-	switch {
+	case ua == "AlreadyOn-Android/TV", strings.Contains(ua, "Android TV"), strings.Contains(ua, "Google TV"):
+		return "TV - Android"
+	case strings.Contains(ua, "AppleTV"), strings.Contains(ua, "Apple TV"), strings.Contains(ua, "tvOS"):
+		return "TV - TVOS"
+	// Several unsupported platforms list desktop or mobile OS names for compatibility.
+	case strings.Contains(ua, "Windows Phone"), strings.Contains(ua, "CrOS"), strings.Contains(ua, "CrKey"),
+		strings.Contains(ua, "Tizen"), strings.Contains(ua, "Web0S"), strings.Contains(ua, "webOS"):
+		return ""
 	case strings.Contains(ua, "Android"):
-		os = "Android"
-	case strings.Contains(ua, "iPhone") || strings.Contains(ua, "iPad"):
-		os = "iOS"
+		return "Mobile - Android"
+	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"), strings.Contains(ua, "iPod"):
+		return "Mobile - iOS"
 	case strings.Contains(ua, "Windows"):
-		os = "Windows"
-	case strings.Contains(ua, "Macintosh"):
-		os = "macOS"
+		return "Desktop - Windows"
+	case strings.Contains(ua, "Macintosh"), strings.Contains(ua, "Mac OS X"):
+		return "Desktop - Mac"
 	case strings.Contains(ua, "Linux"):
-		os = "Linux"
+		return "Desktop - Linux"
+	default:
+		return ""
 	}
-	return strings.TrimSpace(device + " · " + browser + " " + os)
 }
 
 // A benchmark reservation excludes every lower-priority background job. Its

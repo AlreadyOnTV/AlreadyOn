@@ -101,7 +101,7 @@ module.exports = async function adminMetricsAndLogs({
             video: "movie.mp4",
             profile: "Viewer",
             sourceIp: "192.0.2.1",
-            device: "Desktop · Browser",
+            device: "Desktop - Linux",
             mode: "direct",
             encoder: "",
             bandwidthMbps: 2,
@@ -116,7 +116,7 @@ module.exports = async function adminMetricsAndLogs({
             video: "show.mp4",
             profile: "Viewer",
             sourceIp: "192.0.2.2",
-            device: "TV · Android",
+            device: "TV - Android",
             mode: "direct",
             encoder: "",
             bandwidthMbps: 3,
@@ -131,7 +131,7 @@ module.exports = async function adminMetricsAndLogs({
             video: "legacy.mp4",
             profile: "Viewer",
             sourceIp: "192.0.2.3",
-            device: "Mobile",
+            device: "",
             mode: "direct",
             encoder: "",
             bandwidthMbps: null,
@@ -159,6 +159,17 @@ module.exports = async function adminMetricsAndLogs({
     .getByText("web-fixture_1234567", { exact: true })
     .waitFor();
   assert((await sessions.count()) === 3, "Concurrent sessions missing");
+  const devices = await sessions
+    .locator("dt")
+    .filter({ hasText: /^Client Device$/ })
+    .locator("..")
+    .locator("dd")
+    .allTextContents();
+  assert(
+    JSON.stringify(devices) ===
+      JSON.stringify(["Desktop - Linux", "TV - Android", "Unavailable"]),
+    `Unexpected client devices: ${JSON.stringify(devices)}`,
+  );
   assert(
     (await sessions
       .locator("dt")

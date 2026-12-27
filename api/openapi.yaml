@@ -3980,10 +3980,9 @@ components:
         profile: { type: string }
         sourceIp: { type: string }
         device:
-          {
-            type: string,
-            description: Device category and browser/OS inferred from User-Agent; not a hostname,
-          }
+          type: string
+          description: Dashboard device label inferred from the playback reporter's User-Agent. An empty value indicates an unrecognized platform.
+          enum: [Desktop - Windows, Desktop - Mac, Desktop - Linux, Mobile - Android, Mobile - iOS, TV - Android, TV - TVOS, ""]
         mode: { type: string, enum: [direct, remux, transcode] }
         encoder:
           {

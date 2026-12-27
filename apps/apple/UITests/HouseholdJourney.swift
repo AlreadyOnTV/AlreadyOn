@@ -462,7 +462,13 @@ final class HouseholdJourney: XCTestCase {
 
     func testSavedSessionFullscreenRotationAndLiveControls() {
         defer { XCUIDevice.shared.orientation = .portrait }
-        openFirstChannel()
+        _ = find("playbackReady")
+        XCTAssertEqual(find("togglePreviewControls").label, "Show controls")
+        activate("togglePreviewControls")
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+        activate("previewToggleMute")
+        XCTAssertEqual(find("previewToggleMute").label, "Unmute")
+        activate("openPlayer")
         waitForChannel(101)
         activate("togglePlayerControls")
         XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
@@ -471,7 +477,6 @@ final class HouseholdJourney: XCTestCase {
         activate("togglePlayerControls")
         waitForChannel(101)
 
-        activate("toggleMute")
         XCTAssertEqual(find("toggleMute").label, "Unmute")
         activate("playPause")
         XCTAssertEqual(find("playPause").label, "Rejoin live")
@@ -508,16 +513,32 @@ final class HouseholdJourney: XCTestCase {
         activate("profileMenu")
         XCTAssertTrue(find("viewerSettings").label.contains("Settings"))
         activate("viewerSettings")
+        activate("settingsProfiles")
+        _ = find("addManagedProfile")
+        _ = find("managed-profile-1")
+        _ = find("managed-profile-2")
+        activate("addManagedProfile")
+        let name = app.textFields["managedProfileName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        name.tap()
+        name.typeText("Patio")
+        activate("saveManagedProfile")
+        let created = find("managed-profile-3")
+        tapSettingsRow("deleteManagedProfile-3")
+        app.alerts["Delete Profile"].buttons["Delete"].tap()
+        XCTAssertTrue(created.waitForNonExistence(timeout: 15))
+        activate("settingsUpdates")
+        activate("settingsConnection")
         XCTAssertEqual(find("settingsServer").label, "Household")
         XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
         XCTAssertEqual(find("settingsProfile").label, "Family")
         tapSettingsRow("settingsQuality-360")
         XCTAssertTrue(find("settingsQuality-360").isSelected)
-        // The navigation bar also gives its wrapper this identifier.
         app.buttons["settingsDone"].tap()
         _ = find("playbackReady")
         activate("profileMenu")
         activate("viewerSettings")
+        activate("settingsConnection")
         tapSettingsRow("settingsReconnect")
         // This title is available only after revalidating the saved session.
         waitForPlayingTitle("Reconnected")
@@ -525,6 +546,7 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.buttons["signIn"].exists)
         activate("profileMenu")
         activate("viewerSettings")
+        activate("settingsConnection")
         tapSettingsRow("settingsSignOut")
         _ = find("signIn")
         XCTAssertFalse(app.buttons["channel-101"].exists)
@@ -770,7 +792,12 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [rollover], timeout: 12), .completed)
         XCTAssertEqual(find("playbackReady").label, "Daybreak")
         XCTAssertTrue(find("guideClock").label.contains(":"))
+        #if os(iOS)
+        activate("togglePreviewControls")
+        XCTAssertEqual(find("openPlayer").label, "Fullscreen")
+        #else
         XCTAssertEqual(find("openPlayer").label, "Open player for Local")
+        #endif
     }
 
     func testSavedSessionSparseGuideFallsBackToLiveChannel() {

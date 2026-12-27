@@ -42,7 +42,7 @@ struct GuideView: View {
             Group {
                 #if os(iOS)
                 phoneGuide(scroll)
-                    .sheet(isPresented: $showingSettings) {
+                    .fullScreenCover(isPresented: $showingSettings) {
                         PhoneSettings(model: model, playback: playback)
                     }
                 #else
@@ -163,14 +163,14 @@ struct GuideView: View {
                     phoneRows(proxy, includeHeader: true)
                 } else {
                     header
-                    if wide, let channel = model.selectedChannel {
+                    if wide, model.selectedChannel != nil {
                         HStack(alignment: .top, spacing: 8) {
-                            phonePreview(channel).frame(width: bounds.size.width * 0.36)
+                            phonePreview.frame(width: bounds.size.width * 0.36)
                             phoneRows(proxy, includeHeader: false)
                         }
                     } else {
-                        if let channel = model.selectedChannel {
-                            phonePreview(channel)
+                        if model.selectedChannel != nil {
+                            phonePreview
                                 .frame(maxHeight: bounds.size.height * 0.35)
                         }
                         phoneRows(proxy, includeHeader: false)
@@ -201,19 +201,12 @@ struct GuideView: View {
         }
     }
 
-    private func phonePreview(_ channel: GuideChannel) -> some View {
-        preview(on: channel, at: guideDate)
-            .overlay(alignment: .bottomLeading) {
-                Text(channel.currentAiring(at: guideDate)?.displayTitle ?? "No program airing")
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .padding(6)
-                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-                    .padding(8)
-                    .padding(.trailing, 42)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier(!model.showPlayer && playback.state == .playing ? "playbackReady" : "currentProgram")
-            }
+    private var phonePreview: some View {
+        PlayerView(model: model, playback: playback, inline: true,
+                   allowsAutomaticPictureInPicture: !showingSettings && !profileMenuPresented)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .accessibilityHidden(model.showPlayer)
     }
 
     private func phoneRows(_ proxy: ScrollViewProxy, includeHeader: Bool) -> some View {
@@ -221,7 +214,7 @@ struct GuideView: View {
             VStack(alignment: .leading, spacing: 4) {
                 if includeHeader {
                     header
-                    if let channel = model.selectedChannel { featured(channel, at: guideDate) }
+                    if model.selectedChannel != nil { phonePreview }
                 }
                 if model.channels.isEmpty || stackedRows {
                     guideTitle
@@ -381,29 +374,14 @@ struct GuideView: View {
     }
     #endif
 
-    @ViewBuilder
+    #if os(tvOS)
     private func featured(_ channel: GuideChannel, at date: Date) -> some View {
-        #if os(tvOS)
         HStack(alignment: .center, spacing: 48) {
             preview(on: channel, at: date)
                 .frame(maxWidth: 490)
             programDetails(for: channel, at: date)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        #else
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 18) {
-                preview(on: channel, at: date)
-                    .frame(width: 310)
-                programDetails(for: channel, at: date)
-                    .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                preview(on: channel, at: date)
-                programDetails(for: channel, at: date)
-            }
-        }
-        #endif
     }
 
     private func preview(on channel: GuideChannel, at date: Date) -> some View {
@@ -427,16 +405,10 @@ struct GuideView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open player for \(channel.name)")
             .accessibilityIdentifier("openPlayer")
-            #if os(tvOS)
             .focused($previewFocused)
-            #endif
             .disabled(model.resumeState != .ready || channel.currentAiring(at: date) == nil)
             if !model.showPlayer {
-                #if os(tvOS)
                 ViewerFeedback(model: model, playback: playback, retryFocus: $retryFocused)
-                #else
-                ViewerFeedback(model: model, playback: playback)
-                #endif
             }
         }
     }
@@ -464,6 +436,7 @@ struct GuideView: View {
             }
         }
     }
+    #endif
 
     private var stackedRows: Bool {
         #if os(iOS)

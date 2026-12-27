@@ -38,6 +38,9 @@ final class ViewerModel: ObservableObject {
     private var candidate: ServerClient?
     private var guideGeneration = 0
     private var guideRefresh: Task<Void, Never>?
+    #if os(iOS)
+    private var isSavingManagedProfile = false
+    #endif
     #if targetEnvironment(simulator)
     private var fixtureServer: RememberedServer?
 
@@ -219,20 +222,16 @@ final class ViewerModel: ObservableObject {
     }
 
     private func applyMute() {
-        #if os(iOS)
-        playback.player.isMuted = isMuted || (!showPlayer && !isPictureInPictureActive)
-        #else
         playback.player.isMuted = isMuted
-        #endif
     }
 
-    func pictureInPictureChanged(_ active: Bool) {
+    func pictureInPictureChanged(_ active: Bool, stoppedAfterStarting: Bool) {
         guard stage == .guide, active != isPictureInPictureActive else { return }
         isPictureInPictureActive = active
         playback.pictureInPictureActive = active
         if !active {
             // System PiP can pause AVPlayer without pressing the in-app button.
-            if playback.state == .playing && playback.player.timeControlStatus == .paused {
+            if stoppedAfterStarting && playback.state == .playing && playback.player.timeControlStatus == .paused {
                 isPaused = true
                 playback.suspend()
             }
@@ -266,9 +265,9 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    func stepChannel(_ offset: Int) {
+    func stepChannel(_ offset: Int, fullscreen: Bool = true) {
         if let next = channels.playableChannel(from: selectedChannelID, step: offset, at: Date()) {
-            watch(next)
+            watch(next, fullscreen: fullscreen)
         }
     }
 
@@ -387,6 +386,63 @@ final class ViewerModel: ObservableObject {
             if let client { profiles = try await client.profiles() }
         }
     }
+
+    #if os(iOS)
+    func loadManagedProfiles() async throws {
+        _ = try await managedProfilesContext()
+    }
+
+    func applyManagedProfileAction(_ action: ManagedProfileAction) async throws {
+        guard !isSavingManagedProfile else { throw CancellationError() }
+        isSavingManagedProfile = true
+        defer { isSavingManagedProfile = false }
+
+        let (client, selected, generation) = try await managedProfilesContext()
+        if let id = action.profileID, !profiles.contains(where: { $0.id == id }) {
+            throw ViewerError.profileUnavailable
+        }
+        let updated = try await client.applyManagedProfileAction(action)
+        guard isCurrentManagedProfileContext(client, selected, generation) else { throw CancellationError() }
+
+        // A refresh may still have the profile list from before the write. Use
+        // the server's write response so a failed follow-up read cannot hide it.
+        invalidateRefresh()
+        var available = profiles.filter { $0.id != (updated?.id ?? action.profileID) }
+        if let updated { available.append(updated) }
+        applyManagedProfiles(available.sorted { $0.id < $1.id }, selected: selected)
+    }
+
+    private func managedProfilesContext() async throws -> (ServerClient, Profile, Int) {
+        guard stage == .guide, !isBusy, let client, let selected = profile, selected.role == "admin" else {
+            throw ViewerError.profileManagementUnavailable
+        }
+        let generation = guideGeneration
+        let available = try await client.profiles()
+        guard isCurrentManagedProfileContext(client, selected, generation), !Task.isCancelled else {
+            throw CancellationError()
+        }
+        applyManagedProfiles(available, selected: selected)
+        guard let profile, profile.role == "admin" else { throw ViewerError.profileManagementUnavailable }
+        return (client, profile, generation)
+    }
+
+    private func isCurrentManagedProfileContext(_ client: ServerClient, _ selected: Profile, _ generation: Int) -> Bool {
+        stage == .guide && self.client === client && guideGeneration == generation && profile?.id == selected.id
+    }
+
+    private func applyManagedProfiles(_ available: [Profile], selected: Profile) {
+        profiles = available
+        guard let updated = available.first(where: { $0.id == selected.id }), selected.canContinueViewing(as: updated) else {
+            // A removed profile or changed access rules invalidate its playing guide.
+            leaveGuide()
+            forgetProfile()
+            stage = .profiles
+            return
+        }
+        profile = updated
+        playback.updatePreferences(updated)
+    }
+    #endif
 
     func profileIconData(_ path: String) async throws -> Data {
         guard let client else { throw ViewerError.profileUnavailable }
@@ -607,11 +663,12 @@ private struct RememberedServer: Codable {
 }
 
 private enum ViewerError: LocalizedError {
-    case profileUnavailable, invalidPIN, passwordChangeRequired
+    case profileUnavailable, profileManagementUnavailable, invalidPIN, passwordChangeRequired
 
     var errorDescription: String? {
         switch self {
         case .profileUnavailable: "This profile is no longer available."
+        case .profileManagementUnavailable: "Choose an admin profile to manage profiles."
         case .invalidPIN: "Profile PIN was not accepted."
         case .passwordChangeRequired: "Change your password in the server’s web interface before signing in."
         }
