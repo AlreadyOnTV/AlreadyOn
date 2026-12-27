@@ -54,7 +54,6 @@ internal class SessionStore(context: Context) {
         } catch (_: Exception) { throw IOException("Session could not be saved.") }
     }
 
-    @Synchronized fun clear(origin: String) {
-        if (preferences.getString("origin", null) == origin) preferences.edit().clear().commit()
-    }
+    @Synchronized fun clear(origin: String): Boolean =
+        preferences.getString("origin", null) != origin || preferences.edit().clear().commit()
 }

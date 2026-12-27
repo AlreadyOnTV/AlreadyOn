@@ -23,6 +23,8 @@ export default function ProfileMenu() {
   const [pendingUserId, setPendingUserId] = useState<number | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
   // Pin the active profile first without mutating the account's shared list.
   const switchUsers = [...users].sort((a, b) =>
@@ -61,6 +63,7 @@ export default function ProfileMenu() {
     setPendingUserId(null);
     setPinInput('');
     setPinError(null);
+    setSignOutError('');
   };
 
   const activateProfile = (id: number) => {
@@ -103,6 +106,17 @@ export default function ProfileMenu() {
     setPinInput('');
   };
 
+  const endSession = async () => {
+    setSignOutError('');
+    setSigningOut(true);
+    try {
+      await signOut();
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
+      setSigningOut(false);
+    }
+  };
+
   return (
     <div className="profile-menu" ref={containerRef}>
       <button
@@ -137,9 +151,10 @@ export default function ProfileMenu() {
                   Server
                 </button>
               )}
-              <button className="profile-menu-item" onClick={() => void signOut()}>
+              <button className="profile-menu-item" disabled={signingOut} onClick={() => void endSession()}>
                 Sign Out
               </button>
+              {signOutError && <p className="profile-menu-error" role="alert">{signOutError}</p>}
             </>
           )}
 
@@ -194,7 +209,7 @@ export default function ProfileMenu() {
                   onChange={(e) => setPinInput(e.target.value.replace(/\D/g, ''))}
                   onKeyDown={(e) => e.key === 'Enter' && void submitPin()}
                 />
-                {pinError && <p className="profile-menu-pin-error">{pinError}</p>}
+                {pinError && <p className="profile-menu-error">{pinError}</p>}
                 <button className="profile-menu-item profile-menu-pin-submit" onClick={() => void submitPin()}>
                   Unlock
                 </button>

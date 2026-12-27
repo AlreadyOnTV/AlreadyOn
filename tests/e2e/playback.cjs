@@ -4611,6 +4611,8 @@ const noWorkers = async (unreleased = () => 0) => {
     if (!only || only.includes("profile-refresh")) await profileRefresh();
     if (!only || only.includes("sessions-inactivity"))
       await sessionsAndInactivity();
+    if (!only || only.includes("browser-sign-out"))
+      await require("./browser-sign-out.cjs")({ browser, login, url });
     if (!only || only.includes("admin")) await adminTabs();
     if (!only || only.includes("tv-pairing-networks"))
       await require("./tv-pairing-networks.cjs")({ browser, login, url });

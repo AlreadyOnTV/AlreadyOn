@@ -75,8 +75,6 @@ func handleTVPIN(db *sql.DB) http.HandlerFunc {
 			switch {
 			case errors.Is(err, auth.ErrInvalidTVPIN):
 				writeJSONError(w, 400, err.Error())
-			case errors.Is(err, auth.ErrTVPINTaken):
-				writeJSONError(w, 409, err.Error())
 			case err != nil:
 				writeJSONError(w, 500, "could not save TV PIN")
 			default:

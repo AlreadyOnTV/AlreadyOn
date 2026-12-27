@@ -304,7 +304,7 @@ internal fun ProfileMenu(state: PhoneState, model: PhoneModel, modifier: Modifie
             DropdownMenuItem(text = { Text("Switch Profile") }, modifier = Modifier.focusRequester(switchFocus).tvFocusOutline(), onClick = { open = false; model.changeProfile() })
             DropdownMenuItem(text = { Text("Profile") }, modifier = Modifier.tvFocusOutline(), onClick = { open = false; model.openSettings("profile") })
             if (state.profile?.role == "admin") DropdownMenuItem(text = { Text("Settings") }, modifier = Modifier.tvFocusOutline(), onClick = { open = false; model.openSettings("admin") })
-            DropdownMenuItem(text = { Text("Sign Out") }, modifier = Modifier.tvFocusOutline(), onClick = {
+            DropdownMenuItem(text = { Text("Sign Out") }, modifier = Modifier.tvFocusOutline(), enabled = !state.busy, onClick = {
                 open = false
                 if (BuildConfig.IS_TV) focusManager.clearFocus(force = true)
                 model.logout()

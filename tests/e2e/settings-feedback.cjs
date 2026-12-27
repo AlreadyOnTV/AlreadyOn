@@ -78,9 +78,13 @@ if (!url)
     const helpLabel = page.locator('label[for="tv-pairing-pin"]');
     await helpLabel.hover();
     const help = await helpLabel.getAttribute("title");
-    assert.ok(help.includes("used with your username"));
+    assert.ok(help.includes("6–12 digit PIN used with your account username"));
+    assert.ok(help.includes("Different accounts may use the same pairing PIN"));
+    const pairingField = page.locator("#tv-pairing-pin");
+    assert.equal(await pairingField.getAttribute("minlength"), "6");
+    assert.equal(await pairingField.getAttribute("maxlength"), "12");
     assert.equal(
-      await page.locator("#tv-pairing-pin").getAttribute("aria-description"),
+      await pairingField.getAttribute("aria-description"),
       help,
     );
     const save = page.getByRole("button", {

@@ -10,7 +10,7 @@ An instance can provision a local certificate authority for first-run access. Tr
 
 Redeployments retain the database-backed CA and native sessions; persist `/config`. Renewed certificates under the same root and PEM formatting changes need no new trust. Phone and TV certificate failures open that server's credentials directly with a red warning, not a review popup. **Accept New CA** replaces **Connect**, requires username/PIN, and explicitly accepts trust before signing in in one action. Missing credentials or going back without accepting preserves old trust. Owners must renew expired certificates.
 
-Android uses the installed numeric keyboard for visible **TV Pairing Pin**, without an eye control or permanent instruction. **Connect / Go Back / Help** share a row; Go Back preserves address drafts, and Help explains WebUI Settings. TV sign-on screens omit the logo and keep values/actions above the keyboard with a modest top margin. Signed-in TV screens retain branding. TV startup covers session/profile/guide restoration until the first video frame or recoverable error; onboarding is not composed during restoration.
+Android uses the installed numeric keyboard for **TV Pairing PIN (6–12 digits)**. **Connect / Go Back / Help** share a row. Go Back preserves address drafts, and Help explains WebUI Settings. TV sign-on screens omit the logo and keep values/actions above the keyboard with a modest top margin. Signed-in TV screens retain branding. TV startup covers session/profile/guide restoration until the first video frame or recoverable error.
 
 ## Public access
 

@@ -24,15 +24,19 @@ import kotlin.coroutines.resumeWithException
 internal class ServerFailure(val status: Int, message: String, val sessionExpired: Boolean = false, val code: String = "",
     val makingRoom: Boolean = false) : IOException(message)
 
-/** Exact-origin cookies persist encrypted until server expiry or rejection; local server detachment retains them. */
+/** Exact-origin cookies persist encrypted until sign-out, server expiry or rejection. */
 private class SessionCookies(private val origin: HttpUrl, private val store: SessionStore) : CookieJar {
     private fun accepted(cookie: Cookie) = cookie.secure && cookie.httpOnly && cookie.hostOnly &&
         cookie.path == "/" && cookie.matches(origin) && cookie.expiresAt > System.currentTimeMillis()
-    private val stored = store.read(origin.toString().removeSuffix("/"))
+    private val savedOrigin = origin.toString().removeSuffix("/")
+    private val stored = store.read(savedOrigin)
         .mapNotNull { Cookie.parse(origin, it) }.filter(::accepted).toMutableList()
-    private fun persist() = store.write(origin.toString().removeSuffix("/"), stored.map { it.toString() })
+    private var detached = false
+    private fun persist() {
+        if (!detached) store.write(savedOrigin, stored.map { it.toString() })
+    }
     @Synchronized override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        if (!sameOrigin(origin, url)) return
+        if (detached || !sameOrigin(origin, url)) return
         cookies.filter { it.secure && it.httpOnly && it.hostOnly && it.path == "/" }.forEach { cookie ->
             stored.removeAll { it.name == cookie.name }
             if (accepted(cookie)) stored.add(cookie)
@@ -45,6 +49,12 @@ private class SessionCookies(private val origin: HttpUrl, private val store: Ses
     }
     @Synchronized fun clear() { stored.clear(); persist() }
     @Synchronized fun hasSession() = loadForRequest(origin).isNotEmpty()
+
+    // Keep only the existing in-memory cookies long enough to close playback and the session.
+    @Synchronized fun forgetSavedSession(): Boolean {
+        detached = true
+        return store.clear(savedOrigin)
+    }
 }
 
 /** Exact scheme/host/port comparison prevents cookies or scoped tokens crossing servers. */
@@ -62,6 +72,15 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
 
     fun clearSession() = cookies.clear()
     fun hasSession() = cookies.hasSession()
+    fun forgetSavedSession() = cookies.forgetSavedSession()
+
+    suspend fun revokeSession() {
+        try {
+            if (hasSession()) request("/api/auth/logout", "POST", timeoutMs = 5000)
+        } catch (_: IOException) {
+            // Local sign-out is complete even when the server cannot revoke the session.
+        }
+    }
 
     suspend fun request(path: String, method: String = "GET", body: JSONObject? = null, upload: ByteArray? = null,
         timeoutMs: Long? = null): String =
@@ -111,7 +130,7 @@ internal class ServerClient(val origin: String, store: SessionStore, trustedCa: 
                         "username_taken" -> "That username is already in use."
                         "stream_limit" -> "All simultaneous streams for this account are in use. Stop another stream and try again."
                         else -> when (it.code) {
-                        401 -> if (path == "/api/auth/tv-login") "Username or TV PIN was not accepted." else "Sign-in or profile PIN was not accepted."
+                        401 -> if (path == "/api/auth/tv-login") "Username or TV Pairing PIN was not accepted." else "Sign-in or profile PIN was not accepted."
                         403 -> "The server refused this request."
                         409 -> "Server setup or schedule changed. Try again."
                         422 -> "This channel cannot play with this device’s supported formats."

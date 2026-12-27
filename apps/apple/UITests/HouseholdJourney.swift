@@ -29,7 +29,9 @@ final class HouseholdJourney: XCTestCase {
         if name.contains("Capacity") { app.launchArguments.append("-SyntheticCapacity") }
         if name.contains("CertificateFailure") { app.launchArguments.append("-SyntheticCertificateFailure") }
         if name.contains("SavedSession") { app.launchArguments.append("-SyntheticSavedSession") }
-        if name.contains("LockedSavedSession") { app.launchArguments.append("-SyntheticLockedSession") }
+        if name.contains("LockedSavedSession") {
+            app.launchArguments += ["-SyntheticLockedSession", "-SyntheticManualCredentials"]
+        }
         if name.contains("RevokedSavedSession") { app.launchArguments.append("-SyntheticRevokedSession") }
         if name.contains("PlaybackRevocation") { app.launchArguments.append("-SyntheticPlaybackRevocation") }
         if name.contains("WrongPIN") { app.launchArguments.append("-SyntheticWrongPIN") }
@@ -247,7 +249,7 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.buttons["channel-101"].exists)
     }
 
-    func testLockedSavedSessionStopsAtProfilesAndAllowsSignOut() {
+    func testLockedSavedSessionRequiresNewCredentialsAfterSignOut() {
         _ = find("profile-2")
         XCTAssertFalse(app.buttons["channel-101"].exists)
         #if os(tvOS)
@@ -257,8 +259,33 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.down)
         #endif
         activate("signOut")
-        _ = find("signIn")
+        assertBlankAccountForm()
         XCTAssertFalse(app.buttons["profile-2"].exists)
+
+        // Reselecting the remembered address must not restore the signed-out account.
+        #if os(tvOS)
+        waitForFocus("username")
+        XCUIRemote.shared.press(.menu)
+        #else
+        activate("changeServer")
+        #endif
+        XCTAssertEqual(find("serverAddress").value as? String, "fixture.alreadyon.test")
+        activate("connectServer")
+        assertBlankAccountForm()
+        XCTAssertFalse(app.buttons["profile-2"].exists)
+        XCTAssertFalse(app.buttons["channel-101"].exists)
+    }
+
+    private func assertBlankAccountForm() {
+        let username = find("username")
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: username)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        let pin = find("tvPIN")
+        for (field, placeholder) in [(username, "Username"), (pin, "TV pairing PIN")] {
+            let value = field.value as? String ?? ""
+            XCTAssertTrue(value.isEmpty || value == placeholder, "Expected empty \(field.identifier)")
+        }
+        XCTAssertFalse(find("signIn").isEnabled)
     }
 
     func testSavedSessionRestoresGuideUntilPlaybackRevocation() {

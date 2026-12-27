@@ -8,7 +8,7 @@ Follow the server, sign-in and profile steps. Allow local network access when pr
 
 The viewer tries normal HTTPS first. For private certificates, it retrieves a public trust offer without credentials and verifies the server. Compare the fingerprint with the owner before approving. Renewals under the same authority work automatically. A changed authority requires new approval on an allowed network. Going back preserves the old authority. Approving a replacement clears the local session. Never install device-wide exceptions.
 
-Sign in with your username and 6–12 digit TV PIN from the WebUI. Both apps clear rejected PINs. The viewer stores the server cookie in Keychain and validates it before restoring an unlocked profile. Sign Out clears the local session and profile selection before requesting logout. Revoke remaining sessions on the server if unreachable.
+Sign in with your username and 6–12 digit TV pairing PIN. The viewer validates its Keychain session before restoring an unlocked profile. Sign Out clears the saved session and profile. Selecting the recent server prompts for a username and PIN again.
 
 Account revocation returns to sign-in. Playback token expiry allows retuning.
 

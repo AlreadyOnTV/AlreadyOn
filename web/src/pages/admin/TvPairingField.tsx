@@ -2,7 +2,7 @@
 import { PasswordInput } from '../../components/PasswordInput';
 import { useTvPairing } from './useTvPairing';
 
-const pairingHelp = 'A 6–12 digit PIN used with your username to sign in to AlreadyOn on a TV over your local network, without entering your account password. Profile PINs still apply. Changing this PIN affects new sign-ins only.';
+const pairingHelp = 'A 6–12 digit PIN used with your account username to connect an AlreadyOn app over your local network. Different accounts may use the same pairing PIN. Profile PINs still apply. Changing this PIN affects new sign-ins only.';
 
 export default function TvPairingField({ pairing, disabled }: { pairing: ReturnType<typeof useTvPairing>; disabled: boolean }) {
   return <>

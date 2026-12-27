@@ -9,7 +9,7 @@ Open **Server Settings** and find **TV Pairing Networks**. Leave private network
 - `192.168.50.0/24`
 - `192.168.60.0/24`
 
-A device at `192.168.60.42` can pair. A guest at `192.168.70.42` cannot. Each account still needs its own 6–12 digit TV PIN, set in the WebUI. Profile PINs are separate.
+A device at `192.168.60.42` can pair. A guest at `192.168.70.42` cannot. Set a 6–12 digit TV pairing PIN in the WebUI for each account that needs pairing. Different accounts may set the same PIN and sign in with their own usernames. Profile PINs are separate.
 
 Use [manual server entry](SERVER_CONNECTION.md) across subnets. Approval does not configure routing, discovery broadcasts or firewall rules. The server checks the direct HTTPS peer address. Address translation can hide the original subnet. Forwarded requests are rejected. An IPv6 connection needs an approved IPv6 network even when the device also has an approved IPv4 address.
 
