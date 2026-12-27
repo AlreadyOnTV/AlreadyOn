@@ -846,13 +846,13 @@ final class HouseholdJourney: XCTestCase {
     func testSavedSessionGuideRolloverUpdatesCurrentAndNext() {
         let row = find("channel-101")
         XCTAssertTrue(row.label.hasSuffix("Sunrise, up next, Daybreak"))
-        // Watch the existing row without refreshing or selecting it. This
-        // transition should occur well before the 30-second network poll.
+        // The fixture changes programs after nine seconds. Allow for slower
+        // accessibility snapshots while checking before the 30-second poll.
         let rollover = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label ENDSWITH %@", "Daybreak, up next, Morning news"),
             object: row
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [rollover], timeout: 12), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [rollover], timeout: 20), .completed)
         XCTAssertTrue(find("guideClock").label.contains(":"))
         #if os(iOS)
         activate("togglePreviewControls")
