@@ -27,4 +27,6 @@ ANDROID_SERIAL=<serial> ./gradlew :app:connectedDebugAndroidTest \
 
 Use `:tv:connectedDebugAndroidTest` for TV. Run additional classes separately; verify test counts and failures in Gradle's XML reports.
 
+Run `PlayerControlTimeoutTest` on the phone and TV emulators to check three-second auto-hide and reveal on touch or remote input with synthetic playback state.
+
 See [manual connection](SERVER_CONNECTION.md) for the separate hostname/port fields and device numeric keyboard for server PIN entry.

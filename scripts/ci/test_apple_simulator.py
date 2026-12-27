@@ -5,8 +5,10 @@ import json
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+import apple_simulator_tests
 from apple_simulator import main, select_destination
 
 
@@ -111,3 +113,34 @@ class AppleSimulatorTests(unittest.TestCase):
                 main()
 
         self.assertEqual(stdout.getvalue(), '')
+
+
+class AppleSimulatorPhaseTests(unittest.TestCase):
+    environment = {'RUNNER_TEMP': '/runner/temp', 'MARKETING': '26.12.27', 'SOURCE': 'dev', 'REVISION': 'revision'}
+
+    def test_builds_once_and_checks_each_target_before_advancing(self):
+        with patch.dict('os.environ', self.environment), \
+                patch.object(apple_simulator_tests, 'report'), \
+                patch.object(apple_simulator_tests, 'run_phase', return_value=True) as phase, \
+                patch.object(apple_simulator_tests, 'result_passed', return_value=True) as result:
+            self.assertTrue(apple_simulator_tests.validate('AlreadyOnPhone', 'iPhone', 'PhoneTests', 'PhoneJourney'))
+        build, units, ui = [call.args[2] for call in phase.call_args_list]
+        self.assertEqual([command[-1] for command in [build, units, ui]],
+                         ['build-for-testing', 'test-without-building', 'test-without-building'])
+        self.assertEqual(build[:-1], units[:-4])
+        self.assertEqual(build[:-1], ui[:-4])
+        self.assertEqual(units[-4], '-only-testing:PhoneTests')
+        self.assertEqual(ui[-4], '-only-testing:PhoneJourney')
+        self.assertEqual(result.call_count, 2)
+
+    def test_tv_ui_is_skipped_if_unit_run_or_result_validation_fails(self):
+        for unit_finished, unit_valid in [(False, True), (True, False)]:
+            with self.subTest(unit_finished=unit_finished, unit_valid=unit_valid), \
+                    patch.dict('os.environ', self.environment), \
+                    patch.object(apple_simulator_tests, 'report') as report, \
+                    patch.object(apple_simulator_tests, 'run_phase', side_effect=[True, unit_finished]) as phase, \
+                    patch.object(apple_simulator_tests, 'result_passed', return_value=unit_valid) as result:
+                self.assertFalse(apple_simulator_tests.validate('AlreadyOnTV', 'Apple TV', 'TVTests', 'TVJourney'))
+                self.assertEqual(phase.call_count, 2)
+                result.assert_called_once_with('TVTests', Path('/runner/temp/TVTests.xcresult'))
+                report.assert_called_with('- TVJourney skipped after unit validation failed')

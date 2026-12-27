@@ -351,7 +351,7 @@ export function Player({
   const [channelOverlay, setChannelOverlay] = useState(false);
   const overlayChannelId = session?.channelId === channelId ? channelId : null;
   useEffect(() => {
-    // Start the five seconds when the new channel's metadata arrives, so tuning
+    // Start the timer when the new channel's metadata arrives, so tuning
     // latency does not consume its display time. Heartbeats/program changes on
     // the same channel do not restart it; a new tune cancels the previous timer.
     // oxlint-disable-next-line react/set-state-in-effect -- Show the overlay when its dismissal timer starts.

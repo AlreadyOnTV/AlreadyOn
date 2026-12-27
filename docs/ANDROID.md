@@ -20,6 +20,8 @@ Check sign-in, profiles/PINs, channel changes, transitions, tracks, rotation and
 
 On the phone APK, rotating to landscape opens fullscreen and rotating back to portrait restores the guide. Tapping Fullscreen in portrait switches to landscape until you exit fullscreen with the player button or Back. The Picture in Picture button sits beside Fullscreen on supported phones.
 
+Phone and TV playback controls hide after three seconds of inactivity during live playback. Tap the video or use the TV remote to show them again.
+
 On phones, tap the picture-in-picture video to reveal Android’s menu. Use Play or Pause and Mute or Unmute in the bottom row. Resuming playback rejoins the current live airing. Controls stay visible while tuning. Tap Play to retry after errors.
 
 See [emulator setup](ANDROID_EMULATOR.md), [playback](PLAYBACK.md) and [OpenAPI](../api/openapi.yaml).

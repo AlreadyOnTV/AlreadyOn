@@ -264,14 +264,16 @@ struct GuideView: View {
                                 Color.clear.frame(width: 1).id("guide-origin")
                             }
                         ForEach(model.channels) { channel in
-                            timelineTrack(channel, timeline: timeline, width: width,
-                                          scale: Self.phonePointsPerSecond)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if model.resumeState == .ready && channel.currentAiring(at: guideDate) != nil {
-                                        model.watch(channel)
-                                    }
-                                }
+                            // A schedule tap selects the live preview while the timeline stays in place.
+                            Button { model.watch(channel, fullscreen: false) } label: {
+                                timelineTrack(channel, timeline: timeline, width: width,
+                                              scale: Self.phonePointsPerSecond)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Schedule for \(channel.name)")
+                            .accessibilityIdentifier("schedule-channel-\(channel.id)")
+                            .disabled(model.resumeState != .ready || channel.currentAiring(at: guideDate) == nil)
                         }
                     }
                 }
@@ -292,7 +294,7 @@ struct GuideView: View {
         let current = channel.currentAiring(at: guideDate)
         let upcoming = channel.upcomingAirings(after: guideDate).first
         let selected = model.selectedChannelID == channel.id
-        return Button { model.watch(channel) } label: {
+        return Button { model.watch(channel, fullscreen: false) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(channel.number.formatted(.number.grouping(.never)))
                     .font(.title3.monospacedDigit())
@@ -493,7 +495,13 @@ struct GuideView: View {
         let selected = model.selectedChannelID == channel.id
         let layout = stackedRows ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                                  : AnyLayout(HStackLayout(spacing: 14))
-        return Button { model.watch(channel) } label: {
+        return Button {
+            #if os(tvOS)
+            model.watch(channel)
+            #else
+            model.watch(channel, fullscreen: false)
+            #endif
+        } label: {
             layout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(channel.number.formatted(.number.grouping(.never)))
@@ -507,6 +515,7 @@ struct GuideView: View {
                     let timeline = tvTimeline(at: date)
                     timelineTrack(channel, timeline: timeline, width: bounds.size.width,
                                   scale: bounds.size.width / CGFloat(timeline.duration))
+                        .accessibilityHidden(true)
                 }
                 .frame(height: Self.rowHeight)
                 #else
@@ -600,7 +609,6 @@ struct GuideView: View {
         }
         .frame(width: width, height: Self.rowHeight)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .accessibilityHidden(true)
     }
 
     private func programCell(_ airing: GuideAiring, current: Bool, selected: Bool) -> some View {

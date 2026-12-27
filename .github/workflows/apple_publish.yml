@@ -64,48 +64,63 @@ jobs:
         include:
           - platform: iOS
             scheme: AlreadyOnPhone
+            units: PhoneTests
+            ui: PhoneJourney
           - platform: tvOS
             scheme: AlreadyOnTV
+            units: TVTests
+            ui: TVJourney
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.select.outputs.revision }}
           persist-credentials: false
+      # Stable can select an older Nightly that predates this workflow's test driver.
+      - uses: actions/checkout@v7
+        if: needs.select.outputs.revision != github.sha
+        with:
+          ref: ${{ github.sha }}
+          path: apple-policy
+          sparse-checkout: scripts/ci/apple_simulator_tests.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Generate simulator project with synthetic playback fixture
+        id: project
+        timeout-minutes: 4
         run: bash scripts/ci/apple_project.sh apps/apple --simulator-fixture
-      - name: Run Release unit and UI tests
+      - name: Select and boot the simulator
+        id: boot
+        timeout-minutes: 10
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          destination=$(python3 scripts/ci/apple_simulator.py "$PLATFORM")
+          echo "destination=$destination" >> "$GITHUB_OUTPUT"
+      - name: Build once and run Release units before UI journeys
+        id: tests
         working-directory: apps/apple
         env:
           SCHEME: ${{ matrix.scheme }}
-          PLATFORM: ${{ matrix.platform }}
+          DESTINATION: ${{ steps.boot.outputs.destination }}
+          UNIT_TARGET: ${{ matrix.units }}
+          UI_TARGET: ${{ matrix.ui }}
           SOURCE: ${{ needs.select.outputs.origin }}
           REVISION: ${{ needs.select.outputs.revision }}
           MARKETING: ${{ needs.select.outputs.marketing }}
+          POLICY_DIR: ${{ needs.select.outputs.revision == github.sha && github.workspace || format('{0}/apple-policy', github.workspace) }}
         run: |
-          destination=$(python3 ../../scripts/ci/apple_simulator.py "$PLATFORM")
-          echo "Testing $SCHEME at $REVISION on $destination"
           python3 ../../scripts/ci/apple_playback_fixture.py Resources/household.mp4 Generated/PlaybackFixture.json \
-            xcodebuild -project AlreadyOn.xcodeproj -scheme "$SCHEME" -configuration Release \
-            -destination "$destination" -resultBundlePath "$RUNNER_TEMP/Viewer.xcresult" -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES MARKETING_VERSION="$MARKETING" \
-            ALREADYON_SOURCE="$SOURCE" ALREADYON_REVISION="$REVISION" test
+            python3 "$POLICY_DIR/scripts/ci/apple_simulator_tests.py" "$SCHEME" "$DESTINATION" "$UNIT_TARGET" "$UI_TARGET"
 
-      - name: Record simulator results
+      - name: Record simulator job outcomes
         if: always()
         env:
-          SCHEME: ${{ matrix.scheme }}
-          REVISION: ${{ needs.select.outputs.revision }}
+          PLATFORM: ${{ matrix.platform }}
+          PROJECT: ${{ steps.project.outcome }}
+          BOOT: ${{ steps.boot.outcome }}
+          TESTS: ${{ steps.tests.outcome }}
         run: |
-          result="$RUNNER_TEMP/Viewer.xcresult"
-          echo "### $SCHEME at $REVISION" >> "$GITHUB_STEP_SUMMARY"
-          if [[ ! -d "$result" ]]; then
-            echo "No test results were produced. Check project generation and build logs." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/summary.json"
-          jq -r '"Passed \(.passedTests), failed \(.failedTests), skipped \(.skippedTests)"' \
-            "$RUNNER_TEMP/summary.json" >> "$GITHUB_STEP_SUMMARY"
-          jq -e '.passedTests > 0 and .failedTests == 0' "$RUNNER_TEMP/summary.json"
+          echo "**$PLATFORM** — Project $PROJECT · Boot $BOOT · Build and tests $TESTS" >> "$GITHUB_STEP_SUMMARY"
 
   distribute:
     name: Sign and deliver both apps to internal TestFlight
@@ -149,7 +164,8 @@ jobs:
     if: always()
     needs: [select, simulator, distribute]
     runs-on: ubuntu-26.04
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Summarize this independent run
         env:
@@ -171,3 +187,21 @@ jobs:
               echo "Inspect both platform records in App Store Connect before retrying. An earlier upload may have succeeded."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Record simulator queue and execution durations
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A failed-job rerun can include retained jobs with timestamps from a previous attempt.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '
+            .jobs[] | select(.name | endswith(" simulator tests")) |
+            if (.runner_name // "") == "" then
+              "- \(.name): no runner assigned (\(.conclusion))"
+            elif .started_at < .created_at then
+              "- \(.name): result retained from an earlier attempt"
+            else
+              ["- \(.name): ",
+               "\((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601))s queued, ",
+               "\((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601))s running (\(.conclusion))"] | add
+            end' >> "$GITHUB_STEP_SUMMARY"

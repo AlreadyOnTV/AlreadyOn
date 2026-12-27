@@ -26,17 +26,19 @@ Backgrounding releases playback outside active picture-in-picture. Returning rev
 
 The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
 
-The iPhone guide has fixed channel labels and a shared horizontal time ruler. It returns to the selected channel and live time after fullscreen. Apple TV shows program details beside the preview and a two-hour timeline. Larger iPhone text sizes use a stacked list. VoiceOver identifies selected channels and locked profiles.
+The iPhone guide has fixed channel labels and a horizontal time ruler. After fullscreen, it returns to the selected channel and live time. Larger text sizes use a stacked list. Apple TV shows program details beside the preview and a two-hour timeline.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
-Guide rows, clock and preview follow device-local time and profile format. They update at minute and program boundaries, on return and during 30-second refreshes. UTC intervals exclude their end, distinguishing repeated daylight saving hours.
+Guide rows, clock and preview follow local time and profile format. They update at minute and program boundaries, on return and every 30 seconds. UTC intervals distinguish repeated daylight saving hours.
 
-Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
+Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player.
 
-On iPhone, tap the guide video to show the program title, progress and controls. Tap **Fullscreen** to open landscape playback. Rotate back or exit fullscreen to return to the guide. Use **Picture in Picture** beside the fullscreen control, or go Home during playback with automatic PiP enabled in iOS Settings.
+On iPhone, tap a channel or schedule row to tune the guide preview. Tap the video for controls. Tap **Fullscreen** or rotate to landscape to go fullscreen. Rotate back or close the player to return. Use **Picture in Picture** or go Home with automatic PiP enabled in iOS Settings.
 
-On Apple TV, choose Hide Controls for unobstructed video. Select restores controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
+On Apple TV, select a channel for fullscreen. Press Select or a direction to show hidden controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
+
+On both devices, controls fade after three seconds of inactivity during playback. Tuning a new channel or using a control restarts the timer. Pausing or opening Playback Options holds the controls. Captions remain visible.
 
 MP4 (H.264/AAC stereo) and HLS capability checks cache for 24 hours. Retry if none succeed. Auto reuses this device's learned quality per server (initially 480p on iPhone or 720p on Apple TV). Manual selections persist. Ceilings range from 240p/360p to the decoder limit (1080p maximum).
 

@@ -232,7 +232,11 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     val duration = program?.let { Instant.parse(it.endsAt).toEpochMilli() - Instant.parse(it.startsAt).toEpochMilli() } ?: 0L
     val elapsed = program?.let { (now - Instant.parse(it.startsAt).toEpochMilli()).coerceIn(0, duration) } ?: 0L
     LaunchedEffect(visible, interaction, menu, state.paused, state.playback?.revision) {
-        if (visible && (!tv || fullscreen) && !menu && !state.paused && state.playback != null) { delay(5000); visible = false }
+        if (visible && (!tv || fullscreen) && !menu && !state.paused && state.playback != null) {
+            // Use the same inactivity interval as the WebUI and Apple viewers.
+            delay(3_000)
+            visible = false
+        }
     }
     BackHandler(enabled = tv && fullscreen) {
         if (page != null) page = null else if (menu) menu = false
