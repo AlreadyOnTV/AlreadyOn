@@ -8,6 +8,8 @@ WebUI Enter/Space opens; Escape/outside clicks close. Switching retains PIN chec
 
 Server tabs: Dashboard (default), Home Users, Media, Commercials, Channels, Server, Logs, API. `/admin/accounts` selects Home Users; `/dashboard` redirects to `/admin/dashboard`. Viewers return to Guide; monitoring authorization is unchanged.
 
+For active streams, the Dashboard displays **Desktop - Windows**, **Desktop - Mac**, **Desktop - Linux**, **Mobile - Android**, **Mobile - iOS**, **TV - Android**, or **TV - TVOS** in **Client Device**. The server uses the platform reported by the player or browser and displays **Unavailable** when it cannot classify it.
+
 See [profile creation](PROFILE_CREATION.md) for Admin-only Add Profile and switch-list sorting.
 
 ## Native Settings

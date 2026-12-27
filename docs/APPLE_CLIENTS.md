@@ -16,9 +16,9 @@ Account revocation returns to sign-in. Playback token expiry allows retuning.
 
 On iPhone, tap the profile name for **Switch Profile**, **Profile**, **Settings** for admin profiles, and **Sign Out**. On Apple TV, press Back from a channel, then Right for Settings. A locked profile needs its own 4–6 digit PIN. An incorrect PIN keeps you at the prompt. The guide follows the selected audience tier. Unknown tiers use the youngest filter.
 
-A missing profile or changed tier or PIN requirement stops playback. Edit preferences in the WebUI. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
+A missing profile or changed tier or PIN requirement stops playback. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
 
-Viewer Settings shows server details, quality and reconnect. Reconnect validates the saved session and requires locked profiles to unlock again.
+On iPhone, admin **Settings** opens to **Updates** with the installed build and a TestFlight link. **Profiles** manages the signed-in account’s profiles, including audience tiers and PIN resets. Connection details, quality and reconnect are under **Updates**. Reconnect validates the saved session and requires locked profiles to unlock again. Apple TV shows connection details and quality in Viewer Settings.
 
 Backgrounding releases playback outside active picture-in-picture. Returning revalidates the account, profile and lineup. Paused playback stays paused. Complete required password changes on the web.
 
@@ -34,7 +34,7 @@ Guide rows, clock and preview follow device-local time and profile format. They 
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
 
-On iPhone, tap video to show program progress and playback controls. Fullscreen opens in landscape. Rotate back or exit fullscreen to return to the guide. Use the Picture in Picture button beside the fullscreen control. The guide preview stays muted.
+On iPhone, tap the guide video to show program progress and playback controls, including mute. Tap **Fullscreen** to open landscape playback. Rotate back or exit fullscreen to return to the guide. Use **Picture in Picture** beside the fullscreen control, or go Home during playback with automatic PiP enabled in iOS Settings.
 
 On Apple TV, choose Hide Controls for unobstructed video. Select restores controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
 
@@ -42,7 +42,7 @@ MP4 (H.264/AAC stereo) and HLS capability checks cache for 24 hours. Retry if no
 
 A stalled playback clock triggers recovery after 15 seconds. Temporary failures allow five retries with fresh leases and server delays. Capacity refusals keep **Tuning…** for up to ten seconds, then show **Server is at capacity** and stop until **Retry**. Account limits require a free stream. If conversion exceeds server capacity, try a lower quality in Playback Options.
 
-The viewer renews a channel lease and reports active playback to the Server Dashboard. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and keeps server tokens out of AVPlayer URLs. Channel changes and airing transitions clean up old leases. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
+The viewer renews a channel lease and reports active playback to the Server Dashboard as **Mobile - iOS** or **TV - TVOS**. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and keeps server tokens out of AVPlayer URLs. Channel changes and airing transitions clean up old leases. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 
 The iPhone player opens a compact Quality, Audio Tracks, and Subtitles menu over the video. Back dismisses TV Playback Options. The Quality heading shows the active Auto quality or manual ceiling. A checkmark identifies selected tracks. Quality changes preserve manual choices for the same file. Changing channels restores profile defaults.
 

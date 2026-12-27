@@ -10,8 +10,19 @@ struct PlayerView: View {
     @State private var options = false
     @State private var showingControls = true
     #if os(iOS)
-    @StateObject private var pictureInPicture = PhonePictureInPicture()
+    let inline: Bool
+    let allowsAutomaticPictureInPicture: Bool
+    @EnvironmentObject private var pictureInPicture: PhonePictureInPicture
     @State private var reachedLandscape = false
+
+    init(model: ViewerModel, playback: PlaybackController, inline: Bool = false,
+         allowsAutomaticPictureInPicture: Bool = true) {
+        self.model = model
+        self.playback = playback
+        self.inline = inline
+        self.allowsAutomaticPictureInPicture = allowsAutomaticPictureInPicture
+        _showingControls = State(initialValue: !inline)
+    }
     #endif
     #if os(tvOS)
     @FocusState private var focused: Control?
@@ -40,24 +51,16 @@ struct PlayerView: View {
                 if case .failed = state { showingControls = true }
             }
             #else
-            .statusBarHidden(!showingControls)
-            .persistentSystemOverlays(showingControls ? .automatic : .hidden)
-            .accessibilityAction(.escape) { closePlayer() }
-            .onAppear {
-                pictureInPicture.changed = { [weak model] in model?.pictureInPictureChanged($0) }
-                pictureInPicture.restore = { [weak model] in
-                    guard let model, model.stage == .guide, model.selectedChannel != nil else { return false }
-                    model.showPlayer = true
-                    Self.requestOrientation(.landscape)
-                    return true
-                }
-                Self.requestOrientation(.landscape)
+            .statusBarHidden(!inline && !showingControls)
+            .persistentSystemOverlays(inline || showingControls ? .automatic : .hidden)
+            .accessibilityAction(.escape) {
+                if inline { showingControls = false } else { closePlayer() }
             }
-            .onDisappear { pictureInPicture.stop() }
-            .alert("Picture in Picture couldn’t start", isPresented: $pictureInPicture.startFailed) {
-                Button("OK", role: .cancel) {}
+            .onAppear {
+                if !inline { Self.requestOrientation(.landscape) }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape in
+                guard !inline else { return }
                 if landscape {
                     reachedLandscape = true
                 } else if reachedLandscape && !model.isPictureInPictureActive {
@@ -67,7 +70,7 @@ struct PlayerView: View {
             .onChange(of: playback.state) { _, state in
                 if case .failed = state {
                     showingControls = true
-                    pictureInPicture.stop()
+                    if inline != model.showPlayer { pictureInPicture.stop() }
                 }
             }
             #endif
@@ -145,17 +148,17 @@ struct PlayerView: View {
         // Keep the controller in one place across rotation and controls changes
         // so neither operation detaches the live item or acquires another lease.
         ZStack {
-            PhoneFullscreenVideo(player: playback.player, pictureInPicture: pictureInPicture)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if inline {
+                phoneVideo
+            } else {
+                phoneVideo.ignoresSafeArea()
+            }
             Button { showingControls.toggle() } label: {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(showingControls ? "Hide controls" : "Show controls")
-            .accessibilityIdentifier("togglePlayerControls")
+            .accessibilityIdentifier(inline ? "togglePreviewControls" : "togglePlayerControls")
             ViewerFeedback(model: model, playback: playback)
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
@@ -164,32 +167,80 @@ struct PlayerView: View {
                     .allowsHitTesting(false)
                 if showingControls {
                     playbackDetails
-                    HStack(spacing: 2) {
-                        playPause
-                        previous
-                        next
-                        Spacer(minLength: 0)
-                        mute
-                        settings
-                        if AVPictureInPictureController.isPictureInPictureSupported() {
-                            Button(action: pictureInPicture.start) { Image(systemName: "pip.enter") }
-                                .accessibilityLabel("Picture in Picture")
-                                .accessibilityIdentifier("pictureInPicture")
-                                .disabled(!pictureInPicture.canStart || model.isPictureInPictureActive
-                                          || playback.state != .playing || model.resumeState != .ready)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: inline ? 0 : 2) {
+                            phoneTransport
+                            Spacer(minLength: 0)
+                            phonePresentationControls
                         }
-                        closeButton
+                        VStack(alignment: .trailing, spacing: 0) {
+                            HStack(spacing: 0) { phoneTransport }
+                            HStack(spacing: 0) { phonePresentationControls }
+                        }
                     }
                     .buttonStyle(PhonePlayerButtonStyle())
+                } else if inline, let channel = model.selectedChannel {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text(channel.currentAiring(at: context.date)?.displayTitle ?? "No program airing")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(6)
+                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                            .padding(.bottom, 8)
+                            .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "currentProgram")
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, inline ? 5 : 12)
             .background(alignment: .bottom) {
                 if showingControls { controlsScrim }
             }
         }
         #endif
     }
+
+    #if os(iOS)
+    private var phoneVideo: some View {
+        PhoneVideoSurface(player: playback.player, pictureInPicture: pictureInPicture,
+                          active: inline != model.showPlayer,
+                          playing: model.resumeState == .ready && playback.state == .playing && !model.isPaused,
+                          allowsAutomatic: allowsAutomaticPictureInPicture)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var fullscreenButton: some View {
+        Button {
+            if let channel = model.selectedChannel { model.watch(channel) }
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+        }
+        .disabled(model.resumeState != .ready || model.selectedChannel?.currentAiring(at: .now) == nil)
+        .accessibilityLabel("Fullscreen")
+        .accessibilityIdentifier("openPlayer")
+    }
+
+    @ViewBuilder private var phoneTransport: some View {
+        playPause
+        previous
+        next
+    }
+
+    @ViewBuilder private var phonePresentationControls: some View {
+        mute
+        settings
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            Button(action: pictureInPicture.start) { Image(systemName: "pip.enter") }
+                .accessibilityLabel("Picture in Picture")
+                .accessibilityIdentifier(inline ? "previewPictureInPicture" : "pictureInPicture")
+                .disabled(!pictureInPicture.canStart || model.isPictureInPictureActive
+                          || playback.state != .playing || model.resumeState != .ready)
+        }
+        if inline { fullscreenButton } else { closeButton }
+    }
+    #endif
 
     private var controlsScrim: some View {
         LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
@@ -200,9 +251,18 @@ struct PlayerView: View {
 
     @ViewBuilder private var playbackDetails: some View {
         if let channel = model.selectedChannel {
-            LivePlaybackDetails(channel: channel, playing: playback.state == .playing)
+            LivePlaybackDetails(channel: channel, playing: playback.state == .playing,
+                                compact: isInlinePreview)
                 .allowsHitTesting(false)
         }
+    }
+
+    private var isInlinePreview: Bool {
+        #if os(iOS)
+        inline
+        #else
+        false
+        #endif
     }
 
     private var closeButton: some View {
@@ -222,34 +282,37 @@ struct PlayerView: View {
     }
 
     #if os(iOS)
-    private static func requestOrientation(_ orientations: UIInterfaceOrientationMask) {
+    static func requestOrientation(_ orientations: UIInterfaceOrientationMask) {
         // Use the foreground phone scene so rotation changes presentation only.
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow) }) {
+            .first(where: {
+                ($0.activationState == .foregroundActive || $0.activationState == .foregroundInactive)
+                    && $0.windows.contains(where: \.isKeyWindow)
+            }) {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
         }
     }
     #endif
 
     private var previous: some View {
-        Button { model.stepChannel(-1) } label: {
+        Button { model.stepChannel(-1, fullscreen: !isInlinePreview) } label: {
             Image(systemName: "chevron.up")
         }
         .disabled(model.resumeState != .ready)
         .accessibilityLabel("Previous channel")
-        .accessibilityIdentifier("previousChannel")
+        .accessibilityIdentifier(isInlinePreview ? "previewPreviousChannel" : "previousChannel")
         #if os(tvOS)
         .focused($focused, equals: .previous)
         #endif
     }
 
     private var next: some View {
-        Button { model.stepChannel(1) } label: {
+        Button { model.stepChannel(1, fullscreen: !isInlinePreview) } label: {
             Image(systemName: "chevron.down")
         }
         .disabled(model.resumeState != .ready)
         .accessibilityLabel("Next channel")
-        .accessibilityIdentifier("nextChannel")
+        .accessibilityIdentifier(isInlinePreview ? "previewNextChannel" : "nextChannel")
         #if os(tvOS)
         .focused($focused, equals: .next)
         #endif
@@ -261,7 +324,7 @@ struct PlayerView: View {
         }
         .disabled(model.resumeState != .ready || (!model.isPaused && playback.state != .playing))
         .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
-        .accessibilityIdentifier("playPause")
+        .accessibilityIdentifier(isInlinePreview ? "previewPlayPause" : "playPause")
         #if os(tvOS)
         .focused($focused, equals: .playPause)
         #endif
@@ -272,7 +335,7 @@ struct PlayerView: View {
             Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         }
         .accessibilityLabel(model.isMuted ? "Unmute" : "Mute")
-        .accessibilityIdentifier("toggleMute")
+        .accessibilityIdentifier(isInlinePreview ? "previewToggleMute" : "toggleMute")
         #if os(tvOS)
         .focused($focused, equals: .mute)
         #endif
@@ -284,7 +347,7 @@ struct PlayerView: View {
         }
         .disabled(model.isPaused || model.resumeState != .ready)
         .accessibilityLabel("Playback options")
-        .accessibilityIdentifier("playbackOptions")
+        .accessibilityIdentifier(isInlinePreview ? "previewPlaybackOptions" : "playbackOptions")
         #if os(tvOS)
         .focused($focused, equals: .options)
         #else
@@ -299,6 +362,7 @@ struct PlayerView: View {
 private struct LivePlaybackDetails: View {
     let channel: GuideChannel
     let playing: Bool
+    let compact: Bool
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -306,9 +370,9 @@ private struct LivePlaybackDetails: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(channel.number.formatted(.number.grouping(.never))).font(.title2.bold())
+                        Text(channel.number.formatted(.number.grouping(.never))).font(compact ? .headline : .title2.bold())
                             .accessibilityLabel("\(channel.number)  \(channel.name)")
-                            .accessibilityIdentifier(playing ? "playbackReady" : "playingChannel")
+                            .accessibilityIdentifier(playing && !compact ? "playbackReady" : "playingChannel")
                         Text(channel.name).font(.caption).lineLimit(1).accessibilityHidden(true)
                     }
                     if let airing {
@@ -317,6 +381,7 @@ private struct LivePlaybackDetails: View {
                             .frame(width: 1, height: 32)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(airing.displayTitle).font(.headline).lineLimit(1)
+                                .accessibilityIdentifier(playing && compact ? "playbackReady" : "currentProgram")
                             if let episode = episodeLabel(airing) {
                                 Text(episode).font(.subheadline).lineLimit(1)
                             }
@@ -366,7 +431,7 @@ private struct PhonePlayerButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 21, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 48, height: 48)
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .background(configuration.isPressed ? ViewerPalette.raised : .clear, in: Circle())
             .opacity(enabled ? 1 : 0.45)
@@ -651,6 +716,7 @@ private struct PlayerOptions: View {
     #endif
 }
 
+#if os(tvOS)
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer?
 
@@ -687,3 +753,4 @@ private struct FullscreenVideo: UIViewControllerRepresentable {
         if controller.player !== player { controller.player = player }
     }
 }
+#endif

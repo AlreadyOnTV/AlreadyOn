@@ -166,6 +166,9 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	if len(first) != 1 || first[0].User != "owner" || first[0].Profile != "Admin" || first[0].Channel != "CH 999 - Synthetic" || first[0].Program != "Mayday (2026)" || first[0].SourceIP != "192.0.2.10" || first[0].BandwidthMbps != nil || first[0].AppVersion != "" || !first[0].StartedAt.Equal(clock.now) || first[0].PlaybackPositionSeconds == nil || *first[0].PlaybackPositionSeconds != 900 {
 		t.Fatalf("first=%+v", first)
 	}
+	if first[0].Device != "Desktop - Linux" {
+		t.Fatalf("client device = %q, want Desktop - Linux", first[0].Device)
+	}
 	if first[0].LastQualityChange != "Initial session quality" {
 		t.Fatalf("initial reason = %q", first[0].LastQualityChange)
 	}
@@ -308,10 +311,26 @@ func TestServerActivityLifecycleCommercialsAndAuthorization(t *testing.T) {
 	}
 }
 
-func TestActivityLabelsNativeAppleClients(t *testing.T) {
+func TestActivityDeviceLabels(t *testing.T) {
 	for ua, want := range map[string]string{
-		"AlreadyOn-Apple/1.0 (iPhone; iOS)":    "Mobile · AlreadyOn iOS",
-		"AlreadyOn-Apple/1.0 (Apple TV; tvOS)": "TV · AlreadyOn tvOS",
+		"AlreadyOn-Apple/1.0 (iPhone; iOS)":                                   "Mobile - iOS",
+		"AlreadyOn-Apple/1.0 (Apple TV; tvOS)":                                "TV - TVOS",
+		"AlreadyOn-Android/Mobile":                                            "Mobile - Android",
+		"AlreadyOn-Android/TV":                                                "TV - Android",
+		"Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Edg/130.0":                "Desktop - Windows",
+		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1":        "Desktop - Mac",
+		"Mozilla/5.0 (X11; Linux x86_64) Firefox/132.0":                       "Desktop - Linux",
+		"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1": "Mobile - iOS",
+		"Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) Safari/604.1":          "Mobile - iOS",
+		"Mozilla/5.0 (Linux; Android 15; Pixel) Chrome/130.0 Mobile":          "Mobile - Android",
+		"Mozilla/5.0 (Linux; Android 12; Android TV) Chrome/130.0":            "TV - Android",
+		"AppleTV14,1/18.0": "TV - TVOS",
+		"Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0) Chrome/130.0":              "",
+		"Mozilla/5.0 (Linux; CrKey armv7l) Chrome/130.0":                     "",
+		"Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1) AppleWebKit/537.36": "",
+		"Mozilla/5.0 (X11; CrOS x86_64) Chrome/130.0":                        "",
+		"unidentified": "",
+		"":             "",
 	} {
 		if got := deviceLabel(ua); got != want {
 			t.Errorf("label for %q = %q, want %q", ua, got, want)

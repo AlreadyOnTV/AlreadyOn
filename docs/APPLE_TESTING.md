@@ -31,7 +31,7 @@ Use authorized test accounts and non-sensitive media. Record OS, model, revision
 2. Try a direct connection from each [approved subnet](TV_PAIRING_NETWORKS.md) and an unapproved test network with a fresh session. Check an Android device against the same policy. A preexisting session does not exercise PIN eligibility.
 3. Exercise invalid and valid TV PINs, locked profiles, switching, viewer permissions, sign-out and revocation. Verify the server labels iPhone and Apple TV sessions correctly.
 4. Check the current slot and programme changes against server time. Switch channels quickly. Exercise direct MP4, remux and transcoded HLS. Check audio, subtitles, quality controls, offline recovery and capacity errors.
-5. On iPhone check fullscreen rotation and picture-in-picture start, pause, return, stop and lease cleanup. On Apple TV check remote focus, Back and resume. Check VoiceOver and large text on both.
+5. On iPhone test inline controls and mute, fullscreen rotation, and both button and Home-gesture PiP from the guide and fullscreen. Check PiP pause, restore, stop and lease cleanup. On Apple TV check focus, Back and resume. Check VoiceOver and large text on both.
 6. Watch across multiple programme and commercial boundaries. Check lease cleanup after exit. Record any decoder and display limitations, especially 4K, HDR and HEVC.
 7. Confirm manual dev, manual main and the next approved Stable build show the expected source and revision. Check both processed platform builds are available to the intended internal group only.
 
