@@ -8,7 +8,7 @@
 
 Browser sessions use cookies. Management API keys carry owner authority. Playback credentials are scoped to media delivery and must not be treated as management keys. Enforce account/profile ownership on every protected operation.
 
-TV pairing adds local HTTPS discovery/trust metadata, PIN login and per-account PIN management. PIN login creates the same account session used by other clients; it does not bypass profile ownership, disabled accounts, password-change restrictions or stream limits. PINs must be unique within an instance. See [Google TV](../docs/GOOGLE_TV.md).
+TV pairing adds local HTTPS discovery/trust metadata, PIN login and per-account PIN management. PIN login creates the same account session used by other clients and follows profile ownership, account restrictions and stream limits. Different accounts may set the same 6–12 digit PIN. See [Google TV](../docs/GOOGLE_TV.md).
 
 ## Playback
 
@@ -26,7 +26,7 @@ Update schema, implementation, consumers and tests together. Document visible ch
 
 Channel filters accept `excludedGenres` (exclusions win) and `requireKnownYear`. These optional fields default to no exclusions and allowing unknown years. Restricted built-in defaults enable known-year filtering.
 
-Native account PIN sign-in now requires both `username` and `pin` in `POST /api/auth/tv-login`. A PIN supplied with another account’s username is rejected. Phone/tablet and TV share this LAN-only flow.
+Native account PIN sign-in requires both `username` and `pin` in `POST /api/auth/tv-login`. The server verifies the pairing PIN against the named account. Phone/tablet and TV share this LAN-only flow.
 
 Native PIN sign-in now issues a persistent, revocable session; browser expiry settings still apply to browser sign-in. Valid native sessions migrate to persistence; expired/revoked sessions are never restored. Auth status refreshes migrated native cookies.
 

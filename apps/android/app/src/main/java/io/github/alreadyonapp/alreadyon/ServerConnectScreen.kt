@@ -49,7 +49,7 @@ private suspend fun probe(server: TvServer): TvTrust = withContext(Dispatchers.I
         JSONObject(source.readUtf8())
     }
     val info = get("/api/tv/server")
-    if (info.optInt("protocol") != 1 || !info.optBoolean("pairingEnabled")) throw IOException("Set your TV PIN in this server’s Admin Settings first.")
+    if (info.optInt("protocol") != 1 || !info.optBoolean("pairingEnabled")) throw IOException("Set your TV Pairing PIN in this server’s Admin Settings first.")
     val data = get("/api/tv/trust")
     val pem = data.getString("certificate")
     val certificate = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(pem.toByteArray())) as java.security.cert.X509Certificate
@@ -109,6 +109,7 @@ internal fun ServerConnectScreen(state: PhoneState, model: PhoneModel, modifier:
         while (remaining > 0) { delay(1000); remaining-- }
     }
     fun select(server: TvServer) {
+        username = ""; pin = ""
         selected = server; checking = true; error = null; trust = null; model.dismissError()
         scope.launch {
             try {
@@ -136,7 +137,7 @@ internal fun ServerConnectScreen(state: PhoneState, model: PhoneModel, modifier:
     }
     fun goBack() {
         keyboard?.hide()
-        selected = null; trust = null; pin = ""; error = null
+        selected = null; trust = null; username = ""; pin = ""; error = null
         model.dismissError(); model.dismissTrustIssue()
     }
     fun checkAddress() {
@@ -218,7 +219,7 @@ internal fun ServerConnectScreen(state: PhoneState, model: PhoneModel, modifier:
                     horizontalArrangement = Arrangement.spacedBy(if (BuildConfig.IS_TV) 12.dp else 8.dp)) {
                 val actionModifier = if (BuildConfig.IS_TV) Modifier else Modifier.weight(1f).fillMaxHeight()
                 Button(modifier = actionModifier.focusRequester(connectFocus).tvFocusOutline(), onClick = {
-                    if (username.isBlank() || pin.length !in 6..12) error = "Enter your username and 6–12 digit TV Pairing Pin."
+                    if (username.isBlank() || pin.length !in 6..12) error = "Enter your username and 6–12 digit TV Pairing PIN."
                     else {
                         error = null
                         keyboard?.hide()
@@ -240,7 +241,7 @@ internal fun ServerConnectScreen(state: PhoneState, model: PhoneModel, modifier:
     }
     if (help) AlertDialog(onDismissRequest = { help = false },
         title = { Text("Connect to your server") },
-        text = { Text("Set your username and TV Pairing Pin in your server’s WebUI under Settings. Use that username and 6–12 digit pairing PIN to connect. Your profile PIN is separate.") },
+        text = { Text("Set your username and TV Pairing PIN in your server’s WebUI under Settings. Use that username and 6–12 digit pairing PIN to connect. Profile switching uses a separate PIN.") },
         confirmButton = { TextButton(onClick = { help = false }) { Text("Close") } })
 }
 
@@ -249,7 +250,7 @@ internal fun ServerConnectScreen(state: PhoneState, model: PhoneModel, modifier:
 internal fun ServerPinField(pin: String, onPin: (String) -> Unit,
     enabled: Boolean, onDone: () -> Unit, modifier: Modifier = Modifier) {
     OutlinedTextField(pin, { onPin(it.filter { digit -> digit in '0'..'9' }.take(12)) },
-        label = { Text("TV Pairing Pin") }, singleLine = true,
+        label = { Text("TV Pairing PIN (6–12 digits)") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }), modifier = modifier.onPreviewKeyEvent {
             if (BuildConfig.IS_TV && enabled && it.key in listOf(Key.Enter, Key.NumPadEnter)) {

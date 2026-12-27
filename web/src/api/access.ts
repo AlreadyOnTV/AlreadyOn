@@ -15,8 +15,9 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
   return response;
 }
 
-// Ends this browser's session and returns to the sign-in page.
+// The server expires the HttpOnly cookie before the browser leaves the page.
 export async function signOut(): Promise<void> {
-  await globalThis.fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-  window.location.assign('/');
+  const response = await globalThis.fetch('/api/auth/logout', { method: 'POST' }).catch(() => null);
+  if (!response?.ok) throw new Error('Could not sign out. Try again.');
+  window.location.replace('/');
 }

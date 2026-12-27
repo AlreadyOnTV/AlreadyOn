@@ -291,8 +291,8 @@ paths:
       x-alreadyon-roles: [owner, viewer]
       operationId: setOwnTVPIN
       tags: [auth]
-      summary: Set or replace the signed-in account's unique TV PIN
-      description: Does not revoke existing sessions; use the existing session revocation endpoints to sign out paired TVs.
+      summary: Set or replace the signed-in account's TV pairing PIN
+      description: Different accounts may set the same PIN. Sign-in verifies the PIN for the named account. Setting a PIN leaves existing sessions active.
       requestBody:
         required: true
         content:
@@ -308,8 +308,6 @@ paths:
           description: PIN saved
         "400":
           description: PIN must be 6–12 ASCII digits
-        "409":
-          description: Another account already uses that PIN
     delete:
       x-alreadyon-roles: [owner, viewer]
       operationId: clearOwnTVPIN
@@ -406,7 +404,7 @@ paths:
       operationId: logout
       tags: [auth]
       security: []
-      summary: End this browser's session
+      summary: End the current account session and clear its cookie
       responses:
         "204":
           description: Signed out; the cookie is cleared

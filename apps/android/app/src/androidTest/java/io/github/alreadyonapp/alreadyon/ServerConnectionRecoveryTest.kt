@@ -93,7 +93,7 @@ class ServerConnectionRecoveryTest {
             }
             compose.waitUntil(20_000) { compose.onAllNodesWithText("Username").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Username").assertIsDisplayed()
-            compose.onNodeWithText("TV Pairing Pin").assertIsDisplayed()
+            compose.onNodeWithText("TV Pairing PIN (6–12 digits)").assertIsDisplayed()
         }
         try {
             settled()
@@ -159,8 +159,8 @@ class ServerConnectionRecoveryTest {
                     }
                     compose.onNodeWithText("Check Server").performClick()
                     compose.waitUntil(20_000) { compose.onAllNodesWithText("Username").fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithText("TV Pairing Pin").assertIsDisplayed()
-                    compose.onNodeWithText("Enter your 6–12 digit TV PIN").assertDoesNotExist()
+                    compose.onNodeWithText("TV Pairing PIN (6–12 digits)").assertIsDisplayed()
+                    compose.onNodeWithText("Enter your username and 6–12 digit TV Pairing PIN.").assertDoesNotExist()
                     val connect = compose.onNodeWithText("Connect").fetchSemanticsNode().boundsInRoot
                     val back = compose.onNodeWithText("Go Back").fetchSemanticsNode().boundsInRoot
                     val help = compose.onNodeWithText("Help").fetchSemanticsNode().boundsInRoot
@@ -168,12 +168,12 @@ class ServerConnectionRecoveryTest {
                     assertEquals(back.top, help.top, 1f)
                     assertTrue(connect.right < back.left && back.right < help.left)
                     if (!BuildConfig.IS_TV) {
-                        val pairingPin = compose.onNodeWithText("TV Pairing Pin").fetchSemanticsNode().boundsInRoot
+                        val pairingPin = compose.onNodeWithText("TV Pairing PIN (6–12 digits)").fetchSemanticsNode().boundsInRoot
                         assertEquals("Both phone action rows use the same field spacing", checkServer.top - port.bottom,
                             connect.top - pairingPin.bottom, 2f)
                     }
                     compose.onNodeWithText("Help").performClick()
-                    compose.onNodeWithText("Set your username and TV Pairing Pin in your server’s WebUI under Settings.", substring = true).assertIsDisplayed()
+                    compose.onNodeWithText("Set your username and TV Pairing PIN in your server’s WebUI under Settings.", substring = true).assertIsDisplayed()
                     compose.onNodeWithText("Close").performClick()
                     compose.onNodeWithText("Go Back").performClick()
                     compose.onNodeWithText("127.0.0.1").assertExists()
@@ -229,9 +229,9 @@ class ServerConnectionRecoveryTest {
                         assertFalse(model.state.value.signedIn)
                     }
                     assertTrue(SessionStore(application).read(origin).isNotEmpty())
-                    assertTrue(accept.fetchSemanticsNode().boundsInRoot.top > compose.onNodeWithText("TV Pairing Pin").fetchSemanticsNode().boundsInRoot.bottom)
+                    assertTrue(accept.fetchSemanticsNode().boundsInRoot.top > compose.onNodeWithText("TV Pairing PIN (6–12 digits)").fetchSemanticsNode().boundsInRoot.bottom)
                     compose.onNodeWithText("Username").performTextInput(username)
-                    compose.onNodeWithText("TV Pairing Pin").performTextInput("123456")
+                    compose.onNodeWithText("TV Pairing PIN (6–12 digits)").performTextInput("123456")
                     accept.performClick()
                     settled()
                     compose.onNodeWithText("Accept New CA").assertDoesNotExist()

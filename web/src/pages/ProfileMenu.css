@@ -165,7 +165,7 @@
   text-align: center;
 }
 
-.profile-menu-pin-error {
+.profile-menu-error {
   color: var(--now-highlight-text);
   background: var(--now-highlight);
   border-radius: var(--radius);

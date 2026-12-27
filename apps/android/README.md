@@ -12,7 +12,7 @@ From this directory run `./gradlew :app:assembleDebug` for mobile or `./gradlew 
 
 The application ID is `io.github.alreadyonapp.alreadyon`. Release signing and distribution belong to the maintainer; see [APK release workflow and signing setup](../../docs/ANDROID_RELEASES.md). The separate [Google TV target](../../docs/GOOGLE_TV.md) shares the phone model/player; automatic signed-update work remains separate.
 
-In fullscreen portrait or landscape, swipe up to the next higher available channel or down to the next lower one. Each deliberate swipe changes one channel, wrapping at the lineup ends and skipping empty channels. Fullscreen, orientation, mute and quality stay unchanged. Subtitle Off or the selected language carries across channels when a matching track is available.
+Tap the video to show its controls. The up and down arrows beside Play/Pause tune the previous and next playable channels in the guide preview and fullscreen. Channel changes wrap at the lineup ends and skip empty channels. Fullscreen, orientation, mute and quality carry across a channel change. Subtitle Off or the selected language carries across channels when a matching track is available.
 
 ## Test
 

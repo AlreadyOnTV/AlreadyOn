@@ -12,7 +12,7 @@ Server owners can [limit new TV PIN sign-ins to selected private subnets](TV_PAI
 
 Management calls use authenticated sessions; media delivery uses scoped credentials. Profile and account permissions remain server-enforced. Persist only necessary session state and review storage, backup and logout behavior before release.
 
-Native onboarding accepts the instance certificate on first connection without a fingerprint confirmation screen and validates subsequent HTTPS requests against that instance certificate. PIN sign-in requires a direct LAN connection. Phone/tablet and TV use the installed numeric keyboard for the visible **TV Pairing Pin**, without an eye control or permanent PIN instruction. Entry remains limited to 12 ASCII digits. Username Next moves to the PIN; Done dismisses the keyboard and focuses Connect when valid. **Connect**, **Go Back** and **Help** share one row. Go Back retains the address draft; Help explains WebUI Settings and the separate profile PIN. Phone **Check Server / Rescan** actions also share a row, with matching extra spacing above both sign-on button rows.
+Native onboarding accepts the instance certificate on first connection without a fingerprint confirmation screen and validates subsequent HTTPS requests against that instance certificate. PIN sign-in requires a direct LAN connection. Phone/tablet and TV use the installed numeric keyboard for **TV Pairing PIN (6–12 digits)**. Username Next moves to the PIN. Done dismisses the keyboard and focuses Connect when the fields are valid. **Connect**, **Go Back** and **Help** share one row. Go Back retains the address draft. Help explains WebUI Settings and the separate profile PIN. Phone **Check Server / Rescan** actions also share a row, with matching extra spacing above both sign-on button rows.
 
 ## Validation
 
@@ -32,7 +32,7 @@ Signed releases offer verified APK updates while preserving settings; debug pack
 
 See [subtitle modes](SUBTITLES.md).
 
-Phone/TV Sign Out retains the encrypted session. Selecting the recent server revalidates it before skipping credentials; profile PINs still apply. WebUI revocation, expiry and account restrictions require fresh authentication. Network/TLS and scoped playback failures retain the cookie. Only a management authentication challenge expires it; playback capacity errors remain recoverable and identify the server limitation.
+Phone and TV Sign Out clears the saved account session and keeps the server address and trust settings. Selecting the recent server prompts for a username and pairing PIN. WebUI revocation, expiry and account restrictions also require fresh authentication. Network, TLS and scoped playback failures retain the cookie during ordinary playback recovery.
 
 Active clients refresh shared profile settings and avatars every five minutes and on app resume, preserving local settings drafts and playback choices.
 

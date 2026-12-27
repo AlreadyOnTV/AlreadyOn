@@ -8,11 +8,10 @@ import (
 )
 
 var ErrInvalidTVPIN = errors.New("TV PIN must contain 6–12 numeric digits")
-var ErrTVPINTaken = errors.New("That TV PIN is already in use; choose a different PIN")
 
 // Discovery never advertises usernames or PINs; sign-in requires both.
-// A server-specific Argon2id salt permits a unique indexed lookup with one
-// expensive hash per guess, rather than a fast hash or work proportional to users.
+// A server-specific Argon2id salt keeps existing PIN digests valid and costs
+// one expensive hash per guess. The username identifies the account to check.
 func tvPINDigest(ctx context.Context, db *sql.DB, pin string) ([]byte, error) {
 	if len(pin) < 6 || len(pin) > 12 || strings.IndexFunc(pin, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
 		return nil, ErrInvalidTVPIN
@@ -41,19 +40,7 @@ func SetTVPIN(ctx context.Context, db *sql.DB, userID int64, pin string) error {
 	if err != nil {
 		return err
 	}
-	var other int64
-	err = db.QueryRowContext(ctx, `SELECT user_id FROM tv_pairing_pins WHERE pin_digest = ?`, digest).Scan(&other)
-	if err == nil && other != userID {
-		return ErrTVPINTaken
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
 	_, err = db.ExecContext(ctx, `INSERT INTO tv_pairing_pins(user_id, pin_digest) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET pin_digest = excluded.pin_digest`, userID, digest)
-	// The unique constraint also handles concurrent attempts to select the same PIN.
-	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return ErrTVPINTaken
-	}
 	return err
 }
 
@@ -71,7 +58,7 @@ func AuthenticateTVPIN(ctx context.Context, db *sql.DB, username, pin string) (U
 		return User{}, false, err
 	}
 	var id int64
-	err = db.QueryRowContext(ctx, `SELECT p.user_id FROM tv_pairing_pins p JOIN users u ON u.id = p.user_id WHERE p.pin_digest = ? AND u.username = ?`, digest, strings.TrimSpace(username)).Scan(&id)
+	err = db.QueryRowContext(ctx, `SELECT u.id FROM users u JOIN tv_pairing_pins p ON p.user_id = u.id WHERE u.username = ? AND p.pin_digest = ?`, strings.TrimSpace(username), digest).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, false, nil
 	}

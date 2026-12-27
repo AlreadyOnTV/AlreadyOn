@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -181,10 +182,71 @@ func TestTVPairingAccountIsolationAndLocalBoundary(t *testing.T) {
 	}
 }
 
-func TestTVPINValidationUniquenessDisabledAndThrottling(t *testing.T) {
+func TestTVPINCanBeSharedWithoutSharingAccountSessions(t *testing.T) {
+	db := openTestDB(t)
+	handler := auth.RequireAuth(db, NewRouter(t.TempDir(), t.TempDir(), db))
+	owner := newAuthClientForHandler(t, db, handler)
+	if w := owner.do("POST", "/api/auth/setup", `{"username":"owner","password":"synthetic-owner-pass"}`); w.Code != http.StatusCreated {
+		t.Fatalf("setup: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := auth.CreateUser(t.Context(), db, auth.NewUser{Username: "viewer", Password: "synthetic-viewer-pass", Role: auth.RoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	viewer := newAuthClientForHandler(t, db, handler)
+	if w := viewer.do("POST", "/api/auth/login", `{"username":"viewer","password":"synthetic-viewer-pass"}`); w.Code != http.StatusOK {
+		t.Fatalf("viewer login: %d %s", w.Code, w.Body.String())
+	}
+	for _, account := range []*authClient{owner, viewer} {
+		if w := account.do("PUT", "/api/auth/tv-pin", `{"pin":"001234"}`); w.Code != http.StatusOK {
+			t.Fatalf("save shared PIN: %d %s", w.Code, w.Body.String())
+		}
+	}
+
+	pair := func(username string, want int) *authClient {
+		t.Helper()
+		r := httptest.NewRequest("POST", "https://media.test:19900/api/auth/tv-login", strings.NewReader(fmt.Sprintf(`{"username":%q,"pin":"001234"}`, username)))
+		r.RemoteAddr = "192.168.1.2:1234"
+		r.Header.Set("User-Agent", "AlreadyOn-Apple/1 (Apple TV; tvOS)")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("pair %s: got %d, want %d: %s", username, w.Code, want, w.Body.String())
+		}
+		if want != http.StatusOK {
+			return nil
+		}
+		cookies := w.Result().Cookies()
+		if len(cookies) != 1 || !cookies[0].Secure || cookies[0].Expires.Year() != 9999 {
+			t.Fatalf("pair %s: missing durable secure cookie", username)
+		}
+		client := newAuthClientForHandler(t, db, handler)
+		client.cookie = cookies[0]
+		if got := authStatus(t, client); !got.Authenticated || got.Username != username {
+			t.Fatalf("pair %s: session belongs to %q", username, got.Username)
+		}
+		return client
+	}
+	ownerTV := pair("owner", http.StatusOK)
+	viewerTV := pair("viewer", http.StatusOK)
+
+	viewerCookie := viewerTV.cookie
+	if w := viewerTV.do("POST", "/api/auth/logout", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("viewer TV logout: %d %s", w.Code, w.Body.String())
+	}
+	viewerTV.cookie = viewerCookie
+	if authStatus(t, viewerTV).Authenticated || !authStatus(t, ownerTV).Authenticated {
+		t.Fatal("logging out of one account's TV must revoke only that session")
+	}
+	if w := viewer.do("DELETE", "/api/auth/tv-pin", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("remove viewer PIN: %d %s", w.Code, w.Body.String())
+	}
+	pair("viewer", http.StatusUnauthorized)
+	pair("owner", http.StatusOK)
+}
+
+func TestTVPINValidationDisabledAndThrottling(t *testing.T) {
 	db := openTestDB(t)
 	owner, _ := auth.CreateAccount(t.Context(), db, "owner", "synthetic-owner-pass")
-	viewer, _ := auth.CreateUser(t.Context(), db, auth.NewUser{Username: "viewer", Password: "synthetic-viewer-pass", Role: auth.RoleViewer})
 	for _, pin := range []string{"12345", "1234567890123", "12345a", "１２３４５６"} {
 		if err := auth.SetTVPIN(t.Context(), db, owner.ID, pin); err != auth.ErrInvalidTVPIN {
 			t.Fatalf("invalid PIN accepted: %v", err)
@@ -192,9 +254,6 @@ func TestTVPINValidationUniquenessDisabledAndThrottling(t *testing.T) {
 	}
 	if err := auth.SetTVPIN(t.Context(), db, owner.ID, "001234"); err != nil {
 		t.Fatal(err)
-	}
-	if err := auth.SetTVPIN(t.Context(), db, viewer.ID, "001234"); err != auth.ErrTVPINTaken {
-		t.Fatalf("duplicate PIN: %v", err)
 	}
 	if _, ok, err := auth.AuthenticateTVPIN(t.Context(), db, "owner", "001234"); err != nil || !ok {
 		t.Fatalf("leading zeros: %v %v", ok, err)

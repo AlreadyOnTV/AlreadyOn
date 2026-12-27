@@ -9,6 +9,8 @@ Use authenticated request polling for queue readiness; async Playwright predicat
 Run `PLAYBACK_TEST_ONLY=admin,admin-metrics-logs make test-e2e` to check folder updates followed by dashboard/log access. Management scenarios sign in directly to their admin page; a playable guide is not a readiness requirement. Disk fixtures use per-mount bandwidth, IOPS and latency, including unavailable readings; assertions cover the four throughput lines, missing-sample gaps, capacity table and expanded-chart layout.
 Activity checks cover concurrent sessions, client device and version labels, unavailable-value placeholders, hidden latency, and paired source/output formats.
 
+Run `PLAYBACK_TEST_ONLY=browser-sign-out make test-e2e` to verify logout failure feedback, session revocation and the blank sign-in form when returning to the server.
+
 Subtitle defaults select the language and mode by their visible labels. The profile scenario saves German with Always on, then checks playback captions and the C shortcut; selector order must not determine the setting being changed.
 
 Run `PLAYBACK_TEST_ONLY=volume make test-e2e` for volume persistence, mute/fullscreen, profiles and browser restarts with disposable storage.

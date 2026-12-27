@@ -2,7 +2,7 @@
 
 All clients combine avatar/name top-right, visible at compact widths. Long names truncate; WebUI retains accessible names/tooltips.
 
-Menu order: Switch Profile, Profile, Settings (Admin profiles), Sign Out. WebUI adds Server (owner accounts) before Sign Out; native clients omit it. TV adds Exit App after Sign Out, retaining sessions.
+Menu order: Switch Profile, Profile, Settings (Admin profiles), Sign Out. WebUI adds Server (owner accounts) before Sign Out; native clients omit it. On Android TV, Exit App keeps the session for the next launch.
 
 WebUI Enter/Space opens; Escape/outside clicks close. Switching retains PIN checks and returns to Guide. TV opens focused on Switch Profile.
 
@@ -30,13 +30,13 @@ Owner-only **Remove Inactive Sessions** defaults On/14 days, including existing/
 
 See [credential visibility](SAVED_CREDENTIALS.md) for draft-only controls.
 
-Clients refresh shared profiles/avatars every five minutes and on visibility/resume. Native Sign Out retains encrypted sessions for reconnection; WebUI revocation remains authoritative. PINs/drafts stay independent.
+Clients refresh shared profiles and avatars every five minutes and on visibility or resume. Sign Out ends the current account session. Selecting a recent server in a native app prompts for a username and pairing PIN. The WebUI prompts for a username and password.
 
 The phone/tablet and TV profile chooser refreshes once when opened, without polling or a Refresh link. Shared background profile refreshes pause while the chooser is open. Reopen it to see later WebUI changes. Sign Out remains available, including when no profiles exist.
 
 ## WebUI profile autosave
 
-WebUI stays on-page: dropdowns/icons save immediately; names save after typing pauses/blur, never blank. PINs require Save PIN with matching 4–6 digits; Cancel restores pre-edit view. Removal requires confirmation. No page-level Save Changes/Cancel; native save flows are unchanged.
+WebUI dropdowns and icons save immediately. Names save after typing pauses or the field loses focus. Profile PINs require Save PIN with matching 4–6 digits. Cancel restores the pre-edit view. Removal requires confirmation.
 
 Server success shows per-setting green checks for five seconds, then fades; failures show field errors. Unchanged values never write. Serialized writes coalesce queued same-setting edits, preserving newest choices/unrelated settings. Remote refreshes update untouched fields, preserving incomplete edits.
 

@@ -6,6 +6,7 @@ import Brand from '../components/Brand';
 // The session lives in an HttpOnly cookie, so nothing secret is kept in page
 // memory or web storage.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { signOut } from '../api/access';
 import { watchCapabilities } from '../playback/capabilities';
 import { PasswordInput } from '../components/PasswordInput';
 import { AccountContext, type Account, type AccountRole } from './AccountContext';
@@ -130,6 +131,17 @@ function ChangePasswordDialog({ username, onDone }: { username: string; onDone: 
     else setError(result.message);
   }
 
+  async function signOutHere() {
+    setError('');
+    setBusy(true);
+    try {
+      await signOut();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not sign out. Try again.');
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="auth-gate">
       <form className="auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title" onSubmit={(e) => void submit(e)}>
@@ -153,17 +165,12 @@ function ChangePasswordDialog({ username, onDone }: { username: string; onDone: 
         <button className="auth-submit" type="submit" disabled={busy}>
           {busy ? 'Please Wait…' : 'Change Password And Continue'}
         </button>
-        <button className="auth-link" type="button" onClick={() => void signOutHere()}>
+        <button className="auth-link" type="button" disabled={busy} onClick={() => void signOutHere()}>
           Sign Out
         </button>
       </form>
     </div>
   );
-}
-
-async function signOutHere() {
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-  window.location.assign('/');
 }
 
 function CredentialsDialog({ mode, notice, onDone }: { mode: 'setup' | 'login'; notice: string; onDone: () => void }) {

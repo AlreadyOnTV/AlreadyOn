@@ -1,8 +1,6 @@
 package io.github.alreadyonapp.alreadyon
 
 import android.os.SystemClock
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -132,7 +130,8 @@ private fun NativeVideo(playback: PhonePlayback, model: PhoneModel, modifier: Mo
 internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifier, fullscreen: Boolean, pictureInPicture: Boolean = false, phonePlayers: Map<Long, ExoPlayer>? = null,
     tv: Boolean = false, tvActive: Boolean = true, controlsSignal: Int = 0, onControlsVisibility: (Boolean) -> Unit = {},
     remoteActions: ReceiveChannel<PlayerRemoteAction>? = null, onMenuVisibility: (Boolean) -> Unit = {},
-    onPictureInPicture: (() -> Unit)? = null, onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen) {
+    onPictureInPicture: (() -> Unit)? = null, onFullscreen: () -> Unit, onExitFullscreen: () -> Unit = onFullscreen,
+    onStepChannel: (Int) -> Unit = model::stepChannel) {
     var visible by remember { mutableStateOf(!tv) }
     val transportFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
@@ -242,24 +241,7 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
     }
     val silent = state.muted
     fun interact(action: () -> Unit) { interaction++; visible = true; action() }
-    val swipeEnabled = fullscreen && !pictureInPicture && !menu && !tv
-    val swipeThreshold = with(density) { 64.dp.toPx() }
-    // Wait for release and require deliberate travel; taps and short drags do not tune.
-    val swipeModifier = if (swipeEnabled) Modifier.pointerInput(model, swipeThreshold) {
-        var travel = 0f
-        detectVerticalDragGestures(
-            onDragStart = { travel = 0f },
-            onVerticalDrag = { change, amount -> change.consume(); travel += amount },
-            onDragCancel = { travel = 0f },
-            onDragEnd = {
-                if (kotlin.math.abs(travel) >= swipeThreshold) {
-                    interact { model.stepChannel(if (travel < 0f) 1 else -1) }
-                }
-                travel = 0f
-            },
-        )
-    } else Modifier
-    Box(modifier.background(Color.Black).then(swipeModifier).then(if (tv && !fullscreen) Modifier.focusProperties { canFocus = false } else Modifier).then(if (tv) Modifier else Modifier.clickable { visible = !visible })) {
+    Box(modifier.background(Color.Black).then(if (tv && !fullscreen) Modifier.focusProperties { canFocus = false } else Modifier).then(if (tv) Modifier else Modifier.clickable { visible = !visible })) {
         for (playback in listOfNotNull(state.playback, state.pendingPlayback)) {
             val phonePlayer = phonePlayers?.get(playback.revision)
             if (phonePlayers != null && phonePlayer == null) continue
@@ -349,10 +331,19 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                 }
                 LinearProgressIndicator(progress = { if (duration > 0) elapsed.toFloat() / duration else 0f },
                         modifier = Modifier.fillMaxWidth().height(4.dp), color = Color(0xff389bea), trackColor = Color.White.copy(alpha = 0.3f))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val programTime = "${clock(elapsed)} / ${clock(duration)}"
+                if (!tv) Text(programTime, Modifier.align(Alignment.End), color = Color.White, fontSize = 10.sp)
+                PlayerControlRow(tv, transport = {
                     WebControl(if (state.paused) "Play" else "Pause", if (state.paused) "M8 5v14l11-7z" else "M6 5h4v14H6zm8 0h4v14h-4z", state.playback != null, if (tv) controlModifier.focusProperties { left = FocusRequester.Cancel }.focusRequester(transportFocus).onFocusChanged { if (it.isFocused) controlCursor = 0 } else Modifier) { interact(model::togglePause) }
-                    Text("${clock(elapsed)} / ${clock(duration)}", color = Color.White, fontSize = 10.sp)
-                    Spacer(Modifier.weight(1f))
+                    if (tv) {
+                        Text(programTime, color = Color.White, fontSize = 10.sp)
+                    } else {
+                        WebControl("Previous channel", "M6 14l6-6 6 6-1.4 1.4-4.6-4.6-4.6 4.6z",
+                            enabled = state.channel != null) { interact { onStepChannel(-1) } }
+                        WebControl("Next channel", "M6 10l1.4-1.4 4.6 4.6 4.6-4.6L18 10l-6 6z",
+                            enabled = state.channel != null) { interact { onStepChannel(1) } }
+                    }
+                }, actions = {
                     if (!tv) WebControl(if (silent) "Unmute" else "Mute", if (silent) "M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.4 2.4-1.4 1.4-2.4-2.4-2.4 2.4-1.4-1.4 2.4-2.4-2.4-2.4 1.4-1.4 2.4 2.4 2.4-2.4 1.4 1.4z" else "M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z") { interact { model.toggleMute(); menu = false } }
                     Box {
                         WebControl("Settings", "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4z", modifier = controlModifier.then(if (tv) Modifier.focusRequester(settingsFocus).onFocusChanged { if (it.isFocused) controlCursor = 1 } else Modifier)) { interact { menu = !menu; page = null } }
@@ -400,8 +391,26 @@ internal fun PhonePlayer(state: PhoneState, model: PhoneModel, modifier: Modifie
                             modifier = controlModifier) { interact(onPictureInPicture) }
                     }
                     WebControl(if (fullscreen) "Exit fullscreen" else "Fullscreen", "M5 5h5v2H7v3H5V5zm9 0h5v5h-2V7h-3V5zM5 14h2v3h3v2H5v-5zm12 0h2v5h-5v-2h3v-3z", modifier = controlModifier.then(if (tv) Modifier.focusProperties { right = FocusRequester.Cancel }.focusRequester(fullscreenFocus).onFocusChanged { if (it.isFocused) controlCursor = 2 } else Modifier)) { interact(onFullscreen) }
-                }
+                })
             }
+        }
+    }
+}
+
+@Composable
+private fun PlayerControlRow(tv: Boolean, transport: @Composable () -> Unit, actions: @Composable () -> Unit) {
+    if (tv) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            transport()
+            Spacer(Modifier.weight(1f))
+            actions()
+        }
+    } else {
+        // Compact phone layouts can wrap the action group without splitting the
+        // channel buttons from Play/Pause or reducing their touch targets.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically) { transport() }
+            Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     }
 }

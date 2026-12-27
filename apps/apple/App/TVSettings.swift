@@ -68,7 +68,7 @@ struct TVSettings: View {
                         .font(.headline)
                         .padding(.top, 16)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(playback.qualityHeights, id: \.self) { height in
+                    ForEach(playback.qualityMenuHeights, id: \.self) { height in
                         let selected = playback.maxHeight == height
                         Button { playback.selectQuality(height) } label: {
                             HStack {

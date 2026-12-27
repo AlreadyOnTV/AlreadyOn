@@ -14,7 +14,7 @@ struct TVSignIn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Sign in to \(model.serverName)").font(.largeTitle.bold())
-            Text("Use your account username and its 6–12 digit TV PIN from AlreadyOn web settings.")
+            Text("Use your account username and its 6–12 digit TV pairing PIN from AlreadyOn web settings.")
                 .foregroundStyle(ViewerPalette.quiet)
             TextField("Username", text: $username)
                 .textInputAutocapitalization(.never)
@@ -22,7 +22,7 @@ struct TVSignIn: View {
                 .focused($focus, equals: .username)
                 .accessibilityIdentifier("username")
                 .onSubmit { focus = .pin }
-            SecureField("TV PIN", text: $pin)
+            SecureField("TV pairing PIN", text: $pin)
                 .focused($focus, equals: .pin)
                 .accessibilityIdentifier("tvPIN")
                 .accessibilityHint(Text(model.error ?? ""))

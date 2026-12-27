@@ -44,7 +44,7 @@ class ServerPinFieldTest {
             field.text = "12a345678901234"
             device.waitForIdle()
             instrumentation.runOnMainSync { assertEquals("123456789012", pin) }
-            assertTrue(device.hasObject(By.text("TV Pairing Pin")))
+            assertTrue(device.hasObject(By.text("TV Pairing PIN (6–12 digits)")))
             assertFalse(device.hasObject(By.desc("Show PIN")))
             assertFalse(device.hasObject(By.desc("Hide PIN")))
             assertTrue(device.hasObject(By.text("123456789012")))

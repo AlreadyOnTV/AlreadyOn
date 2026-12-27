@@ -1,9 +1,10 @@
-"""Select an installed iPhone or Apple TV simulator for xcodebuild."""
+"""Select and boot an installed iPhone or Apple TV simulator for xcodebuild."""
 
 import argparse
 import json
 import re
 import subprocess
+import sys
 
 
 MODELS = {
@@ -44,10 +45,21 @@ def main():
     parser.add_argument('platform', choices=MODELS)
     args = parser.parse_args()
     try:
-        inventory = subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], text=True)
+        inventory = subprocess.check_output(
+            ['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], text=True, timeout=180
+        )
         destination = select_destination(args.platform, json.loads(inventory)['devices'])
-    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
         raise SystemExit(f'Simulator selection failed: {error}')
+
+    # Wait for the selected device to finish booting before XCTest opens its
+    # connection. Keep progress in the job log, outside the captured destination.
+    udid = destination.split(',id=', 1)[1]
+    try:
+        subprocess.run(['xcrun', 'simctl', 'bootstatus', udid, '-b'],
+                       check=True, timeout=360, stdout=sys.stderr)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f'Simulator boot readiness failed for {args.platform} ({udid}): {error}')
     print(destination)
 
 

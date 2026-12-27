@@ -284,7 +284,7 @@ export default function AccountCard({ children }: { children: ReactNode }) {
     setMessage(null);
     try {
       await revokeSession(s.id);
-      if (s.current) window.location.assign("/");
+      if (s.current) window.location.replace("/");
       else load();
     } catch (err) {
       setError(
@@ -317,7 +317,7 @@ export default function AccountCard({ children }: { children: ReactNode }) {
     }
     try {
       await revokeSessions("all");
-      window.location.assign("/");
+      window.location.replace("/");
     } catch (err) {
       setConfirming(null);
       setError(

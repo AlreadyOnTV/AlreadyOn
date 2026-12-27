@@ -175,10 +175,8 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
 
     init { reconnect() }
 
-    /** Startup restores only an attached server; local Sign Out waits for server selection. */
-    fun reconnect() = perform {
-        if (!preferences.getBoolean("server_detached", false)) resumeSavedServer(state.value.origin)
-    }
+    /** Startup revalidates a remembered account before showing the guide. */
+    fun reconnect() = perform { resumeSavedServer(state.value.origin) }
 
     /** Revalidate an exact-origin encrypted session before skipping the credentials screen.
      * A network/TLS failure retains the cookie; server rejection removes it. Profile PINs
@@ -187,6 +185,11 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     suspend fun resumeSavedServer(rawOrigin: String): Boolean {
         val origin = serverOrigin(rawOrigin) ?: return false
         if (origin != serverOrigin(state.value.origin)) return false
+        if (preferences.getBoolean("server_detached", false)) {
+            // Older releases retained a cookie after local sign-out. Discard it on upgrade.
+            sessionStore.clear(origin)
+            return false
+        }
         val api = client ?: ServerClient(origin, sessionStore, state.value.trustedCa).also { client = it }
         if (!api.hasSession()) return false
         val status = try { JSONObject(api.request("/api/auth/status")) }
@@ -239,7 +242,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     fun signInWithPIN(origin: String, username: String, pin: String, trustedCa: String, serverName: String = "AlreadyOn", acceptNewCa: Boolean = false) = perform {
         val normalized = serverOrigin(origin) ?: throw IOException("Invalid local server address.")
         if (acceptNewCa && normalized != state.value.origin) throw IOException("Select the saved server before accepting its new CA.")
-        if (username.isBlank() || pin.length !in 6..12 || pin.any { it !in '0'..'9' }) throw IOException("Enter your username and 6–12 digit TV PIN.")
+        if (username.isBlank() || pin.length !in 6..12 || pin.any { it !in '0'..'9' }) throw IOException("Enter your username and 6–12 digit TV Pairing PIN.")
         if (normalized == state.value.origin && state.value.trustedCa != null && !sameServerTrust(state.value.trustedCa, trustedCa) && !acceptNewCa) {
             throw IOException("The server CA changed. Review and accept the new CA before connecting.")
         }
@@ -252,7 +255,7 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
             update { it.copy(trustedCa = trustedCa, trustIssue = false) }
         }
         val status = JSONObject(api.request("/api/auth/tv-login", "POST", JSONObject().put("username", username.trim()).put("pin", pin)))
-        if (!status.optBoolean("authenticated")) throw IOException("TV PIN was not accepted.")
+        if (!status.optBoolean("authenticated")) throw IOException("TV Pairing PIN was not accepted.")
         client = api
         preferences.edit().putString("server_origin", normalized).putBoolean("server_detached", false).remove("bypass_tls")
             .putString("trusted_ca", trustedCa).putString("server_name", serverName).commit()
@@ -303,7 +306,10 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
     suspend fun dashboardRequest(path: String): String {
         val api = client ?: throw IOException("Sign in to view Dashboard.")
         try { return api.request(path) }
-        catch (e: Exception) { handleFailure(e); throw e }
+        catch (e: Exception) {
+            if (client === api) handleFailure(e)
+            throw e
+        }
     }
 
     fun openSettings(screen: String) {
@@ -611,15 +617,24 @@ internal class PhoneModel(application: Application) : AndroidViewModel(applicati
         update { it.copy(profile = null, channels = emptyList(), settings = null, error = null) }
     }
 
-    /** Native Sign Out detaches this server locally, retaining its encrypted session.
-     * Web session revocation remains authoritative when the server is selected again.
-     */
+    /** Sign out locally before sending the best-effort revocation to the current server. */
     fun logout() = perform {
+        val origin = serverOrigin(state.value.origin)
+        val api = client?.takeIf { it.origin == origin }
+        val playback = viewing
         stopWatching()
-        viewing?.join()
+        resetGuideNavigation()
         client = null
-        preferences.edit().remove("profile_id").putBoolean("server_detached", true).commit()
-        update { PhoneState(origin = it.origin, serverName = it.serverName, trustedCa = it.trustedCa, quality = it.quality) }
+        val cleared = api?.forgetSavedSession() ?: origin?.let(sessionStore::clear) ?: true
+        val saved = preferences.edit().remove("profile_id").putBoolean("server_detached", true).commit()
+        update { PhoneState(origin = it.origin, serverName = it.serverName, trustedCa = it.trustedCa, quality = it.quality,
+            busy = it.busy, error = if (cleared && saved) null else "Could not save sign-out on this device.") }
+        try {
+            withTimeoutOrNull(5000) { playback?.join() }
+            api?.revokeSession()
+        } finally {
+            api?.clearSession()
+        }
     }
 
     private var activityViewerId: String? = null
