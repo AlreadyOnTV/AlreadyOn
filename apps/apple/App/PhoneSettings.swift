@@ -185,7 +185,7 @@ struct PhoneSettings: View {
             Text("Maximum quality")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(ViewerPalette.quiet)
-            ForEach(playback.qualityHeights, id: \.self) { height in
+            ForEach(playback.qualityMenuHeights, id: \.self) { height in
                 let selected = playback.maxHeight == height
                 Button {
                     playback.selectQuality(height)

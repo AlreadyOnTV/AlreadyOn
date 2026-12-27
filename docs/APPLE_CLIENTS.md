@@ -26,7 +26,7 @@ Backgrounding releases playback outside active picture-in-picture. Returning rev
 
 The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
 
-The iPhone guide has fixed channel labels and a shared horizontal time ruler. It returns to the selected channel and live time after fullscreen. Apple TV keeps the preview visible and shows a two-hour timeline. Larger iPhone text sizes use a stacked list. VoiceOver identifies selected channels and locked profiles.
+The iPhone guide has fixed channel labels and a shared horizontal time ruler. It returns to the selected channel and live time after fullscreen. Apple TV shows program details beside the preview and a two-hour timeline. Larger iPhone text sizes use a stacked list. VoiceOver identifies selected channels and locked profiles.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
@@ -34,7 +34,7 @@ Guide rows, clock and preview follow device-local time and profile format. They 
 
 Select a channel for fullscreen playback. Next and Previous skip off-air channels and wrap in guide order. Preview and fullscreen share one player. Only the active view shows captions.
 
-On iPhone, tap the guide video to show program progress and playback controls, including mute. Tap **Fullscreen** to open landscape playback. Rotate back or exit fullscreen to return to the guide. Use **Picture in Picture** beside the fullscreen control, or go Home during playback with automatic PiP enabled in iOS Settings.
+On iPhone, tap the guide video to show the program title, progress and controls. Tap **Fullscreen** to open landscape playback. Rotate back or exit fullscreen to return to the guide. Use **Picture in Picture** beside the fullscreen control, or go Home during playback with automatic PiP enabled in iOS Settings.
 
 On Apple TV, choose Hide Controls for unobstructed video. Select restores controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
 
@@ -44,7 +44,7 @@ A stalled playback clock triggers recovery after 15 seconds. Temporary failures 
 
 The viewer renews a channel lease and reports active playback to the Server Dashboard as **Mobile - iOS** or **TV - TVOS**. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and keeps server tokens out of AVPlayer URLs. Channel changes and airing transitions clean up old leases. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 
-The iPhone player opens a compact Quality, Audio Tracks, and Subtitles menu over the video. Back dismisses TV Playback Options. The Quality heading shows the active Auto quality or manual ceiling. A checkmark identifies selected tracks. Quality changes preserve manual choices for the same file. Changing channels restores profile defaults.
+On iPhone, the compact player menu offers quality, audio tracks and subtitles. On both platforms, the player and Settings list Auto first, then manual limits from highest to lowest. Back dismisses TV Playback Options. The Quality heading shows the active Auto quality or manual ceiling. A checkmark identifies selected tracks. Quality changes preserve manual choices for the same file. Changing channels restores profile defaults.
 
 ## Differences from Android
 

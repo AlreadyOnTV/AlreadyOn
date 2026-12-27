@@ -170,6 +170,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(showingControls ? "Hide controls" : "Show controls")
+            .accessibilityValue(inline && playback.state == .playing ? "Playing" : "")
             .accessibilityIdentifier(inline ? "togglePreviewControls" : "togglePlayerControls")
             ViewerFeedback(model: model, playback: playback)
             VStack(alignment: .leading, spacing: 0) {
@@ -191,17 +192,6 @@ struct PlayerView: View {
                         }
                     }
                     .buttonStyle(PhonePlayerButtonStyle())
-                } else if inline, let channel = model.selectedChannel {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(channel.currentAiring(at: context.date)?.displayTitle ?? "No program airing")
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .padding(6)
-                            .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-                            .padding(.bottom, 8)
-                            .accessibilityIdentifier(playback.state == .playing ? "playbackReady" : "currentProgram")
-                            .allowsHitTesting(false)
-                    }
                 }
             }
             .padding(.horizontal, inline ? 5 : 12)
@@ -564,6 +554,13 @@ struct PlaybackCaption: View {
     }
 }
 
+extension PlaybackController {
+    var qualityMenuHeights: [Int] {
+        // Menus show Auto first and highest caps first. Negotiation uses the ascending ladder.
+        [0] + qualityHeights.filter { $0 > 0 }.sorted(by: >)
+    }
+}
+
 private struct PlayerOptions: View {
     @ObservedObject var playback: PlaybackController
     @Environment(\.dismiss) private var dismiss
@@ -595,7 +592,7 @@ private struct PlayerOptions: View {
     }
 
     @ViewBuilder private var quality: some View {
-        ForEach(playback.qualityHeights, id: \.self) { height in
+        ForEach(playback.qualityMenuHeights, id: \.self) { height in
             Button {
                 playback.selectQuality(height)
                 dismiss()
@@ -675,10 +672,11 @@ private struct PlayerOptions: View {
                 .buttonStyle(.bordered)
                 .padding(50)
             }
-            .defaultFocus($focusedQuality, 0)
+            .defaultFocus($focusedQuality, playback.maxHeight)
             .task {
                 await Task.yield()
-                if !Task.isCancelled { focusedQuality = 0 }
+                // Resume at the saved choice when reopening with the remote.
+                if !Task.isCancelled { focusedQuality = playback.maxHeight }
             }
             .onExitCommand { dismiss() }
         }
