@@ -156,10 +156,16 @@ final class HouseholdJourney: XCTestCase {
         waitForFocus("closePlayer")
         XCTAssertEqual(find("closePlayer").label, "Return to guide")
         let remote = XCUIRemote.shared
+        XCTAssertTrue(app.buttons["showPlayerControls"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["closePlayer"].waitForNonExistence(timeout: 3))
+        waitForFocus("showPlayerControls")
+        remote.press(.right)
+        waitForFocus("closePlayer")
         remote.press(.playPause)
         XCTAssertEqual(find("playbackPaused").label, "Paused")
         XCTAssertEqual(find("playPause").label, "Rejoin live")
         XCTAssertFalse(find("playbackOptions").isEnabled)
+        XCTAssertFalse(app.buttons["showPlayerControls"].waitForExistence(timeout: 4))
         remote.press(.playPause)
         waitForChannel(101)
         XCTAssertEqual(find("playPause").label, "Pause")
@@ -335,8 +341,10 @@ final class HouseholdJourney: XCTestCase {
             guard app.buttons["changeProfile"].hasFocus || app.buttons["openPlayer"].hasFocus else { break }
             XCUIRemote.shared.press(.down)
         }
-        #endif
         activate("channel-101")
+        #else
+        openPhoneFullscreen()
+        #endif
         _ = find("closePlayer")
     }
 
@@ -347,7 +355,9 @@ final class HouseholdJourney: XCTestCase {
         _ = find("channel-101")
         waitForGuidePlayback()
         activate("channel-102")
-        _ = find("closePlayer")
+        _ = selectedGuideRow(102)
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+        openPhoneFullscreen()
         #else
         openFirstChannel()
         XCUIRemote.shared.press(.menu)
@@ -364,17 +374,25 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.right)
         waitForFocus("previousChannel")
         XCUIRemote.shared.press(.right)
+        #else
+        revealPhoneControls("togglePlayerControls")
         #endif
         activate("nextChannel")
         waitForChannel(103)
+        #if os(iOS)
+        revealPhoneControls("togglePlayerControls")
+        #endif
         activate("nextChannel")
         waitForChannel(101)
         #if os(tvOS)
         XCUIRemote.shared.press(.left)
+        #else
+        revealPhoneControls("togglePlayerControls")
         #endif
         activate("previousChannel")
         waitForChannel(103)
         #if os(iOS)
+        revealPhoneControls("togglePlayerControls")
         activate("closePlayer")
         _ = find("channel-103")
         #else
@@ -385,11 +403,17 @@ final class HouseholdJourney: XCTestCase {
 
     private func openPlaybackOptions() {
         #if os(tvOS)
+        if app.buttons["showPlayerControls"].exists {
+            activate("showPlayerControls")
+            waitForFocus("closePlayer")
+        }
         // The sheet may restore focus to the gear or the first control.
         for _ in 0..<5 {
             if app.buttons["playbackOptions"].hasFocus { break }
             XCUIRemote.shared.press(.right)
         }
+        #else
+        revealPhoneControls("togglePlayerControls")
         #endif
         activate("playbackOptions")
         #if os(tvOS)
@@ -500,6 +524,49 @@ final class HouseholdJourney: XCTestCase {
     }
 
     #if os(iOS)
+    private func revealPhoneControls(_ toggle: String) {
+        let surface = find(toggle)
+        if surface.label == "Show controls" { surface.tap() }
+    }
+
+    private func openPhoneFullscreen() {
+        revealPhoneControls("togglePreviewControls")
+        activate("openPlayer")
+    }
+
+    private func waitForPhoneControlsToHide(_ toggle: String) {
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Show controls"),
+                                               object: app.buttons[toggle])
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed,
+                       "Expected idle controls to hide for \(toggle)")
+    }
+
+    private func tapSchedule(_ number: Int) {
+        let track = find("schedule-channel-\(number)")
+        let visibleTrack = track.frame.intersection(app.frame)
+        XCTAssertFalse(visibleTrack.isEmpty)
+        // The schedule extends beyond the screen. Tap its visible part instead of its center.
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: visibleTrack.midX - app.frame.minX,
+                                   dy: visibleTrack.midY - app.frame.minY)).tap()
+    }
+
+    func testSavedSessionScheduleSelectionTunesInGuide() {
+        waitForGuidePlayback()
+        XCTAssertEqual(find("togglePreviewControls").label, "Show controls")
+        tapSchedule(102)
+        waitForPlayingTitle("Test show 102")
+        _ = selectedGuideRow(102)
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+        waitForPhoneControlsToHide("togglePreviewControls")
+        XCTAssertTrue(app.buttons["openPlayer"].waitForNonExistence(timeout: 3))
+
+        tapSchedule(103)
+        waitForPlayingTitle("Test show 103")
+        _ = selectedGuideRow(103)
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+    }
+
     private func selectedGuideRow(_ number: Int, timeout: TimeInterval = 20,
                                   file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let row = app.buttons["channel-\(number)"]
@@ -520,10 +587,13 @@ final class HouseholdJourney: XCTestCase {
         let preview = app.buttons["togglePreviewControls"]
         // Wait for the guide to mount before asking XCTest to resolve a distant row's hit point.
         XCTAssertTrue(preview.waitForExistence(timeout: 30), "Expected the guide preview on saved-session launch")
-        selectedGuideRow(130, timeout: 40).tap()
+        _ = selectedGuideRow(130, timeout: 40)
+        openPhoneFullscreen()
         waitForChannel(130)
+        revealPhoneControls("togglePlayerControls")
         activate("nextChannel")
         waitForChannel(148)
+        revealPhoneControls("togglePlayerControls")
         activate("closePlayer")
         XCTAssertTrue(preview.waitForExistence(timeout: 30), "Expected the guide preview after leaving fullscreen")
         _ = selectedGuideRow(148, timeout: 40)
@@ -552,25 +622,24 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.staticTexts["currentProgram"].exists)
         activate("togglePreviewControls")
         XCTAssertEqual(find("playbackReady").label, "Test show 101")
-        activate("togglePreviewControls")
-        XCTAssertEqual(find("togglePreviewControls").label, "Show controls")
-        XCTAssertFalse(app.staticTexts["playbackReady"].exists)
+        waitForPhoneControlsToHide("togglePreviewControls")
+        XCTAssertTrue(app.staticTexts["playbackReady"].waitForNonExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["currentProgram"].exists)
         waitForGuidePlayback()
         activate("togglePreviewControls")
         XCTAssertFalse(app.buttons["closePlayer"].exists)
         activate("previewToggleMute")
         XCTAssertEqual(find("previewToggleMute").label, "Unmute")
-        activate("openPlayer")
+        openPhoneFullscreen()
         waitForChannel(101)
-        activate("togglePlayerControls")
-        XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
+        waitForPhoneControlsToHide("togglePlayerControls")
         rotatePhone(landscape: true)
         XCTAssertEqual(find("togglePlayerControls").label, "Show controls")
         activate("togglePlayerControls")
         waitForChannel(101)
 
         XCTAssertEqual(find("toggleMute").label, "Unmute")
+        revealPhoneControls("togglePlayerControls")
         activate("playPause")
         XCTAssertEqual(find("playPause").label, "Rejoin live")
         XCTAssertFalse(find("playbackOptions").isEnabled)
@@ -580,6 +649,10 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertEqual(find("toggleMute").label, "Unmute")
         activate("toggleMute")
         XCTAssertEqual(find("toggleMute").label, "Mute")
+        rotatePhone(landscape: false)
+        _ = selectedGuideRow(101)
+        rotatePhone(landscape: true)
+        waitForChannel(101)
         rotatePhone(landscape: false)
         _ = selectedGuideRow(101)
     }
@@ -670,6 +743,7 @@ final class HouseholdJourney: XCTestCase {
         #if os(tvOS)
         XCUIRemote.shared.press(.playPause)
         #else
+        revealPhoneControls("togglePlayerControls")
         activate("playPause")
         #endif
     }
@@ -701,6 +775,7 @@ final class HouseholdJourney: XCTestCase {
         XCUIRemote.shared.press(.menu)
         waitForFocus("channel-101")
         #else
+        revealPhoneControls("togglePlayerControls")
         activate("closePlayer")
         _ = selectedGuideRow(101)
         #endif
@@ -725,13 +800,14 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertTrue(row.label.contains("Test show 101"))
         XCTAssertGreaterThanOrEqual(row.frame.height, 44)
         XCTAssertFalse(banner.exists)
-        row.tap()
-        waitForChannel(101)
-        XCTAssertEqual(find("closePlayer").label, "Return to guide")
-        XCTAssertEqual(find("playPause").label, "Pause")
-        XCTAssertGreaterThanOrEqual(find("playPause").frame.height, 44)
-        activate("closePlayer")
-        _ = selectedGuideRow(101)
+        activate("channel-102")
+        _ = selectedGuideRow(102)
+        waitForGuidePlayback()
+        XCTAssertFalse(app.buttons["closePlayer"].exists)
+        revealPhoneControls("togglePreviewControls")
+        let pause = find("previewPlayPause")
+        XCTAssertEqual(pause.label, "Pause")
+        XCTAssertGreaterThanOrEqual(pause.frame.height, 44)
     }
 
     private func dismissKeypadIfPresent() {

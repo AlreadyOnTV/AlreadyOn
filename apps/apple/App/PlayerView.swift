@@ -7,8 +7,10 @@ import SwiftUI
 struct PlayerView: View {
     @ObservedObject var model: ViewerModel
     @ObservedObject var playback: PlaybackController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var options = false
     @State private var showingControls = true
+    @State private var controlsActivity = 0
     #if os(iOS)
     let inline: Bool
     let allowsAutomaticPictureInPicture: Bool
@@ -32,29 +34,54 @@ struct PlayerView: View {
     var body: some View {
         playerSurface
             .background(Color.black.ignoresSafeArea())
+            .task(id: autoHideActivity) { [activity = autoHideActivity] in
+                guard let activity else { return }
+                // Tuning and options cancel this task. Start a full interval
+                // once playback is ready and the controls can be dismissed.
+                do { try await Task.sleep(for: .seconds(3)) }
+                catch { return }
+                guard !Task.isCancelled, autoHideActivity == activity else { return }
+                hideControls()
+            }
+            .onChange(of: model.selectedChannelID) { previous, selected in
+                guard isCurrentPlayer, previous != nil, selected != nil else { return }
+                revealControls()
+            }
+            .onChange(of: model.resumeState) { _, state in
+                guard isCurrentPlayer, state != .ready else { return }
+                options = false
+                revealControls()
+            }
+            .onChange(of: playback.state) { oldState, state in
+                guard isCurrentPlayer else { return }
+                // The initial inline tune starts collapsed. Later interruptions
+                // expose controls as playback retunes or offers recovery.
+                if case .failed = state {
+                    revealControls()
+                    #if os(iOS)
+                    pictureInPicture.stop()
+                    #endif
+                } else if oldState == .playing && state != .playing {
+                    revealControls()
+                }
+            }
             #if os(tvOS)
             .sheet(isPresented: $options, onDismiss: {
                 if model.resumeState == .ready { focused = .options }
             }) {
                 PlayerOptions(playback: playback)
             }
-            .defaultFocus($focused, .back)
+            .defaultFocus($focused, showingControls ? .back : .reveal)
             .onExitCommand { model.showPlayer = false }
-            .onPlayPauseCommand(perform: model.togglePause)
-            .onChange(of: model.resumeState) { _, state in
-                if state != .ready {
-                    options = false
-                    showingControls = true
-                }
-            }
-            .onChange(of: playback.state) { _, state in
-                if case .failed = state { showingControls = true }
+            .onPlayPauseCommand(perform: togglePause)
+            .onChange(of: focused) { _, control in
+                if showingControls, control != nil, control != .reveal { renewControlsTimeout() }
             }
             #else
             .statusBarHidden(!inline && !showingControls)
             .persistentSystemOverlays(inline || showingControls ? .automatic : .hidden)
             .accessibilityAction(.escape) {
-                if inline { showingControls = false } else { closePlayer() }
+                if inline { hideControls() } else { closePlayer() }
             }
             .onAppear {
                 if !inline { Self.requestOrientation(.landscape) }
@@ -67,13 +94,42 @@ struct PlayerView: View {
                     closePlayer()
                 }
             }
-            .onChange(of: playback.state) { _, state in
-                if case .failed = state {
-                    showingControls = true
-                    if isCurrentPhonePlayer { pictureInPicture.stop() }
-                }
-            }
             #endif
+    }
+
+    private var isCurrentPlayer: Bool {
+        #if os(iOS)
+        inline != model.showPlayer
+        #else
+        model.showPlayer
+        #endif
+    }
+
+    private var canHideControls: Bool {
+        isCurrentPlayer && model.resumeState == .ready && playback.state == .playing
+            && !model.isPaused && !options
+    }
+
+    private var autoHideActivity: Int? {
+        showingControls && canHideControls ? controlsActivity : nil
+    }
+
+    private func renewControlsTimeout() {
+        controlsActivity &+= 1
+    }
+
+    private func revealControls() {
+        renewControlsTimeout()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showingControls = true }
+    }
+
+    private func hideControls() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showingControls = false }
+    }
+
+    private func togglePause() {
+        revealControls()
+        model.togglePause()
     }
 
     private var playerSurface: some View {
@@ -85,53 +141,33 @@ struct PlayerView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            // On foreground return tvOS can restore the old Close button
-            // over Retry. Leave only Retry focusable until the check resumes.
-            // The remote Back command still exits to the guide.
-            if showingControls && model.resumeState != .offline {
-                VStack(alignment: .leading, spacing: 14) {
-                    Spacer()
-                    PlaybackCaption(text: playback.caption).frame(maxWidth: .infinity)
-                    playbackDetails
-                    HStack(spacing: 20) {
-                        closeButton
-                        Spacer(minLength: 0)
-                        previous
-                        next
-                        playPause
-                        mute
-                        settings
-                        Button { showingControls = false } label: {
-                            Image(systemName: "eye.slash")
-                        }
-                        .accessibilityLabel("Hide controls")
-                        .accessibilityHint("Press Select to show controls again")
-                        .accessibilityIdentifier("hidePlayerControls")
-                        .focused($focused, equals: .hide)
-                        .disabled(model.resumeState != .ready || playback.state != .playing)
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.horizontal, 40)
-                .padding(.bottom, 24)
-                .background(alignment: .bottom) { controlsScrim }
-            } else if !showingControls && model.resumeState == .ready {
-                Button { showingControls = true } label: {
+            if !showingControls && model.resumeState == .ready {
+                Button(action: revealControls) {
                     Color.clear.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Show controls")
                 .accessibilityIdentifier("showPlayerControls")
                 .focused($focused, equals: .reveal)
+                // Once the row is gone, the remote still has a focused target
+                // for both Select and directional navigation.
+                .onMoveCommand { _ in revealControls() }
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                PlaybackCaption(text: playback.caption)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                // Leave only Retry focusable if the foreground check failed.
+                if tvControlsVisible {
+                    tvControls
+                        .transition(.opacity)
+                }
+            }
+            .background(alignment: .bottom) {
+                if tvControlsVisible { controlsScrim.transition(.opacity) }
             }
             ViewerFeedback(model: model, playback: playback)
-            if !showingControls || model.resumeState == .offline {
-                VStack {
-                    Spacer()
-                    PlaybackCaption(text: playback.caption)
-                }
-                .allowsHitTesting(false)
-            }
         }
         .onChange(of: showingControls) { _, visible in
             // Focus only when swapping controls. Dismissing the options
@@ -155,17 +191,46 @@ struct PlayerView: View {
             }
             // The guide remains mounted under the fullscreen cover. Only the
             // visible player should expose captions and recovery actions.
-            if isCurrentPhonePlayer { phoneOverlay }
+            if isCurrentPlayer { phoneOverlay }
         }
         #endif
     }
 
-    #if os(iOS)
-    private var isCurrentPhonePlayer: Bool { inline != model.showPlayer }
+    #if os(tvOS)
+    private var tvControlsVisible: Bool { showingControls && model.resumeState != .offline }
+
+    private var tvControls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            playbackDetails
+            HStack(spacing: 20) {
+                closeButton
+                Spacer(minLength: 0)
+                previous
+                next
+                playPause
+                mute
+                settings
+                Button(action: hideControls) {
+                    Image(systemName: "eye.slash")
+                }
+                .accessibilityLabel("Hide controls")
+                .accessibilityHint("Press Select to show controls again")
+                .accessibilityIdentifier("hidePlayerControls")
+                .focused($focused, equals: .hide)
+                .disabled(!canHideControls)
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 40)
+        .padding(.bottom, 24)
+    }
+    #else
 
     private var phoneOverlay: some View {
         ZStack {
-            Button { showingControls.toggle() } label: {
+            Button {
+                if showingControls { hideControls() } else { revealControls() }
+            } label: {
                 Color.clear.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -179,31 +244,34 @@ struct PlayerView: View {
                     .frame(maxWidth: .infinity)
                     .allowsHitTesting(false)
                 if showingControls {
-                    playbackDetails
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: inline ? 0 : 2) {
-                            phoneTransport
-                            Spacer(minLength: 0)
-                            phonePresentationControls
+                    VStack(alignment: .leading, spacing: 0) {
+                        playbackDetails
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: inline ? 0 : 2) {
+                                phoneTransport
+                                Spacer(minLength: 0)
+                                phonePresentationControls
+                            }
+                            VStack(alignment: .trailing, spacing: 0) {
+                                HStack(spacing: 0) { phoneTransport }
+                                HStack(spacing: 0) { phonePresentationControls }
+                            }
                         }
-                        VStack(alignment: .trailing, spacing: 0) {
-                            HStack(spacing: 0) { phoneTransport }
-                            HStack(spacing: 0) { phonePresentationControls }
-                        }
+                        .buttonStyle(PhonePlayerButtonStyle())
                     }
-                    .buttonStyle(PhonePlayerButtonStyle())
+                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, inline ? 5 : 12)
             .background(alignment: .bottom) {
-                if showingControls { controlsScrim }
+                if showingControls { controlsScrim.transition(.opacity) }
             }
         }
     }
 
     private var phoneVideo: some View {
         PhoneVideoSurface(player: playback.player, pictureInPicture: pictureInPicture,
-                          active: isCurrentPhonePlayer,
+                          active: isCurrentPlayer,
                           playing: model.resumeState == .ready && playback.state == .playing && !model.isPaused,
                           allowsAutomatic: allowsAutomaticPictureInPicture)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -232,11 +300,16 @@ struct PlayerView: View {
         mute
         settings
         if AVPictureInPictureController.isPictureInPictureSupported() {
-            Button(action: pictureInPicture.start) { Image(systemName: "pip.enter") }
-                .accessibilityLabel("Picture in Picture")
-                .accessibilityIdentifier(inline ? "previewPictureInPicture" : "pictureInPicture")
-                .disabled(!pictureInPicture.canStart || model.isPictureInPictureActive
-                          || playback.state != .playing || model.resumeState != .ready)
+            Button {
+                renewControlsTimeout()
+                pictureInPicture.start()
+            } label: {
+                Image(systemName: "pip.enter")
+            }
+            .accessibilityLabel("Picture in Picture")
+            .accessibilityIdentifier(inline ? "previewPictureInPicture" : "pictureInPicture")
+            .disabled(!pictureInPicture.canStart || model.isPictureInPictureActive
+                      || playback.state != .playing || model.resumeState != .ready)
         }
         if inline { fullscreenButton } else { closeButton }
     }
@@ -295,7 +368,10 @@ struct PlayerView: View {
     #endif
 
     private var previous: some View {
-        Button { model.stepChannel(-1, fullscreen: !isInlinePreview) } label: {
+        Button {
+            renewControlsTimeout()
+            model.stepChannel(-1, fullscreen: !isInlinePreview)
+        } label: {
             Image(systemName: "chevron.up")
         }
         .disabled(model.resumeState != .ready)
@@ -307,7 +383,10 @@ struct PlayerView: View {
     }
 
     private var next: some View {
-        Button { model.stepChannel(1, fullscreen: !isInlinePreview) } label: {
+        Button {
+            renewControlsTimeout()
+            model.stepChannel(1, fullscreen: !isInlinePreview)
+        } label: {
             Image(systemName: "chevron.down")
         }
         .disabled(model.resumeState != .ready)
@@ -319,7 +398,7 @@ struct PlayerView: View {
     }
 
     private var playPause: some View {
-        Button(action: model.togglePause) {
+        Button(action: togglePause) {
             Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
         }
         .disabled(model.resumeState != .ready || (!model.isPaused && playback.state != .playing))
@@ -331,7 +410,10 @@ struct PlayerView: View {
     }
 
     private var mute: some View {
-        Button(action: model.toggleMute) {
+        Button {
+            renewControlsTimeout()
+            model.toggleMute()
+        } label: {
             Image(systemName: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         }
         .accessibilityLabel(model.isMuted ? "Unmute" : "Mute")
@@ -342,7 +424,10 @@ struct PlayerView: View {
     }
 
     private var settings: some View {
-        Button { options = true } label: {
+        Button {
+            renewControlsTimeout()
+            options = true
+        } label: {
             Image(systemName: "ellipsis")
         }
         .disabled(model.isPaused || model.resumeState != .ready)
