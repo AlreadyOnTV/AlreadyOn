@@ -70,7 +70,7 @@ struct PlayerView: View {
             .onChange(of: playback.state) { _, state in
                 if case .failed = state {
                     showingControls = true
-                    if inline != model.showPlayer { pictureInPicture.stop() }
+                    if isCurrentPhonePlayer { pictureInPicture.stop() }
                 }
             }
             #endif
@@ -153,6 +153,18 @@ struct PlayerView: View {
             } else {
                 phoneVideo.ignoresSafeArea()
             }
+            // The guide remains mounted under the fullscreen cover. Only the
+            // visible player should expose captions and recovery actions.
+            if isCurrentPhonePlayer { phoneOverlay }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private var isCurrentPhonePlayer: Bool { inline != model.showPlayer }
+
+    private var phoneOverlay: some View {
+        ZStack {
             Button { showingControls.toggle() } label: {
                 Color.clear.contentShape(Rectangle())
             }
@@ -197,13 +209,11 @@ struct PlayerView: View {
                 if showingControls { controlsScrim }
             }
         }
-        #endif
     }
 
-    #if os(iOS)
     private var phoneVideo: some View {
         PhoneVideoSurface(player: playback.player, pictureInPicture: pictureInPicture,
-                          active: inline != model.showPlayer,
+                          active: isCurrentPhonePlayer,
                           playing: model.resumeState == .ready && playback.state == .playing && !model.isPaused,
                           allowsAutomatic: allowsAutomaticPictureInPicture)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
