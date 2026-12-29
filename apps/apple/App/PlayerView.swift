@@ -28,6 +28,7 @@ struct PlayerView: View {
     #endif
     #if os(tvOS)
     @FocusState private var focused: Control?
+    @State private var returningFromOptions = false
     private enum Control { case playPause, options, back, reveal }
     #endif
 
@@ -66,7 +67,7 @@ struct PlayerView: View {
                 }
             }
             #if os(tvOS)
-            .defaultFocus($focused, showingControls ? .playPause : .reveal)
+            .defaultFocus($focused, showingControls ? (returningFromOptions ? .options : .playPause) : .reveal)
             .onExitCommand {
                 guard !options else { return }
                 if showingControls && canHideControls { hideControls() }
@@ -75,16 +76,15 @@ struct PlayerView: View {
             .onPlayPauseCommand {
                 if !options { togglePause() }
             }
-            .onChange(of: options) { _, presented in
-                guard !presented, model.resumeState == .ready else { return }
-                if case .failed = playback.state { return }
-                focused = .options
-                renewControlsTimeout()
-            }
             .onChange(of: playback.state) { _, state in
                 // Play may have been disabled while the replacement stream started.
-                if state == .playing && tvControlsVisible && !options { focused = .playPause }
-                if case .failed = state { options = false }
+                if state == .playing && tvControlsVisible && !options && !returningFromOptions {
+                    focused = .playPause
+                }
+                if case .failed = state {
+                    returningFromOptions = false
+                    options = false
+                }
             }
             .onChange(of: focused) { _, control in
                 if showingControls, control != nil, control != .reveal { renewControlsTimeout() }
@@ -140,6 +140,9 @@ struct PlayerView: View {
     }
 
     private func togglePause() {
+        #if os(tvOS)
+        returningFromOptions = false
+        #endif
         revealControls()
         model.togglePause()
     }
@@ -183,14 +186,19 @@ struct PlayerView: View {
             }
             ViewerFeedback(model: model, playback: playback)
             if options {
-                PlayerOptions(playback: playback) { options = false }
-                    .accessibilityAddTraits(.isModal)
-                    .padding(.trailing, 104)
-                    .padding(.bottom, 108)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                PlayerOptions(playback: playback) {
+                    returningFromOptions = true
+                    options = false
+                    renewControlsTimeout()
+                }
+                .accessibilityAddTraits(.isModal)
+                .padding(.trailing, 104)
+                .padding(.bottom, 108)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
         .onChange(of: showingControls) { _, visible in
+            returningFromOptions = false
             // Wait until the newly visible remote target has joined the focus system.
             Task { @MainActor in
                 await Task.yield()
@@ -224,6 +232,7 @@ struct PlayerView: View {
     private func moveRemote(_ direction: MoveCommandDirection) {
         guard !options, model.resumeState == .ready else { return }
         let wasVisible = showingControls
+        returningFromOptions = false
         revealControls()
         switch direction {
         case .up, .down:
@@ -259,6 +268,15 @@ struct PlayerView: View {
             .onMoveCommand(perform: moveRemote)
             .disabled(options)
             .accessibilityHidden(options)
+            .task(id: options) {
+                // The menu can close before tvOS registers the re-enabled
+                // strip. Restore after layout and leave Retry in charge on failure.
+                guard !options, returningFromOptions else { return }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                guard returningFromOptions, model.resumeState == .ready else { return }
+                if case .failed = playback.state { return }
+                focused = .options
+            }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 32)

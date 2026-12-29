@@ -75,26 +75,24 @@ final class HouseholdJourney: XCTestCase {
             return
         }
         let remote = XCUIRemote.shared
-        let focused = app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
-        // Read the actual remote focus before each press. A simulator snapshot
-        // can outlast the overlay, so the next direction may just reveal it again.
+        // XCTest can bind firstMatch to a particular button, even after a
+        // fade removes it. Query fresh controls after each remote command.
         for _ in 0..<16 {
-            if focused.exists {
-                let current = focused.identifier
-                if current == id {
-                    remote.press(.select)
-                    return
-                }
-                if current == "showPlayerControls" {
-                    remote.press(.right)
-                    continue
-                }
-                if let index = row.firstIndex(of: current) {
-                    remote.press(index < target ? .right : .left)
-                    continue
-                }
+            let targetButton = app.buttons[id]
+            if targetButton.exists && targetButton.hasFocus {
+                remote.press(.select)
+                return
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            if app.buttons["showPlayerControls"].exists {
+                remote.press(.right)
+            } else if let index = row.firstIndex(where: {
+                let button = app.buttons[$0]
+                return button.exists && button.hasFocus
+            }), index != target {
+                remote.press(index < target ? .right : .left)
+            } else {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
         }
         XCTFail("Remote could not activate \(id)")
     }
@@ -627,15 +625,17 @@ final class HouseholdJourney: XCTestCase {
         // fading so XCTest has a fresh interval to resolve and tap the button.
         if app.staticTexts["playbackReady"].exists {
             let toggle = preview ? "togglePreviewControls" : "togglePlayerControls"
-            waitForPhoneControlsToHide(toggle)
+            // Long guides can spend a full polling interval snapshotting
+            // offscreen rows. Dedicated fade checks keep their shorter limit.
+            waitForPhoneControlsToHide(toggle, timeout: 15)
         }
         phonePlayerControl(id, preview: preview).tap()
     }
 
-    private func waitForPhoneControlsToHide(_ toggle: String) {
+    private func waitForPhoneControlsToHide(_ toggle: String, timeout: TimeInterval = 6) {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Show controls"),
                                                object: app.buttons[toggle])
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: timeout), .completed,
                        "Expected idle controls to hide for \(toggle)")
     }
 
