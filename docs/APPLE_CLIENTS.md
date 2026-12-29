@@ -1,6 +1,6 @@
 # Apple viewer development
 
-The [SwiftUI targets](../apps/apple/project.yml) for iOS 17+ and tvOS 17+ share a [Swift package](../apps/apple/Shared/Package.swift). XcodeGen creates the project in [GitHub Actions](APPLE_RELEASES.md).
+The [iOS and tvOS apps](../apps/apple/project.yml) share a [Swift package](../apps/apple/Shared/Package.swift). [GitHub Actions](APPLE_RELEASES.md) builds both for OS 17 and later.
 
 ## Connect to the household server
 
@@ -18,7 +18,7 @@ On iPhone, tap the profile name for **Switch Profile**, **Profile**, **Settings*
 
 A missing profile or changed tier or PIN requirement stops playback. Defaults are English audio and a 12-hour clock. Automatic subtitles depend on the selected audio language and stay off for unknown audio.
 
-On iPhone, admin **Settings** opens to **Updates** with the installed build and a TestFlight link. **Profiles** manages the signed-in account’s profiles, including audience tiers and PIN resets. Connection details, quality and reconnect are under **Updates**. Reconnect validates the saved session and requires locked profiles to unlock again. Apple TV shows connection details and quality in Viewer Settings.
+On iPhone, admin **Settings** opens to **Updates** with the installed build and a TestFlight link. **Profiles** manages the signed-in account’s profiles, including audience tiers and PIN resets. Connection details, quality and reconnect are under **Updates**. Reconnect validates the saved session and requires locked profiles to unlock again. Apple TV shows build, connection and quality details in Viewer Settings.
 
 Backgrounding releases playback outside active picture-in-picture. Returning revalidates the account, profile and lineup. Paused playback stays paused. Complete required password changes on the web.
 
@@ -26,7 +26,7 @@ Backgrounding releases playback outside active picture-in-picture. Returning rev
 
 The guide requests 12 hours from `GET /api/guide` for the selected audience. Only live channels play. Each profile resumes its last successful tune or the first live channel in number order. A refresh stops playback if the channel disappears or goes off air.
 
-The iPhone guide has fixed channel labels and a horizontal time ruler. After fullscreen, it returns to the selected channel and live time. Larger text sizes use a stacked list. Apple TV shows program details beside the preview and a two-hour timeline.
+iPhone keeps channel labels fixed and stacks rows for larger text. Apple TV pins the clock and half-hour marks above a two-hour grid. Move the red outline between programs to read details without changing the preview. Select tunes the channel live in fullscreen.
 
 Ended programs are history only. Up Next skips commercials and resumed segments of the same show while keeping later reruns.
 
@@ -36,9 +36,9 @@ Next and Previous skip off-air channels and wrap in guide order. Preview and ful
 
 On iPhone, tap a channel or schedule row to tune the guide preview. Tap the video for controls. Tap **Fullscreen** or rotate to landscape to go fullscreen. Rotate back or close the player to return. Use **Picture in Picture** or go Home with automatic PiP enabled in iOS Settings.
 
-On Apple TV, select a channel for fullscreen. Press Select or a direction to show hidden controls. Play/Pause releases the stream or rejoins live. Back returns to the guide.
+On Apple TV, Up and Down change channels. Left and Right reveal controls or move between Play/Pause, Playback Options and Exit fullscreen. With controls hidden, Select pauses. Play/Pause releases the stream or rejoins live. Back steps out of menus, hides controls during playback, then returns to the guide.
 
-On both devices, controls fade after three seconds of inactivity during playback. Tuning a new channel or using a control restarts the timer. Pausing or opening Playback Options holds the controls. Captions remain visible.
+Controls fade after three idle seconds during playback. Tuning or interaction restarts the timer. Pausing or opening Playback Options keeps controls visible. Captions stay visible.
 
 MP4 (H.264/AAC stereo) and HLS capability checks cache for 24 hours. Retry if none succeed. Auto reuses this device's learned quality per server (initially 480p on iPhone or 720p on Apple TV). Manual selections persist. Ceilings range from 240p/360p to the decoder limit (1080p maximum).
 
@@ -46,7 +46,7 @@ A stalled playback clock triggers recovery after 15 seconds. Temporary failures 
 
 The viewer renews a channel lease and reports active playback to the Server Dashboard as **Mobile - iOS** or **TV - TVOS**. Direct media, HLS and subtitles use channel tokens on the connected HTTPS origin. For private certificates, a loopback-only relay verifies upstream HTTPS and keeps server tokens out of AVPlayer URLs. Channel changes and airing transitions clean up old leases. HLS seeks require the muxer’s program date. Sidecar and embedded text cues use source time.
 
-On iPhone, the compact player menu offers quality, audio tracks and subtitles. On both platforms, the player and Settings list Auto first, then manual limits from highest to lowest. Back dismisses TV Playback Options. The Quality heading shows the active Auto quality or manual ceiling. A checkmark identifies selected tracks. Quality changes preserve manual choices for the same file. Changing channels restores profile defaults.
+Playback Options offers quality, audio tracks and subtitles. Quality shows the active Auto resolution or manual ceiling. Both player and Settings list Auto first, then descending limits. Checkmarks identify selected tracks. Quality changes preserve track choices for the same file. Changing channels restores profile defaults.
 
 ## Differences from Android
 
@@ -58,4 +58,4 @@ On iPhone, the compact player menu offers quality, audio tracks and subtitles. O
 | Updates | Internal TestFlight handles installation. No APK updater. |
 | Device features | Verify PiP, sleep, rotation and remote controls independently of Android results. |
 
-The [work packages](APPLE_ROADMAP.md) separate implementation from physical acceptance. Do not infer Apple codec or certificate compatibility from browser WebKit or Android tests.
+See [work packages](APPLE_ROADMAP.md) for device acceptance.
