@@ -38,7 +38,7 @@ On iPhone, tap a channel or schedule row to tune the guide preview. Tap the vide
 
 On Apple TV, Up and Down change channels. Left and Right reveal controls or move between Play/Pause, Playback Options and Exit fullscreen. With controls hidden, Select pauses. Play/Pause releases the stream or rejoins live. Back steps out of menus, hides controls during playback, then returns to the guide.
 
-Controls fade after three idle seconds during playback. Tuning or interaction restarts the timer. Pausing or opening Playback Options keeps controls visible. Captions stay visible.
+Controls fade after three idle seconds during playback. Tuning or interaction restarts the timer. Pausing keeps controls visible. On Apple TV, Playback Options replaces the strip until dismissed. Captions stay visible.
 
 MP4 (H.264/AAC stereo) and HLS capability checks cache for 24 hours. Retry if none succeed. Auto reuses this device's learned quality per server (initially 480p on iPhone or 720p on Apple TV). Manual selections persist. Ceilings range from 240p/360p to the decoder limit (1080p maximum).
 

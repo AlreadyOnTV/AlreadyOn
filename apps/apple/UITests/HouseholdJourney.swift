@@ -94,7 +94,9 @@ final class HouseholdJourney: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.1)
             }
         }
-        XCTFail("Remote could not activate \(id)")
+        let current = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        let actual = current.exists ? current.identifier : "none"
+        XCTFail("Remote could not activate \(id), found \(actual)")
     }
 
     private func assertNoWhiteOverlay(file: StaticString = #filePath, line: UInt = #line) {
@@ -262,7 +264,9 @@ final class HouseholdJourney: XCTestCase {
         activate("playbackQualityHeading")
         waitForFocus("quality-0")
         XCTAssertTrue(find("quality-0").isSelected)
+        XCTAssertFalse(app.buttons["playPause"].exists)
         XCTAssertFalse(app.buttons["showPlayerControls"].waitForExistence(timeout: 4))
+        waitForFocus("quality-0")
         remote.press(.menu)
         waitForFocus("playbackQualityHeading")
         remote.press(.menu)

@@ -162,13 +162,13 @@ struct PlayerView: View {
                 Button(action: togglePause) {
                     Color.clear.frame(width: 64, height: 64).contentShape(Rectangle())
                 }
-                .buttonStyle(TVRemoteButtonStyle(hidden: true))
+                .buttonStyle(TVRemoteButtonStyle(highlighted: false))
                 .focusEffectDisabled()
                 .accessibilityLabel("Pause")
                 .accessibilityHint("Press Left or Right to show controls")
                 .accessibilityIdentifier("showPlayerControls")
                 .focused($focused, equals: .reveal)
-                .onMoveCommand(perform: moveRemote)
+                .onMoveCommand { moveRemote($0, from: .reveal) }
             }
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
@@ -192,8 +192,8 @@ struct PlayerView: View {
                     renewControlsTimeout()
                 }
                 .accessibilityAddTraits(.isModal)
-                .padding(.trailing, 104)
-                .padding(.bottom, 108)
+                .padding(.trailing, 32)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
@@ -225,23 +225,27 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    private var tvControlsVisible: Bool { showingControls && model.resumeState != .offline }
+    // Mount only one set of remote targets at a time. A disabled strip
+    // behind the menu can leave tvOS without a target on dismissal.
+    private var tvControlsVisible: Bool { showingControls && !options && model.resumeState != .offline }
 
-    // A hidden strip consumes the first horizontal move. Vertical commands
-    // always tune, including while the video alone owns remote focus.
-    private func moveRemote(_ direction: MoveCommandDirection) {
+    // Route each press from its originating button. The focus engine can
+    // already be updating FocusState by the time a move handler runs.
+    private func moveRemote(_ direction: MoveCommandDirection, from source: Control) {
         guard !options, model.resumeState == .ready else { return }
-        let wasVisible = showingControls
         returningFromOptions = false
         revealControls()
         switch direction {
         case .up, .down:
             model.stepChannel(direction == .up ? -1 : 1)
-        case .left where wasVisible:
-            let canPause = model.isPaused || playback.state == .playing
-            focused = !canPause || (focused == .back && !model.isPaused) ? .options : .playPause
-        case .right where wasVisible:
-            focused = focused == .playPause && !model.isPaused ? .options : .back
+        case .left where source == .back:
+            focused = model.isPaused ? .playPause : .options
+        case .left where source == .options:
+            if playback.state == .playing { focused = .playPause }
+        case .right where source == .playPause:
+            focused = model.isPaused ? .back : .options
+        case .right where source == .options:
+            focused = .back
         default: break
         }
     }
@@ -263,17 +267,11 @@ struct PlayerView: View {
                 settings
                 closeButton
             }
-            .buttonStyle(TVRemoteButtonStyle())
             .focusEffectDisabled()
-            .onMoveCommand(perform: moveRemote)
-            .disabled(options)
-            .accessibilityHidden(options)
-            .task(id: options) {
-                // The menu can close before tvOS registers the re-enabled
-                // strip. Restore after layout and leave Retry in charge on failure.
-                guard !options, returningFromOptions else { return }
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard returningFromOptions, model.resumeState == .ready else { return }
+            .task {
+                // Restore the invoking button once it is back in the hierarchy.
+                await Task.yield()
+                guard !Task.isCancelled, returningFromOptions, model.resumeState == .ready else { return }
                 if case .failed = playback.state { return }
                 focused = .options
             }
@@ -405,7 +403,9 @@ struct PlayerView: View {
         Button(action: closePlayer) { Image(systemName: "viewfinder") }
             .accessibilityLabel("Exit fullscreen")
             .accessibilityIdentifier("closePlayer")
+            .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .back))
             .focused($focused, equals: .back)
+            .onMoveCommand { moveRemote($0, from: .back) }
         #else
         Button(action: closePlayer) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
             .accessibilityLabel("Return to guide")
@@ -465,7 +465,9 @@ struct PlayerView: View {
         .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
         .accessibilityIdentifier(isInlinePreview ? "previewPlayPause" : "playPause")
         #if os(tvOS)
+        .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .playPause))
         .focused($focused, equals: .playPause)
+        .onMoveCommand { moveRemote($0, from: .playPause) }
         #endif
     }
 
@@ -487,16 +489,21 @@ struct PlayerView: View {
             renewControlsTimeout()
             options = true
         } label: {
+            #if os(tvOS)
+            VStack(spacing: 4) {
+                ForEach(0..<3) { _ in Circle().frame(width: 7, height: 7) }
+            }
+            #else
             Image(systemName: "ellipsis")
-                #if os(tvOS)
-                .rotationEffect(.degrees(90))
-                #endif
+            #endif
         }
         .disabled(model.isPaused || model.resumeState != .ready)
         .accessibilityLabel("Playback options")
         .accessibilityIdentifier(isInlinePreview ? "previewPlaybackOptions" : "playbackOptions")
         #if os(tvOS)
+        .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .options))
         .focused($focused, equals: .options)
+        .onMoveCommand { moveRemote($0, from: .options) }
         #else
         .popover(isPresented: $options, arrowEdge: .bottom) {
             PlayerOptions(playback: playback)
@@ -587,8 +594,7 @@ private struct LiveProgramTime: View {
 // A fixed target keeps focus geometry independent of the symbol and avoids
 // native button chrome when the controls disappear.
 private struct TVRemoteButtonStyle: ButtonStyle {
-    var hidden = false
-    @Environment(\.isFocused) private var focused
+    let highlighted: Bool
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -598,7 +604,7 @@ private struct TVRemoteButtonStyle: ButtonStyle {
             .frame(width: 80, height: 80)
             .contentShape(Rectangle())
             .overlay {
-                if focused && !hidden { Rectangle().strokeBorder(.white, lineWidth: 3) }
+                if highlighted { Rectangle().strokeBorder(.white, lineWidth: 3) }
             }
             .opacity(enabled && !configuration.isPressed ? 1 : 0.5)
     }
