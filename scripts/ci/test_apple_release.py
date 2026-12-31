@@ -215,7 +215,7 @@ class TestFlightTests(unittest.TestCase):
         self.assertIn('queue: max', workflow)
         apple_jobs = workflow.split('  simulator:\n', 1)[1].split('  summary:\n', 1)[0]
         simulator, distribution = apple_jobs.split('  distribute:\n', 1)
-        self.assertIn('DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer', workflow)
+        self.assertIn('DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer', workflow)
         self.assertIn('    runs-on: xcode-27\n', simulator)
         self.assertIn('    runs-on: xcode-27\n', distribution)
         self.assertIn('AlreadyOnPhone', simulator)
