@@ -74,9 +74,10 @@ func (l *Logger) SetOutput(out io.Writer) {
 }
 
 func (l *Logger) logf(level Level, format string, args ...any) {
-	entry := Entry{Time: time.Now(), Level: level, Message: fmt.Sprintf(format, args...)}
+	message := fmt.Sprintf(format, args...)
 
 	l.mu.Lock()
+	entry := Entry{Time: time.Now(), Level: level, Message: message}
 	l.buf = append(l.buf, entry)
 	if len(l.buf) > l.capacity {
 		l.buf = l.buf[len(l.buf)-l.capacity:]
@@ -103,19 +104,30 @@ func (l *Logger) Fatal(format string, args ...any) {
 // Entries returns up to limit of the most recent entries whose level is
 // in levels (all levels, if levels is empty), oldest-first.
 func (l *Logger) Entries(levels []Level, limit int) []Entry {
+	entries, _ := l.EntriesThrough(levels, limit, time.Time{})
+	return entries
+}
+
+// EntriesThrough finds the latest matching entries up to the inclusive cutoff,
+// oldest-first. A zero cutoff captures the current time with the log window so
+// a paused viewer can reuse it when changing levels.
+func (l *Logger) EntriesThrough(levels []Level, limit int, through time.Time) ([]Entry, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	if through.IsZero() {
+		through = time.Now()
+	}
 	var matched []Entry
 	for _, e := range l.buf {
-		if len(levels) == 0 || levelIn(e.Level, levels) {
+		if !e.Time.After(through) && (len(levels) == 0 || levelIn(e.Level, levels)) {
 			matched = append(matched, e)
 		}
 	}
 	if limit > 0 && len(matched) > limit {
 		matched = matched[len(matched)-limit:]
 	}
-	return matched
+	return matched, through
 }
 
 // StartHeartbeat runs in the background, checking every checkInterval

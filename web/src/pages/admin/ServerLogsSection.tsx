@@ -3,7 +3,7 @@
 // of simulated local state. Polls on an interval rather than a
 // websocket/SSE stream — simple, and plenty "live" at this line volume.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { getLogs, type LogEntry, type LogLevel } from "../../api/client";
+import { getLogs, type LogLevel, type LogsResponse } from "../../api/client";
 import { isBusy, useStartupStatus } from "../../status/useStartupStatus";
 import { phaseLabel, progressCounts } from "../../status/phaseText";
 import "./ServerLogsSection.css";
@@ -16,6 +16,8 @@ const HISTORY_LIMIT = LINE_LIMIT_OPTIONS[LINE_LIMIT_OPTIONS.length - 1];
 // is visible as it happens; slow when idle, where a change is rare.
 const BUSY_POLL_INTERVAL_MS = 1000;
 const IDLE_POLL_INTERVAL_MS = 3000;
+
+type LogWindow = LogsResponse & { levelsKey: string };
 
 // Date and time occupy two rows in one narrow column, leaving log messages room.
 function formatTime(iso: string, timeZone: string): { date: string; time: string } {
@@ -37,12 +39,11 @@ function formatTime(iso: string, timeZone: string): { date: string; time: string
 export default function ServerLogsSection() {
   const viewer = useRef<HTMLDivElement>(null);
   const resizePausedWindow = useRef(false);
-  const [entries, setEntries] = useState<LogEntry[]>([]);
-  const [timeZone, setTimeZone] = useState("America/New_York");
+  const [logWindow, setLogWindow] = useState<LogWindow | null>(null);
   const [levels, setLevels] = useState<Set<LogLevel>>(new Set(ALL_LEVELS));
   const [limit, setLimit] = useState(DEFAULT_LIMIT);
-  const [pausedEntries, setPausedEntries] = useState<LogEntry[] | null>(null);
-  const paused = pausedEntries !== null;
+  const [pausedWindow, setPausedWindow] = useState<LogWindow | null>(null);
+  const paused = pausedWindow !== null;
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   // Entries at or before this time (ms) are hidden. Only this page forgets
@@ -50,23 +51,25 @@ export default function ServerLogsSection() {
   const [clearedThrough, setClearedThrough] = useState<number | null>(null);
   const { status, recheck } = useStartupStatus();
   const busy = status !== null && isBusy(status);
+  const pollInterval = paused ? 0 : busy ? BUSY_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
 
   const levelsKey = ALL_LEVELS.filter((l) => levels.has(l)).join(",");
 
   useEffect(() => {
-    if (paused) return;
+    // Empty selections display nothing. The original paused window is already
+    // available, and any other paused selection needs exactly one anchored fetch.
+    if (!levelsKey || pausedWindow?.levelsKey === levelsKey) return;
 
     const controller = new AbortController();
     let request = 0;
     let applied = 0;
     const poll = () => {
       const sequence = ++request;
-      getLogs(levelsKey ? (levelsKey.split(",") as LogLevel[]) : [], HISTORY_LIMIT, controller.signal)
+      getLogs(levelsKey.split(",") as LogLevel[], HISTORY_LIMIT, controller.signal, pausedWindow?.through)
         .then((data) => {
           if (!controller.signal.aborted && sequence > applied) {
             applied = sequence;
-            setEntries(data.entries);
-            if (data.timeZone) setTimeZone(data.timeZone);
+            setLogWindow({ ...data, levelsKey });
             setError(null);
           }
         })
@@ -77,18 +80,19 @@ export default function ServerLogsSection() {
           }
         });
       // While idle this is how a later refresh gets noticed and sped up.
-      if (!busy) recheck();
+      if (pollInterval === IDLE_POLL_INTERVAL_MS) recheck();
     };
 
     poll();
-    const id = window.setInterval(poll, busy ? BUSY_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS);
+    const id = pollInterval === 0 ? undefined : window.setInterval(poll, pollInterval);
     return () => {
       controller.abort();
       window.clearInterval(id);
     };
-  }, [paused, levelsKey, busy, recheck]);
+  }, [pausedWindow, levelsKey, pollInterval, recheck]);
 
   const toggleLevel = (level: LogLevel) => {
+    setError(null);
     setLevels((prev) => {
       const next = new Set(prev);
       if (next.has(level)) {
@@ -102,8 +106,13 @@ export default function ServerLogsSection() {
 
   // Keep the entire fetched window so a resize can reveal older lines
   // without requesting a new window whose last entry has moved.
-  const history = pausedEntries ?? entries;
-  const visibleEntries = (clearedThrough === null ? history : history.filter((e) => !(Date.parse(e.time) <= clearedThrough))).slice(-limit);
+  const history = pausedWindow && (pausedWindow.levelsKey === levelsKey || pausedWindow.through !== logWindow?.through)
+    ? pausedWindow
+    : logWindow;
+  const timeZone = history?.timeZone || "America/New_York";
+  const visibleEntries = (history?.entries ?? [])
+    .filter((e) => levels.has(e.level) && (clearedThrough === null || !(Date.parse(e.time) <= clearedThrough)))
+    .slice(-limit);
 
   useLayoutEffect(() => {
     const element = viewer.current;
@@ -116,7 +125,7 @@ export default function ServerLogsSection() {
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
-  }, [entries, paused, clearedThrough, limit, levelsKey]);
+  }, [history, paused, clearedThrough, limit, levelsKey]);
 
   useLayoutEffect(() => {
     if (!resizePausedWindow.current) return;
@@ -128,6 +137,11 @@ export default function ServerLogsSection() {
   const handleClear = () => {
     const newest = Date.parse(visibleEntries[visibleEntries.length - 1].time);
     if (!Number.isNaN(newest)) setClearedThrough(newest);
+  };
+
+  const togglePause = () => {
+    if (paused) setLogWindow(history);
+    setPausedWindow(paused ? null : logWindow);
   };
 
   const handleCopy = async () => {
@@ -152,6 +166,7 @@ export default function ServerLogsSection() {
               key={level}
               type="button"
               className={"log-level-chip" + (levels.has(level) ? " log-level-chip-active" : "")}
+              aria-pressed={levels.has(level)}
               onClick={() => toggleLevel(level)}
             >
               {level}
@@ -169,7 +184,7 @@ export default function ServerLogsSection() {
               </option>
             ))}
           </select>
-          <button className="admin-btn admin-btn-secondary" onClick={() => setPausedEntries(paused ? null : entries)}>
+          <button className="admin-btn admin-btn-secondary" disabled={!logWindow} onClick={togglePause}>
             {paused ? "Resume" : "Pause"}
           </button>
           <button className="admin-btn admin-btn-secondary" onClick={handleCopy} disabled={visibleEntries.length === 0}>
@@ -211,7 +226,7 @@ export default function ServerLogsSection() {
         </div>
       </div>
 
-      {paused && <p className="log-viewer-paused-hint">Paused — new log entries aren't being fetched.</p>}
+      {paused && <p className="log-viewer-paused-hint">Paused at the last update. Level filters apply to that point in time.</p>}
     </div>
   );
 }

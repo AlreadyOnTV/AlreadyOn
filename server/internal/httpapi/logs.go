@@ -24,19 +24,32 @@ type logEntryResponse struct {
 type logsResponse struct {
 	// TimeZone is the server's IANA zone; the viewer shows entries in it.
 	TimeZone string             `json:"timeZone"`
+	Through  string             `json:"through"`
 	Entries  []logEntryResponse `json:"entries"`
 }
 
-// handleLogs serves the most recent in-memory log entries for the admin
-// log viewer: GET /api/logs?levels=warn,error&limit=100. Both query
-// params are optional; an invalid or missing levels list means "all
-// levels", and limit falls back to defaultLogsLimit.
+// handleLogs applies the selected levels and optional pause cutoff before taking
+// the newest entries, so older matching entries can fill the viewer's window.
 func handleLogs(w http.ResponseWriter, r *http.Request) {
-	levels := parseLevels(r.URL.Query().Get("levels"))
-	limit := parseLimit(r.URL.Query().Get("limit"))
+	query := r.URL.Query()
+	levels := parseLevels(query.Get("levels"))
+	limit := parseLimit(query.Get("limit"))
+	var through time.Time
+	if raw := query.Get("through"); raw != "" {
+		var err error
+		through, err = time.Parse(time.RFC3339Nano, raw)
+		if err != nil || through.IsZero() {
+			http.Error(w, "invalid log cutoff", http.StatusBadRequest)
+			return
+		}
+	}
 
-	entries := logging.Entries(levels, limit)
-	resp := logsResponse{TimeZone: time.Local.String(), Entries: make([]logEntryResponse, 0, len(entries))}
+	entries, through := logging.Default.EntriesThrough(levels, limit, through)
+	resp := logsResponse{
+		TimeZone: time.Local.String(),
+		Through:  through.UTC().Format(time.RFC3339Nano),
+		Entries:  make([]logEntryResponse, 0, len(entries)),
+	}
 	for _, e := range entries {
 		resp.Entries = append(resp.Entries, logEntryResponse{
 			Time:    e.Time.In(time.Local).Format(time.RFC3339Nano),

@@ -885,12 +885,18 @@ paths:
           example: warn,error
         - name: limit
           in: query
-          description: Maximum entries to return (most recent first).
+          description: Maximum entries to keep after filtering. The newest matches are returned in chronological order.
           schema:
             type: integer
             minimum: 1
             maximum: 1000
             default: 100
+        - name: through
+          in: query
+          description: Inclusive timestamp cutoff. Reuse the cutoff from a previous response to change levels in a paused view.
+          schema:
+            type: string
+            format: date-time
       responses:
         "200":
           description: Matching log entries
@@ -898,6 +904,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LogsResponse"
+        "400":
+          description: Invalid timestamp cutoff
 
   /api/channels:
     get:
@@ -4472,6 +4480,10 @@ components:
           type: string
           description: The server's IANA time zone (the TZ environment variable, default America/New_York). Entry times carry that zone's offset, daylight saving included.
           example: America/New_York
+        through:
+          type: string
+          format: date-time
+          description: The cutoff used for this response, captured with the log window when omitted from the request.
         entries:
           type: array
           items:
