@@ -284,7 +284,7 @@ func (g *Governor) canAdmitLocked(prio int) bool {
 }
 
 // SetTask names the actual claimed work, after the queue has supplied a job.
-// It does not log per item; the next pool adjustment includes these counts.
+// Counts are included when a change in the pool's limiting reason is logged.
 func (t *Ticket) SetTask(name string) {
 	t.g.mu.Lock()
 	t.task = name
@@ -484,7 +484,6 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		g.mu.Lock()
 		g.cpu = util
 		previousLimit := g.limitLocked(PriorityLow)
-		previousTarget := g.targetLocked(PriorityLow)
 		// Attribute measured subprocess CPU before checking the external-pressure
 		// threshold. Unclassified Go/SQLite work remains protected demand.
 		own := g.charged.Seconds() / max(elapsed.Seconds(), .001)
@@ -501,16 +500,15 @@ func (g *Governor) Run(ctx context.Context, read Reader, every time.Duration) {
 		g.updateWorkloadsLocked(cur, protected, own, elapsed, swapLimited, allowBusyDisk, ownDisk)
 		g.applyLocked()
 		g.signalLocked()
-		next, reason := g.targetLocked(PriorityLow), g.limitLocked(PriorityLow)
-		report := next != previousTarget || previousLimit != reason
-		work := ""
-		if report {
-			work = g.workSummaryLocked()
+		reason := g.limitLocked(PriorityLow)
+		// Routine concurrency can change every sample as CPU headroom fluctuates.
+		if reason == previousLimit {
+			g.mu.Unlock()
+			continue
 		}
+		next, work := g.targetLocked(PriorityLow), g.workSummaryLocked()
 		g.mu.Unlock()
-		if report {
-			logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (busy disk allowed: %t, background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, allowBusyDisk, ownDisk, cur.NetworkMbps, reasonLabel(reason))
-		}
+		logging.Info("%s: allowed concurrency %d of %d; claimed work: %s; host CPU %.0f%% (protected %.0f%%), disk %.0f%% (busy disk allowed: %t, background reads dominant: %t), network %.1f Mbps; limit: %s", poolName, next, g.max, work, util, protected, cur.DiskUtil, allowBusyDisk, ownDisk, cur.NetworkMbps, reasonLabel(reason))
 	}
 }
 

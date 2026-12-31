@@ -1,4 +1,7 @@
 import XCTest
+#if os(tvOS)
+import UIKit
+#endif
 
 // Most journeys start with seeded form values. Manual journeys enter them
 // through the same UI while requests stay in the simulator's URLProtocol.
@@ -51,6 +54,8 @@ final class HouseholdJourney: XCTestCase {
     }
 
     #if os(tvOS)
+    private let tvPlayerControlOrder = ["playPause", "playbackOptions", "closePlayer"]
+
     private func waitForFocus(_ id: String) {
         let element = app.descendants(matching: .any)[id]
         if element.exists && element.hasFocus { return }
@@ -64,35 +69,61 @@ final class HouseholdJourney: XCTestCase {
     }
 
     private func activateTVPlayerControl(_ id: String) {
-        let row = ["closePlayer", "previousChannel", "nextChannel", "playPause",
-                   "toggleMute", "playbackOptions", "hidePlayerControls"]
+        let row = tvPlayerControlOrder
         guard let target = row.firstIndex(of: id) else {
             XCTFail("Unknown player control \(id)")
             return
         }
         let remote = XCUIRemote.shared
-        let focused = app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
-        // Read the actual remote focus before each press. A simulator snapshot
-        // can outlast the overlay, so the next direction may just reveal it again.
+        // XCTest can bind firstMatch to a particular button, even after a
+        // fade removes it. Query fresh controls after each remote command.
         for _ in 0..<16 {
-            if focused.exists {
-                let current = focused.identifier
-                if current == id {
-                    remote.press(.select)
-                    return
-                }
-                if current == "showPlayerControls" {
-                    remote.press(.right)
-                    continue
-                }
-                if let index = row.firstIndex(of: current) {
-                    remote.press(index < target ? .right : .left)
-                    continue
-                }
+            let targetButton = app.buttons[id]
+            if targetButton.exists && targetButton.hasFocus {
+                remote.press(.select)
+                return
             }
-            Thread.sleep(forTimeInterval: 0.1)
+            if app.buttons["showPlayerControls"].exists {
+                remote.press(.right)
+            } else if let index = row.firstIndex(where: {
+                let button = app.buttons[$0]
+                return button.exists && button.hasFocus
+            }), index != target {
+                remote.press(index < target ? .right : .left)
+            } else {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
         }
-        XCTFail("Remote could not activate \(id)")
+        let current = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        let actual = current.exists ? current.identifier : "none"
+        XCTFail("Remote could not activate \(id), found \(actual)")
+    }
+
+    private func assertNoWhiteOverlay(file: StaticString = #filePath, line: UInt = #line) {
+        // The synthetic testsrc2 movie is saturated color bars. A translucent
+        // white focus plate raises all three channels across most of the frame.
+        let screenshot = XCUIScreen.main.screenshot()
+        guard let image = screenshot.image.cgImage,
+              let context = CGContext(data: nil, width: 32, height: 18, bitsPerComponent: 8,
+                                      bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let data = context.data else {
+            XCTFail("Could not sample fullscreen video", file: file, line: line)
+            return
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 18))
+        let rgb = data.assumingMemoryBound(to: UInt8.self)
+        let washedOut = stride(from: 0, to: 32 * 18 * 4, by: 4).filter { offset in
+            min(rgb[offset], rgb[offset + 1], rgb[offset + 2]) > 150
+        }
+        XCTAssertLessThan(washedOut.count, 32 * 18 / 3, "White overlay after controls hid", file: file, line: line)
+    }
+
+    private func waitForTVControlsToHide() {
+        XCTAssertTrue(app.buttons["showPlayerControls"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["playPause"].waitForNonExistence(timeout: 3))
+        waitForFocus("showPlayerControls")
+        assertNoWhiteOverlay()
     }
     #endif
 
@@ -164,19 +195,32 @@ final class HouseholdJourney: XCTestCase {
 
     func testSavedSessionLongGuideRestoresRemoteFocusAfterChannelChange() {
         waitForFocus("channel-130")
+        let clock = find("guideClock")
+        let ruler = find("guideTimeline")
+        XCTAssertTrue(clock.label.contains(":"))
+        XCTAssertGreaterThanOrEqual(ruler.label.filter { $0 == ":" }.count, 4)
+        XCTAssertFalse(app.staticTexts["Channel Guide"].exists)
+        XCTAssertFalse(app.staticTexts["appBuild"].exists)
+        let clockFrame = clock.frame
+        let rulerFrame = ruler.frame
+        XCTAssertEqual(clockFrame.midY, rulerFrame.midY, accuracy: 4)
+        XCTAssertLessThan(clockFrame.maxX, rulerFrame.minX)
         // Browsing past off-air rows must leave the preview selection alone.
         XCUIRemote.shared.press(.down)
         waitForFocus("channel-148")
         XCTAssertFalse(find("channel-148").isSelected)
+        XCTAssertEqual(clock.frame.midY, clockFrame.midY, accuracy: 1)
+        XCTAssertEqual(ruler.frame, rulerFrame)
         XCUIRemote.shared.press(.up)
         waitForFocus("channel-130")
         XCTAssertTrue(find("channel-130").isSelected)
         activate("channel-130")
         waitForChannel(130)
-        // Channels 131–147 are off air, so Next moves beyond the visible rows.
-        activateTVPlayerControl("nextChannel")
+        // Down steps to the next live channel even if the strip is hidden.
+        waitForTVControlsToHide()
+        XCUIRemote.shared.press(.down)
         waitForChannel(148)
-        XCUIRemote.shared.press(.menu)
+        activateTVPlayerControl("closePlayer")
         waitForFocus("channel-148")
         XCTAssertTrue(find("channel-148").isSelected)
     }
@@ -185,33 +229,49 @@ final class HouseholdJourney: XCTestCase {
         openFirstChannel()
         waitForChannel(101)
         let remote = XCUIRemote.shared
-        XCTAssertTrue(app.buttons["showPlayerControls"].waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["closePlayer"].waitForNonExistence(timeout: 3))
-        waitForFocus("showPlayerControls")
+        waitForTVControlsToHide()
+        // The hidden focus target must not cover the entire video surface.
+        let reveal = app.buttons["showPlayerControls"].frame
+        XCTAssertGreaterThan(reveal.width, 0)
+        XCTAssertGreaterThan(reveal.height, 0)
+        XCTAssertLessThan(reveal.width, app.frame.width / 2)
+        XCTAssertLessThan(reveal.height, app.frame.height / 2)
+        remote.press(.right)
+        waitForFocus("playPause")
+        remote.press(.right)
+        waitForFocus("playbackOptions")
         remote.press(.right)
         waitForFocus("closePlayer")
-        XCTAssertEqual(app.buttons["closePlayer"].label, "Return to guide")
-        remote.press(.playPause)
+        XCTAssertEqual(app.buttons["closePlayer"].label, "Exit fullscreen")
+        // Back first hides the controls. Select on the hidden surface pauses.
+        remote.press(.menu)
+        waitForTVControlsToHide()
+        remote.press(.select)
         XCTAssertEqual(find("playbackPaused").label, "Paused")
         XCTAssertEqual(find("playPause").label, "Rejoin live")
+        let stripIDs = tvPlayerControlOrder + ["previousChannel", "nextChannel", "toggleMute", "hidePlayerControls"]
+        let controls = app.buttons.matching(NSPredicate(format: "identifier IN %@", argumentArray: [stripIDs]))
+        XCTAssertEqual(controls.allElementsBoundByIndex.map(\.identifier), tvPlayerControlOrder)
+        let time = find("liveProgramTime")
+        XCTAssertTrue(time.label.contains(" / "))
+        XCTAssertLessThan(find("playPause").frame.midX, time.frame.midX)
+        XCTAssertLessThan(time.frame.midX, find("playbackOptions").frame.midX)
         XCTAssertFalse(find("playbackOptions").isEnabled)
         XCTAssertFalse(app.buttons["showPlayerControls"].waitForExistence(timeout: 4))
         remote.press(.playPause)
         waitForChannel(101)
-        XCTAssertEqual(app.buttons["playPause"].label, "Pause")
-        activateTVPlayerControl("toggleMute")
-        XCTAssertEqual(app.buttons["toggleMute"].label, "Unmute")
-        activateTVPlayerControl("playbackOptions")
+        openPlaybackOptions()
+        activate("playbackQualityHeading")
         waitForFocus("quality-0")
         XCTAssertTrue(find("quality-0").isSelected)
+        XCTAssertFalse(app.buttons["playPause"].exists)
+        XCTAssertFalse(app.buttons["showPlayerControls"].waitForExistence(timeout: 4))
+        waitForFocus("quality-0")
         remote.press(.menu)
-        activateTVPlayerControl("hidePlayerControls")
-        waitForFocus("showPlayerControls")
-        XCTAssertFalse(app.buttons["closePlayer"].exists)
-        remote.press(.select)
-        waitForFocus("closePlayer")
-        XCTAssertEqual(app.buttons["toggleMute"].label, "Unmute")
-        waitForChannel(101)
+        waitForFocus("playbackQualityHeading")
+        remote.press(.menu)
+        waitForFocus("playbackOptions")
+        waitForTVControlsToHide()
         remote.press(.menu)
         waitForFocus("channel-101")
     }
@@ -228,6 +288,7 @@ final class HouseholdJourney: XCTestCase {
     func testSavedSessionRemoteViewerSettingsAndReconnect() {
         _ = find("playbackReady")
         openRemoteSettings()
+        XCTAssertTrue(find("appBuild").label.contains("Version"))
         XCTAssertEqual(find("settingsServer").label, "Household")
         XCTAssertEqual(find("settingsOrigin").label, "https://fixture.alreadyon.test")
         XCTAssertEqual(find("settingsProfile").label, "Family")
@@ -364,10 +425,14 @@ final class HouseholdJourney: XCTestCase {
             XCUIRemote.shared.press(.down)
         }
         activate("channel-101")
+        let player = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR identifier == %@", "playPause", "showPlayerControls")
+        ).firstMatch
+        XCTAssertTrue(player.waitForExistence(timeout: 15))
         #else
         openPhoneFullscreen()
-        #endif
         _ = find("closePlayer")
+        #endif
     }
 
     func testWatchHouseholdChannel() {
@@ -382,24 +447,22 @@ final class HouseholdJourney: XCTestCase {
         openPhoneFullscreen()
         #else
         openFirstChannel()
-        // Wait for fullscreen playback before Back. The Close button can be
-        // in the accessibility tree while the cover is still presenting.
+        // Wait for the first fullscreen presentation before exiting it.
         waitForChannel(101)
-        XCUIRemote.shared.press(.menu)
+        activateTVPlayerControl("closePlayer")
         waitForFocus("channel-101")
         XCUIRemote.shared.press(.down)
         activate("channel-102")
-        _ = find("closePlayer")
         #endif
         // The current channel label gets this identifier only after the
         // replacement item starts playing. Check both directions and wrap.
         waitForChannel(102)
         #if os(tvOS)
-        activateTVPlayerControl("nextChannel")
+        XCUIRemote.shared.press(.down)
         waitForChannel(103)
-        activateTVPlayerControl("nextChannel")
+        XCUIRemote.shared.press(.down)
         waitForChannel(101)
-        activateTVPlayerControl("previousChannel")
+        XCUIRemote.shared.press(.up)
         #else
         tapPhonePlayerControl("nextChannel")
         waitForChannel(103)
@@ -412,7 +475,7 @@ final class HouseholdJourney: XCTestCase {
         tapPhonePlayerControl("closePlayer")
         _ = find("channel-103")
         #else
-        XCUIRemote.shared.press(.menu)
+        activateTVPlayerControl("closePlayer")
         waitForFocus("channel-103")
         #endif
     }
@@ -420,7 +483,7 @@ final class HouseholdJourney: XCTestCase {
     private func openPlaybackOptions() {
         #if os(tvOS)
         activateTVPlayerControl("playbackOptions")
-        _ = find("quality-0")
+        waitForFocus("playbackQualityHeading")
         #else
         tapPhonePlayerControl("playbackOptions")
         _ = find("playbackQualityHeading")
@@ -431,10 +494,28 @@ final class HouseholdJourney: XCTestCase {
         openPlaybackOptions()
         let target = app.descendants(matching: .any)[id]
         #if os(tvOS)
-        // Decoder support determines the number of quality rows above Audio.
-        for _ in 0..<14 {
-            if target.exists && target.hasFocus { break }
-            XCUIRemote.shared.press(.down)
+        let audio = id.hasPrefix("audio-") || id == "profileAudio"
+        let remote = XCUIRemote.shared
+        remote.press(.down)
+        waitForFocus("playbackAudioHeading")
+        if !audio { remote.press(.down) }
+        activate(audio ? "playbackAudioHeading" : "playbackSubtitleHeading")
+        _ = find(id)
+        let rows = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ OR identifier == %@",
+            audio ? "audio-" : "subtitle-", audio ? "profileAudio" : "subtitlesOff"
+        )).allElementsBoundByIndex
+        guard let desired = rows.firstIndex(where: { $0.identifier == id }) else {
+            XCTFail("Could not find track choice \(id)")
+            return
+        }
+        // Reopening a submenu starts on the current track. Off may be above it.
+        let current = rows.firstIndex(where: { $0.isSelected }) ?? rows.startIndex
+        waitForFocus(rows[current].identifier)
+        let step = current < desired ? 1 : -1
+        for index in stride(from: current, to: desired, by: step) {
+            remote.press(step == 1 ? .down : .up)
+            waitForFocus(rows[index + step].identifier)
         }
         #else
         activate(id.hasPrefix("audio-") || id == "profileAudio" ? "playbackAudioHeading" : "playbackSubtitleHeading")
@@ -483,26 +564,24 @@ final class HouseholdJourney: XCTestCase {
         waitForChannel(101)
         openPlaybackOptions()
         XCTAssertEqual(find("playbackQualityHeading").label, "Quality (Auto 240p)")
+        activate("playbackQualityHeading")
         #if os(tvOS)
         let manualChoice = "quality-360"
         moveRemoteThroughQualityOptions("quality")
         #else
-        activate("playbackQualityHeading")
         // Check every row in accessibility order, then select the first manual
         // option, which is visible without scrolling the compact popover.
         let manualChoice = assertDefaultQualityOrder("quality")[1]
         #endif
-        let manualLabel = find(manualChoice).label
+        let option = find(manualChoice)
+        let manualLabel = option.label
         activate(manualChoice)
-        let heading = app.descendants(matching: .any)["playbackQualityHeading"]
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: heading)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+        XCTAssertTrue(option.waitForNonExistence(timeout: 10))
         waitForChannel(101)
         openPlaybackOptions()
         XCTAssertEqual(find("playbackQualityHeading").label, "Quality (\(manualLabel))")
-        #if os(iOS)
         activate("playbackQualityHeading")
-        #else
+        #if os(tvOS)
         waitForFocus(manualChoice)
         #endif
         XCTAssertTrue(find(manualChoice).isSelected)
@@ -550,15 +629,17 @@ final class HouseholdJourney: XCTestCase {
         // fading so XCTest has a fresh interval to resolve and tap the button.
         if app.staticTexts["playbackReady"].exists {
             let toggle = preview ? "togglePreviewControls" : "togglePlayerControls"
-            waitForPhoneControlsToHide(toggle)
+            // Long guides can spend a full polling interval snapshotting
+            // offscreen rows. Dedicated fade checks keep their shorter limit.
+            waitForPhoneControlsToHide(toggle, timeout: 15)
         }
         phonePlayerControl(id, preview: preview).tap()
     }
 
-    private func waitForPhoneControlsToHide(_ toggle: String) {
+    private func waitForPhoneControlsToHide(_ toggle: String, timeout: TimeInterval = 6) {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Show controls"),
                                                object: app.buttons[toggle])
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: timeout), .completed,
                        "Expected idle controls to hide for \(toggle)")
     }
 
@@ -789,7 +870,7 @@ final class HouseholdJourney: XCTestCase {
         pressPlayPause()
         waitForPlayingTitle("Channel 101 paused return")
         #if os(tvOS)
-        XCUIRemote.shared.press(.menu)
+        activateTVPlayerControl("closePlayer")
         waitForFocus("channel-101")
         #else
         tapPhonePlayerControl("closePlayer")
@@ -985,6 +1066,17 @@ final class HouseholdJourney: XCTestCase {
         #else
         XCTAssertEqual(find("playbackReady").label, "Daybreak")
         XCTAssertEqual(find("openPlayer").label, "Open player for Local")
+        waitForFocus("channel-101")
+        XCUIRemote.shared.press(.right)
+        let future = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Morning news"),
+                                               object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [future], timeout: 5), .completed)
+        XCTAssertEqual(find("guideFocusedProgram").label, "Morning news")
+        XCTAssertEqual(find("openPlayer").label, "Open player for Local")
+        XCUIRemote.shared.press(.left)
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Daybreak"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 5), .completed)
+        XCTAssertEqual(find("playbackReady").label, "Daybreak")
         #endif
     }
 

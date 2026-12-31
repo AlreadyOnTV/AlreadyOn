@@ -28,7 +28,8 @@ struct PlayerView: View {
     #endif
     #if os(tvOS)
     @FocusState private var focused: Control?
-    private enum Control { case back, previous, next, playPause, mute, options, hide, reveal }
+    @State private var returningFromOptions = false
+    private enum Control { case playPause, options, back, reveal }
     #endif
 
     var body: some View {
@@ -66,14 +67,25 @@ struct PlayerView: View {
                 }
             }
             #if os(tvOS)
-            .sheet(isPresented: $options, onDismiss: {
-                if model.resumeState == .ready { focused = .options }
-            }) {
-                PlayerOptions(playback: playback)
+            .defaultFocus($focused, showingControls ? (returningFromOptions ? .options : .playPause) : .reveal)
+            .onExitCommand {
+                guard !options else { return }
+                if showingControls && canHideControls { hideControls() }
+                else { closePlayer() }
             }
-            .defaultFocus($focused, showingControls ? .back : .reveal)
-            .onExitCommand { model.showPlayer = false }
-            .onPlayPauseCommand(perform: togglePause)
+            .onPlayPauseCommand {
+                if !options { togglePause() }
+            }
+            .onChange(of: playback.state) { _, state in
+                // Play may have been disabled while the replacement stream started.
+                if state == .playing && tvControlsVisible && !options && !returningFromOptions {
+                    focused = .playPause
+                }
+                if case .failed = state {
+                    returningFromOptions = false
+                    options = false
+                }
+            }
             .onChange(of: focused) { _, control in
                 if showingControls, control != nil, control != .reveal { renewControlsTimeout() }
             }
@@ -128,6 +140,9 @@ struct PlayerView: View {
     }
 
     private func togglePause() {
+        #if os(tvOS)
+        returningFromOptions = false
+        #endif
         revealControls()
         model.togglePause()
     }
@@ -142,16 +157,18 @@ struct PlayerView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             if !showingControls && model.resumeState == .ready {
-                Button(action: revealControls) {
-                    Color.clear.contentShape(Rectangle())
+                // A plain tvOS button can acquire a glass focus plate even with
+                // a clear label. Keep the remote target small and unpainted.
+                Button(action: togglePause) {
+                    Color.clear.frame(width: 64, height: 64).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Show controls")
+                .buttonStyle(TVRemoteButtonStyle(highlighted: false))
+                .focusEffectDisabled()
+                .accessibilityLabel("Pause")
+                .accessibilityHint("Press Left or Right to show controls")
                 .accessibilityIdentifier("showPlayerControls")
                 .focused($focused, equals: .reveal)
-                // Once the row is gone, the remote still has a focused target
-                // for both Select and directional navigation.
-                .onMoveCommand { _ in revealControls() }
+                .onMoveCommand { moveRemote($0, from: .reveal) }
             }
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
@@ -168,15 +185,26 @@ struct PlayerView: View {
                 if tvControlsVisible { controlsScrim.transition(.opacity) }
             }
             ViewerFeedback(model: model, playback: playback)
+            if options {
+                PlayerOptions(playback: playback) {
+                    returningFromOptions = true
+                    options = false
+                    renewControlsTimeout()
+                }
+                .accessibilityAddTraits(.isModal)
+                .padding(.trailing, 32)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
         }
         .onChange(of: showingControls) { _, visible in
-            // Focus only when swapping controls. Dismissing the options
-            // sheet must restore the gear instead of resetting this row.
+            returningFromOptions = false
+            // Wait until the newly visible remote target has joined the focus system.
             Task { @MainActor in
                 await Task.yield()
                 guard showingControls == visible, model.resumeState == .ready else { return }
                 if case .failed = playback.state { return }
-                focused = visible ? .back : .reveal
+                focused = visible ? .playPause : .reveal
             }
         }
         #else
@@ -197,32 +225,60 @@ struct PlayerView: View {
     }
 
     #if os(tvOS)
-    private var tvControlsVisible: Bool { showingControls && model.resumeState != .offline }
+    // Mount only one set of remote targets at a time. A disabled strip
+    // behind the menu can leave tvOS without a target on dismissal.
+    private var tvControlsVisible: Bool { showingControls && !options && model.resumeState != .offline }
+
+    // Route each press from its originating button. The focus engine can
+    // already be updating FocusState by the time a move handler runs.
+    private func moveRemote(_ direction: MoveCommandDirection, from source: Control) {
+        guard !options, model.resumeState == .ready else { return }
+        returningFromOptions = false
+        revealControls()
+        switch direction {
+        case .up, .down:
+            model.stepChannel(direction == .up ? -1 : 1)
+        case .left where source == .back:
+            focused = model.isPaused ? .playPause : .options
+        case .left where source == .options:
+            if playback.state == .playing { focused = .playPause }
+        case .right where source == .playPause:
+            focused = model.isPaused ? .back : .options
+        case .right where source == .options:
+            focused = .back
+        default: break
+        }
+    }
 
     private var tvControls: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
             playbackDetails
-            HStack(spacing: 20) {
-                closeButton
-                Spacer(minLength: 0)
-                previous
-                next
+            HStack(spacing: 12) {
                 playPause
-                mute
-                settings
-                Button(action: hideControls) {
-                    Image(systemName: "eye.slash")
+                if let channel = model.selectedChannel {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if let airing = channel.currentAiring(at: context.date) {
+                            LiveProgramTime(airing: airing, now: context.date)
+                                .font(.system(size: 21).monospacedDigit())
+                        }
+                    }
                 }
-                .accessibilityLabel("Hide controls")
-                .accessibilityHint("Press Select to show controls again")
-                .accessibilityIdentifier("hidePlayerControls")
-                .focused($focused, equals: .hide)
-                .disabled(!canHideControls)
+                Spacer(minLength: 0)
+                settings
+                closeButton
             }
-            .buttonStyle(.bordered)
+            .focusEffectDisabled()
+            .task {
+                // Restore the invoking button once it is back in the hierarchy.
+                await Task.yield()
+                guard !Task.isCancelled, returningFromOptions, model.resumeState == .ready else { return }
+                if case .failed = playback.state { return }
+                focused = .options
+            }
         }
-        .padding(.horizontal, 40)
-        .padding(.bottom, 24)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 32)
+        .padding(.bottom, 8)
     }
     #else
 
@@ -317,7 +373,11 @@ struct PlayerView: View {
 
     private var controlsScrim: some View {
         LinearGradient(colors: [.clear, .black.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+            #if os(tvOS)
+            .frame(height: 360)
+            #else
             .frame(height: 220)
+            #endif
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
     }
@@ -339,11 +399,17 @@ struct PlayerView: View {
     }
 
     private var closeButton: some View {
-        Button(action: closePlayer) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
-        .accessibilityLabel("Return to guide")
-        .accessibilityIdentifier("closePlayer")
         #if os(tvOS)
-        .focused($focused, equals: .back)
+        Button(action: closePlayer) { Image(systemName: "viewfinder") }
+            .accessibilityLabel("Exit fullscreen")
+            .accessibilityIdentifier("closePlayer")
+            .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .back))
+            .focused($focused, equals: .back)
+            .onMoveCommand { moveRemote($0, from: .back) }
+        #else
+        Button(action: closePlayer) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
+            .accessibilityLabel("Return to guide")
+            .accessibilityIdentifier("closePlayer")
         #endif
     }
 
@@ -365,7 +431,6 @@ struct PlayerView: View {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
         }
     }
-    #endif
 
     private var previous: some View {
         Button {
@@ -377,9 +442,6 @@ struct PlayerView: View {
         .disabled(model.resumeState != .ready)
         .accessibilityLabel("Previous channel")
         .accessibilityIdentifier(isInlinePreview ? "previewPreviousChannel" : "previousChannel")
-        #if os(tvOS)
-        .focused($focused, equals: .previous)
-        #endif
     }
 
     private var next: some View {
@@ -392,10 +454,8 @@ struct PlayerView: View {
         .disabled(model.resumeState != .ready)
         .accessibilityLabel("Next channel")
         .accessibilityIdentifier(isInlinePreview ? "previewNextChannel" : "nextChannel")
-        #if os(tvOS)
-        .focused($focused, equals: .next)
-        #endif
     }
+    #endif
 
     private var playPause: some View {
         Button(action: togglePause) {
@@ -405,10 +465,13 @@ struct PlayerView: View {
         .accessibilityLabel(model.isPaused ? "Rejoin live" : "Pause")
         .accessibilityIdentifier(isInlinePreview ? "previewPlayPause" : "playPause")
         #if os(tvOS)
+        .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .playPause))
         .focused($focused, equals: .playPause)
+        .onMoveCommand { moveRemote($0, from: .playPause) }
         #endif
     }
 
+    #if os(iOS)
     private var mute: some View {
         Button {
             renewControlsTimeout()
@@ -418,23 +481,29 @@ struct PlayerView: View {
         }
         .accessibilityLabel(model.isMuted ? "Unmute" : "Mute")
         .accessibilityIdentifier(isInlinePreview ? "previewToggleMute" : "toggleMute")
-        #if os(tvOS)
-        .focused($focused, equals: .mute)
-        #endif
     }
+    #endif
 
     private var settings: some View {
         Button {
             renewControlsTimeout()
             options = true
         } label: {
+            #if os(tvOS)
+            VStack(spacing: 4) {
+                ForEach(0..<3) { _ in Circle().frame(width: 7, height: 7) }
+            }
+            #else
             Image(systemName: "ellipsis")
+            #endif
         }
         .disabled(model.isPaused || model.resumeState != .ready)
         .accessibilityLabel("Playback options")
         .accessibilityIdentifier(isInlinePreview ? "previewPlaybackOptions" : "playbackOptions")
         #if os(tvOS)
+        .buttonStyle(TVRemoteButtonStyle(highlighted: focused == .options))
         .focused($focused, equals: .options)
+        .onMoveCommand { moveRemote($0, from: .options) }
         #else
         .popover(isPresented: $options, arrowEdge: .bottom) {
             PlayerOptions(playback: playback)
@@ -479,9 +548,10 @@ private struct LivePlaybackDetails: View {
                     ProgressView(value: elapsed, total: duration)
                         .tint(ViewerPalette.blue)
                         .accessibilityLabel("Live program progress")
-                    Text("\(timeLabel(elapsed)) / \(timeLabel(duration))")
+                    #if os(iOS)
+                    LiveProgramTime(airing: airing, now: context.date)
                         .font(.caption.monospacedDigit())
-                        .accessibilityIdentifier("liveProgramTime")
+                    #endif
                 }
             }
             .foregroundStyle(.white)
@@ -496,6 +566,19 @@ private struct LivePlaybackDetails: View {
         }
         return airing.title == airing.displayTitle ? nil : airing.title
     }
+}
+
+// Keep the clock next to the transport on TV and below the progress bar on phone.
+private struct LiveProgramTime: View {
+    let airing: GuideAiring
+    let now: Date
+
+    var body: some View {
+        let duration = airing.endsAt.timeIntervalSince(airing.startsAt)
+        let elapsed = min(duration, max(0, now.timeIntervalSince(airing.startsAt)))
+        Text("\(timeLabel(elapsed)) / \(timeLabel(duration))")
+            .accessibilityIdentifier("liveProgramTime")
+    }
 
     private func timeLabel(_ seconds: TimeInterval) -> String {
         let rounded = Int(seconds)
@@ -507,7 +590,26 @@ private struct LivePlaybackDetails: View {
     }
 }
 
-#if os(iOS)
+#if os(tvOS)
+// A fixed target keeps focus geometry independent of the symbol and avoids
+// native button chrome when the controls disappear.
+private struct TVRemoteButtonStyle: ButtonStyle {
+    let highlighted: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 32, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 80, height: 80)
+            .contentShape(Rectangle())
+            .overlay {
+                if highlighted { Rectangle().strokeBorder(.white, lineWidth: 3) }
+            }
+            .opacity(enabled && !configuration.isPressed ? 1 : 0.5)
+    }
+}
+#else
 // Keep each symbol's tap target independent of its natural glyph width.
 private struct PhonePlayerButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
@@ -648,10 +750,18 @@ extension PlaybackController {
 
 private struct PlayerOptions: View {
     @ObservedObject var playback: PlaybackController
+    #if os(tvOS)
+    let dismiss: () -> Void
+    private enum Item: Hashable {
+        case heading(Page), quality(Int), audio(Int?), subtitle(Int?)
+    }
+    @FocusState private var focus: Item?
+    @State private var lastPage: Page = .quality
+    #else
     @Environment(\.dismiss) private var dismiss
-    #if os(iOS)
+    #endif
     @State private var page: Page?
-    private enum Page { case quality, audio, subtitles }
+    private enum Page: Hashable { case quality, audio, subtitles }
 
     private var audioHeading: String {
         let track = playback.audioTracks.first { $0.id == playback.selectedAudio }
@@ -662,7 +772,6 @@ private struct PlayerOptions: View {
         let track = playback.subtitleTracks.first { $0.id == playback.selectedSubtitle }
         return "Subtitles (\(track?.label ?? "Off"))"
     }
-    #endif
 
     private func trackLabel(_ title: String, selected: Bool) -> some View {
         HStack {
@@ -670,7 +779,11 @@ private struct PlayerOptions: View {
             Spacer()
             if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
         }
-        #if os(iOS)
+        #if os(tvOS)
+        .lineLimit(1)
+        .frame(minHeight: 58)
+        .padding(.horizontal, 18)
+        #else
         .frame(minHeight: 42)
         .contentShape(Rectangle())
         #endif
@@ -687,7 +800,7 @@ private struct PlayerOptions: View {
             .accessibilityIdentifier("quality-\(height)")
             .accessibilityAddTraits(playback.maxHeight == height ? .isSelected : [])
             #if os(tvOS)
-            .focused($focusedQuality, equals: height)
+            .focused($focus, equals: .quality(height))
             #endif
         }
     }
@@ -700,6 +813,9 @@ private struct PlayerOptions: View {
             trackLabel("Profile Language", selected: false)
         }
         .accessibilityIdentifier("profileAudio")
+        #if os(tvOS)
+        .focused($focus, equals: .audio(nil))
+        #endif
         ForEach(playback.audioTracks, id: \.id) { track in
             Button {
                 playback.selectAudio(index: track.id)
@@ -708,6 +824,9 @@ private struct PlayerOptions: View {
                 trackLabel(track.label, selected: playback.selectedAudio == track.id)
             }
             .accessibilityIdentifier("audio-\(track.id)")
+            #if os(tvOS)
+            .focused($focus, equals: .audio(track.id))
+            #endif
             .accessibilityAddTraits(playback.selectedAudio == track.id ? .isSelected : [])
         }
     }
@@ -720,6 +839,9 @@ private struct PlayerOptions: View {
             trackLabel("Off", selected: playback.selectedSubtitle == nil)
         }
         .accessibilityIdentifier("subtitlesOff")
+        #if os(tvOS)
+        .focused($focus, equals: .subtitle(nil))
+        #endif
         .accessibilityAddTraits(playback.selectedSubtitle == nil ? .isSelected : [])
         ForEach(playback.subtitleTracks, id: \.id) { track in
             Button {
@@ -729,46 +851,42 @@ private struct PlayerOptions: View {
                 trackLabel(track.label, selected: playback.selectedSubtitle == track.id)
             }
             .accessibilityIdentifier("subtitle-\(track.id)")
+            #if os(tvOS)
+            .focused($focus, equals: .subtitle(track.id))
+            #endif
             .accessibilityAddTraits(playback.selectedSubtitle == track.id ? .isSelected : [])
         }
     }
 
-    #if os(tvOS)
-    @FocusState private var focusedQuality: Int?
-    #endif
-
     var body: some View {
         #if os(tvOS)
-        NavigationStack {
-            // Keep focus on the actual button as rows scroll into view.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text("Playback Options").font(.title).accessibilityAddTraits(.isHeader)
-                    Text(playback.qualityHeading).font(.headline).accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("playbackQualityHeading")
-                    quality
-                    Text("Audio").font(.headline).accessibilityAddTraits(.isHeader)
-                    audio
-                    Text("Subtitles").font(.headline).accessibilityAddTraits(.isHeader)
-                    subtitles
-                    Button("Done") { dismiss() }
-                        .accessibilityIdentifier("playbackOptionsDone")
-                }
-                .buttonStyle(.bordered)
-                .padding(50)
+        // The overlay owns focus while open. Back first returns to its
+        // category, then restores the options button in the transport strip.
+        ViewThatFits(in: .vertical) {
+            menu
+            ScrollView { menu }
+        }
+        .buttonStyle(TVMenuButtonStyle())
+        .focusEffectDisabled()
+        .frame(width: 540)
+        .frame(maxHeight: 420, alignment: .bottom)
+        .onExitCommand {
+            if page == nil { dismiss() } else { page = nil }
+        }
+        .task(id: page) {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            switch page {
+            case .quality: focus = .quality(playback.maxHeight)
+            case .audio: focus = .audio(playback.selectedAudio)
+            case .subtitles: focus = .subtitle(playback.selectedSubtitle)
+            case nil: focus = .heading(lastPage)
             }
-            .defaultFocus($focusedQuality, playback.maxHeight)
-            .task {
-                await Task.yield()
-                // Resume at the saved choice when reopening with the remote.
-                if !Task.isCancelled { focusedQuality = playback.maxHeight }
-            }
-            .onExitCommand { dismiss() }
         }
         #else
         ViewThatFits(in: .vertical) {
-            phoneMenu
-            ScrollView { phoneMenu }
+            menu
+            ScrollView { menu }
         }
         .buttonStyle(.plain)
         .frame(width: 240)
@@ -776,10 +894,25 @@ private struct PlayerOptions: View {
         #endif
     }
 
-    #if os(iOS)
-    private var phoneMenu: some View {
+    private func heading(_ title: String, page destination: Page, id: String) -> some View {
+        Button {
+            #if os(tvOS)
+            lastPage = destination
+            #endif
+            page = destination
+        } label: {
+            trackLabel(title, selected: false)
+        }
+        .accessibilityIdentifier(id)
+        #if os(tvOS)
+        .focused($focus, equals: .heading(destination))
+        #endif
+    }
+
+    private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let page {
+                #if os(iOS)
                 Button {
                     self.page = nil
                 } label: {
@@ -790,26 +923,45 @@ private struct PlayerOptions: View {
                 .accessibilityIdentifier("playbackOptionsBack")
                 .padding(.bottom, 10)
                 Divider()
+                #else
+                Text(page == .quality ? "Quality" : page == .audio ? "Audio Tracks" : "Subtitles")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .accessibilityAddTraits(.isHeader)
+                #endif
                 switch page {
                 case .quality: quality
                 case .audio: audio
                 case .subtitles: subtitles
                 }
             } else {
-                Button { page = .quality } label: { trackLabel(playback.qualityHeading, selected: false) }
-                    .accessibilityIdentifier("playbackQualityHeading")
-                Button { page = .audio } label: { trackLabel(audioHeading, selected: false) }
-                    .accessibilityIdentifier("playbackAudioHeading")
-                Button { page = .subtitles } label: { trackLabel(subtitleHeading, selected: false) }
-                    .accessibilityIdentifier("playbackSubtitleHeading")
+                heading(playback.qualityHeading, page: .quality, id: "playbackQualityHeading")
+                heading(audioHeading, page: .audio, id: "playbackAudioHeading")
+                heading(subtitleHeading, page: .subtitles, id: "playbackSubtitleHeading")
             }
         }
         .padding(12)
+        #if os(tvOS)
+        .background(.black.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+        #endif
     }
-    #endif
 }
 
 #if os(tvOS)
+private struct TVMenuButtonStyle: ButtonStyle {
+    @Environment(\.isFocused) private var focused
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 25))
+            .foregroundStyle(.white)
+            .background(focused ? ViewerPalette.blue.opacity(0.65) : .clear)
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer?
 

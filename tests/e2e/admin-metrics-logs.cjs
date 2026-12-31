@@ -379,20 +379,33 @@ module.exports = async function adminMetricsAndLogs({
   await page.getByRole("button", { name: "Shrink graph" }).click();
   platform = "linux";
   let generation = 0;
+  let lastThrough;
+  let lateWarning;
+  let unfilteredRequests = 0;
+  const infoCount = 260;
+  const logEpoch = 1800000000000;
+  const oldWarning = { time: new Date(logEpoch).toISOString(), level: "warn", message: "Older warning" };
   await page.route("**/api/logs?*", (route) => {
-    generation++;
+    const params = new URL(route.request().url()).searchParams;
+    const levels = params.get("levels")?.split(",");
+    if (!params.get("levels")) unfilteredRequests++;
+    const cutoff = params.get("through");
+    if (!cutoff) lastThrough = new Date(logEpoch + ++generation * 1000000 + 300000).toISOString();
+    const through = cutoff ?? lastThrough;
+    // Filter the retained history before taking the latest requested entries.
+    const entries = [oldWarning, ...Array.from({ length: infoCount }, (_, i) => ({
+      time: new Date(logEpoch + generation * 1000000 + i * 1000).toISOString(),
+      level: "info",
+      message: `generation ${generation} line ${i} ` + "Synthetic log entry with wrapping. ".repeat(12),
+    }))];
+    if (lateWarning) entries.push(lateWarning);
     return route.fulfill({
       json: {
         timeZone: "America/New_York",
-        entries: Array.from({ length: 100 }, (_, i) => ({
-          time: new Date(
-            1800000000000 + generation * 100000 + i * 1000,
-          ).toISOString(),
-          level: "info",
-          message:
-            `generation ${generation} line ${i} ` +
-            "Synthetic log entry with wrapping. ".repeat(12),
-        })),
+        through,
+        entries: entries.filter((entry) => entry.time <= through && (!levels || levels.includes(entry.level)))
+          .sort((a, b) => a.time.localeCompare(b.time))
+          .slice(-Number(params.get("limit"))),
       },
     });
   });
@@ -427,7 +440,7 @@ module.exports = async function adminMetricsAndLogs({
     const window = await messages.allTextContents();
     assert(window.length === count && window.at(-1) === anchor,
       "Paused resize must preserve the newest entry");
-    assert(window.every((line, i) => line.includes(`line ${100 - count + i} `)),
+    assert(window.every((line, i) => line.includes(`line ${infoCount - count + i} `)),
       "Paused resize must keep the expected history in order");
   }
   assert(await atBottom(), "Paused resize should keep the anchor in view");
@@ -450,7 +463,7 @@ module.exports = async function adminMetricsAndLogs({
   assert(await atBottom(), "Resume should follow again");
   const resumed = await messages.allTextContents();
   assert(resumed.length === 25 && new Set(resumed).size === 25 &&
-    resumed.every((line, i) => line.includes(`line ${75 + i} `)),
+    resumed.every((line, i) => line.includes(`line ${infoCount - 25 + i} `)),
     "Resume must replace the paused entries with ordered, unique live logs");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page.reload();
@@ -460,9 +473,39 @@ module.exports = async function adminMetricsAndLogs({
       1 && (await atBottom()),
     "Remount must reset following",
   );
+
+  const infoLevel = page.getByRole("button", { name: "info", exact: true });
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await lines.selectOption("250");
+  assert(await page.locator(".log-level-info.log-line").count() === 250, "Info should fill the unfiltered window");
+  await infoLevel.click();
+  await page.getByText("Older warning", { exact: true }).waitFor();
+  assert(await messages.count() === 1, "Live filtering must reach matches beyond the newest 250 entries");
+
+  await infoLevel.click();
+  await page.locator(".log-level-info.log-line").last().waitFor();
+  await pause.click();
+  lateWarning = {
+    time: new Date(Date.parse(lastThrough) + 1000).toISOString(),
+    level: "warn",
+    message: "Warning recorded after pause",
+  };
+  await infoLevel.click();
+  await page.getByText("Older warning", { exact: true }).waitFor();
+  assert(await messages.count() === 1, "Paused filtering must reveal older matches and exclude entries after pause");
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await page.getByText(lateWarning.message, { exact: true }).waitFor();
+  for (const level of ["debug", "warn", "error", "critical"]) {
+    await page.getByRole("button", { name: level, exact: true }).click();
+  }
+  await page.getByText("No log entries match the selected levels.").waitFor();
+  assert(await messages.count() === 0 && unfilteredRequests === 0,
+    "Turning off every level must keep the view empty without requesting all logs");
+  await infoLevel.click();
+  await page.locator(".log-level-info.log-line").last().waitFor();
   assert(errors.length === 0, JSON.stringify(errors));
   await context.close();
   console.log(
-    "PASS: disk series, gaps, graph layout/modal and log initial/update/pause/resume/remount following",
+    "PASS: disk series, graph layout and log following, paused filtering and older matches",
   );
 };

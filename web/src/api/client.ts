@@ -35,15 +35,16 @@ export interface LogEntry {
 export interface LogsResponse {
   // The server's IANA time zone; log times are shown in it.
   timeZone: string;
+  // Server time captured with the window, or the requested pause cutoff.
+  through: string;
   entries: LogEntry[];
 }
 
-export async function getLogs(levels: LogLevel[], limit: number, signal?: AbortSignal): Promise<LogsResponse> {
+export async function getLogs(levels: LogLevel[], limit: number, signal: AbortSignal, through?: string): Promise<LogsResponse> {
   const params = new URLSearchParams();
-  if (levels.length > 0) {
-    params.set('levels', levels.join(','));
-  }
+  params.set('levels', levels.join(','));
   params.set('limit', String(limit));
+  if (through) params.set('through', through);
 
   const res = await fetch(`${API_BASE}/api/logs?${params.toString()}`, { signal });
   if (!res.ok) {
