@@ -155,23 +155,31 @@ func TestHighPriorityIsAdmittedPastLowPriorityJobs(t *testing.T) {
 	high.Release()
 }
 
-func TestRunReportsTheLimitAndShedsWorkersUnderMemoryPressure(t *testing.T) {
+func TestRunKeepsRoutineAdjustmentsQuietAndReportsPressureLimits(t *testing.T) {
+	const (
+		idle = iota
+		moderateCPU
+		busyDisk
+		lowMemory
+	)
 	g := newGovernor(4, 4)
 	var total, busy, wait, avail atomic.Uint64
 	avail.Store(50)
-	mode := atomic.Int64{} // 0 idle, 1 disk-bound, 2 low memory
+	var mode atomic.Int64
 	read := func() (Sample, error) {
 		total.Add(1000)
 		disk := 0.0
 		switch mode.Load() {
-		case 1:
+		case moderateCPU:
+			busy.Add(580)
+		case busyDisk:
 			disk = 90
 			busy.Add(950)
 			wait.Add(700)
-		case 2:
+		case lowMemory:
 			busy.Add(100)
 			avail.Store(5)
-		default:
+		case idle:
 			busy.Add(100)
 		}
 		return Sample{Busy: busy.Load(), Total: total.Load(), IOWait: wait.Load(), DiskUtil: disk, MemAvailable: avail.Load(), MemTotal: 100}, nil
@@ -180,9 +188,11 @@ func TestRunReportsTheLimitAndShedsWorkersUnderMemoryPressure(t *testing.T) {
 	defer cancel()
 	go g.Run(ctx, read, 5*time.Millisecond)
 	waitFor(t, "ramp to the maximum with nothing limiting", func() bool { return g.Target() == 4 && g.Limit() == "" })
-	mode.Store(1)
+	mode.Store(moderateCPU)
+	waitFor(t, "adjust to moderate CPU load without a pressure limit", func() bool { return g.Target() == 2 && g.Limit() == "" })
+	mode.Store(busyDisk)
 	waitFor(t, "disk busy time is named", func() bool { return g.Limit() == LimitDisk && g.Target() == 0 })
-	mode.Store(2)
+	mode.Store(lowMemory)
 	waitFor(t, "low memory is named", func() bool { return g.Limit() == LimitRAM })
 	waitFor(t, "pool log names work and limit", func() bool {
 		for _, entry := range logging.Entries(nil, 200) {
@@ -192,6 +202,12 @@ func TestRunReportsTheLimitAndShedsWorkersUnderMemoryPressure(t *testing.T) {
 		}
 		return false
 	})
+	// The RAM report comes from the same loop after the moderate-CPU sample.
+	for _, entry := range logging.Entries(nil, 200) {
+		if strings.HasPrefix(entry.Message, poolName+": allowed concurrency 2 of 4;") && strings.Contains(entry.Message, "host CPU 58%") {
+			t.Fatalf("routine concurrency adjustment logged: %s", entry.Message)
+		}
+	}
 }
 
 func TestWorkSummaryNamesClaimsAndPausedJobs(t *testing.T) {

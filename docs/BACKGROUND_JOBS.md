@@ -16,6 +16,8 @@ The CPU budget uses idle capacity up to the server's available logical CPU count
 
 Memory and sustained paging limits apply across workload groups. The governor paces metadata transfers from their own network allowance. The owner-only `GET /api/admin/background-governor` endpoint reports current resource allowances and each workload's limiting reason. For the response format, see [OpenAPI](../api/openapi.yaml).
 
+Routine media analysis concurrency adjustments appear in the diagnostics. The server log records the pool's concurrency when a host sample changes its limiting reason.
+
 ## Loudness Detection
 
 When Loudness Detection is enabled, background analysis measures the complete stereo downmix of every source audio track using EBU R128. The selected track receives a fixed gain toward -16 LUFS and peak limiting with AAC headroom, including after seeks and quality changes. Measured audio is encoded as stereo AAC. Pending, failed and silent tracks play at their source level. Previously complete first-track measurements are reused; opening-sample results are queued for full analysis. Disabling normalization restores source levels at the next tune or programme transition. Commercial volume offsets apply after normalization.

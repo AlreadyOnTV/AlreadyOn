@@ -12,4 +12,6 @@ Use [OpenAPI](../api/openapi.yaml) for server contracts. [Playback](../docs/PLAY
 
 Sign-in recovery guidance starts with another owner resetting the password, followed by the Docker reset tool. Profile and account back navigation sits below the branded header; server settings keep their header navigation.
 
+Server Logs shows the latest retained entries across the selected levels, up to the chosen line count. While paused, changing levels looks back from the same point in time.
+
 Support touch and keyboard at narrow and wide widths, with visible focus, accessible labels and no hover-only actions. Check portrait/landscape, fullscreen, safe areas, track menus and recovery from backgrounding or network loss. Native Android and real-device behavior require separate validation.

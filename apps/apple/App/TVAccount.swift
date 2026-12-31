@@ -8,6 +8,7 @@ struct TVSignIn: View {
     @ObservedObject var model: ViewerModel
     @State private var username = ""
     @State private var pin = ""
+    @State private var rejectedAttempts = 0
     @FocusState private var focus: Field?
     private enum Field { case username, pin, signIn }
 
@@ -44,7 +45,14 @@ struct TVSignIn: View {
             }
         }
         .disabled(model.isBusy)
-        .defaultFocus($focus, .username)
+        .defaultFocus($focus, rejectedAttempts == 0 ? .username : .pin)
+        .task(id: rejectedAttempts) {
+            // The form is disabled during sign-in. Wait for the error banner
+            // and the re-enabled field to enter the same focus layout.
+            guard rejectedAttempts > 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            if !model.isBusy && model.stage == .signIn { focus = .pin }
+        }
         .onExitCommand {
             if !model.isBusy { model.returnToServer() }
         }
@@ -69,10 +77,7 @@ struct TVSignIn: View {
         pin = ""
         Task {
             await model.signIn(username: account, pin: submitted)
-            if model.stage == .signIn {
-                await Task.yield()
-                focus = .pin
-            }
+            if model.stage == .signIn { rejectedAttempts += 1 }
         }
     }
 }
