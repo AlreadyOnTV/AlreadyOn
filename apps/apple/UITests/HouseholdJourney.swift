@@ -392,10 +392,11 @@ final class HouseholdJourney: XCTestCase {
         XCTAssertFalse(app.buttons["acceptServerTrust"].exists)
     }
 
-    private func waitForChannel(_ number: Int) {
+    private func waitForChannel(_ number: Int, file: StaticString = #filePath, line: UInt = #line) {
         let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "playbackReady", "Channel \(number)")
-        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 20),
-                      "Expected playback on channel \(number)")
+        let ready = app.staticTexts.matching(match).firstMatch
+        XCTAssertTrue(ready.exists || ready.waitForExistence(timeout: 20),
+                      "Expected playback on channel \(number)", file: file, line: line)
     }
 
     private func waitForGuidePlayback() {
@@ -602,8 +603,14 @@ final class HouseholdJourney: XCTestCase {
             predicate: NSPredicate(format: "label == %@", "Embedded Spanish"), object: caption)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 15), .completed)
         chooseTrack("subtitlesOff")
+        XCTAssertTrue(caption.waitForNonExistence(timeout: 5))
+        #if os(iOS)
+        // Turning subtitles off leaves the current item playing. Let the
+        // old overlay fade and reveal it before reading its channel label.
+        waitForPhoneControlsToHide("togglePlayerControls")
+        activate("togglePlayerControls")
+        #endif
         waitForChannel(101)
-        XCTAssertFalse(caption.exists)
     }
 
     #if os(iOS)
