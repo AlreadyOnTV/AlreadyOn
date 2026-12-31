@@ -12,7 +12,7 @@ Work on `dev`, validate the HTTPS preview, disposable Docker tests and phone/TV 
 
 Merging a same-repository `dev` PR into `main` dispatches Nightly. Other branches and unmerged closures do not publish. Manual Nightly from `dev` or `main` remains available. Validation precedes publication; same-date reruns require all gates, higher APK codes and an advanced date tag.
 
-After Nightly acceptance, dispatch **Build and Publish** with `operation: stable` on `main`. It verifies Nightly provenance, reuses its image digest for `latest` and builds fresh Stable APKs from that commit.
+After Nightly acceptance, dispatch **Build and Publish** with `operation: stable` on `main`. It selects the newest published Nightly reachable from `main` and verifies that release's tag, assets and image provenance. Verification failure blocks promotion. Stable reuses the selected image digest for `latest` and builds fresh Stable APKs from that commit.
 
 When enabled, successful Stable image promotion dispatches [Apple Build and Publish](APPLE_RELEASES.md) independently for the selected commit. Manual Apple dispatch targets dev or main. Both paths are internal TestFlight only.
 

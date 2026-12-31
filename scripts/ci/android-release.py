@@ -349,16 +349,19 @@ def latest_nightly(repo, main_sha):
             continue
         if subprocess.run(["git", "merge-base", "--is-ancestor", source, main_sha], check=False).returncode != 0:
             continue
-        if api(f"repos/{repo}/commits/{entry['tag_name']}")["sha"] != source:
-            raise ValueError("Nightly release tag and source provenance differ")
-        with tempfile.TemporaryDirectory() as temp:
-            download(repo, entry["tag_name"], Path(temp))
-            verify_assets(Path(temp), source)
-        require_tested_image(repo, source)
         candidates.append((parsed[0], entry.get("published_at", ""), entry, source))
     if not candidates:
         raise ValueError("No published, verified Nightly source is reachable from main")
     _, _, entry, source = max(candidates, key=lambda item: (item[0], item[1]))
+    # Verify the selected release only. Older Nightlies can use retired media recipes
+    # or image digests. Failure on the selected Nightly must still block promotion.
+    tag = entry["tag_name"]
+    if api(f"repos/{repo}/commits/{tag}")["sha"] != source:
+        raise ValueError("Nightly release tag and source provenance differ")
+    with tempfile.TemporaryDirectory() as temp:
+        download(repo, tag, Path(temp))
+        verify_assets(Path(temp), source)
+    require_tested_image(repo, source)
     return entry, source
 
 

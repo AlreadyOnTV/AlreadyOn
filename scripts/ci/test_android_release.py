@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 SPEC = importlib.util.spec_from_file_location("android_release", Path(__file__).with_name("android-release.py"))
 release = importlib.util.module_from_spec(SPEC)
@@ -180,18 +180,27 @@ class AndroidReleaseTests(unittest.TestCase):
         ]
         def ancestry(args, **_kwargs):
             return subprocess.CompletedProcess(args, 1 if args[-2] == "c" * 40 else 0)
-        def tag_sha(path):
-            return {"sha": {"26.11.06-nightly": SHA,
-                            "26.11.08-nightly": OTHER}[path.split("/")[-1]]}
         with patch.object(release, "releases", return_value=entries), \
-                patch.object(release, "api", side_effect=tag_sha), \
+                patch.object(release, "api", return_value={"sha": OTHER}) as api, \
                 patch.object(release.subprocess, "run", side_effect=ancestry), \
-                patch.object(release, "download"), \
-                patch.object(release, "verify_assets"), \
-                patch.object(release, "require_tested_image"):
-            entry, source = release.latest_nightly("owner/repo", "a" * 40)
-        self.assertEqual(entry["tag_name"], "26.11.08-nightly")
-        self.assertEqual(source, OTHER)
+                patch.object(release, "download") as download, \
+                patch.object(release, "verify_assets") as verify, \
+                patch.object(release, "require_tested_image") as image:
+            entry, source = release.latest_nightly("owner/repo", SHA)
+            self.assertEqual(entry["tag_name"], "26.11.08-nightly")
+            self.assertEqual(source, OTHER)
+            api.assert_called_once_with("repos/owner/repo/commits/26.11.08-nightly")
+            download.assert_called_once_with("owner/repo", "26.11.08-nightly", ANY)
+            verify.assert_called_once_with(download.call_args.args[-1], OTHER)
+            image.assert_called_once_with("owner/repo", OTHER)
+
+            download.reset_mock()
+            image.reset_mock()
+            verify.side_effect = ValueError("Windows media recipe or version mismatch")
+            with self.assertRaisesRegex(ValueError, "Windows media recipe or version mismatch"):
+                release.latest_nightly("owner/repo", SHA)
+            download.assert_called_once_with("owner/repo", "26.11.08-nightly", ANY)
+            image.assert_not_called()
 
     def test_stable_rebuild_uses_nightly_source_and_increases_code(self):
         nightly = {"tag_name": "26.11.08-nightly", "draft": False, "prerelease": True,
